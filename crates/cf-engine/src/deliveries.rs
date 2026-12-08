@@ -6,6 +6,7 @@
 //! part; the window's part it only reads.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use cf_base::js;
@@ -251,6 +252,14 @@ pub(crate) struct DeliveryPart {
     /// shows the human sent it. A window opened since has a box of its own, which
     /// holds nothing of it.
     pub(crate) uncleared: Option<Uncleared>,
+    /// A paste that got no Enter whose message the ledger could not give back to its queue (a
+    /// transient failure of its file): its id and the reason, given back at the window's next
+    /// look ([`Dispatcher::refund_unentered`]). The pane's mark is kept meanwhile.
+    pub(crate) unrefunded: Option<(i64, String)>,
+    /// The messages given to the window after its task's turn, as its last readable look read
+    /// them ([`cf_harness::records::Lines::sent_after_task`]): a send among them that is new since
+    /// a paste got no Enter lifts that paste's mark.
+    pub(crate) sent_after_task: Vec<cf_harness::records::SentAfterTask>,
     /// The look the attempt's licence is made from: the one the delivery took as it began, and
     /// the fresh one the pacing took just before the paste ([`crate::box_keys`]).
     pub(crate) looked: Option<cf_harness::Look>,
@@ -323,6 +332,73 @@ pub(crate) struct Uncleared {
     /// first, a turn) starts the count again (Calliope's review of 2026-10-21,
     /// round 13).
     pub(crate) unquiet_last: Option<i64>,
+    /// The paste got no Enter at all, the window having drawn nothing of it
+    /// ([`Admission::Unentered`]): its box may come to hold it, and has no key that empties it.
+    /// None for a paste whose Enter was withheld by the arrival.
+    pub(crate) unentered: Option<UnenteredMark>,
+}
+
+/// A paste into a pane that got no Enter, the window having drawn nothing of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnenteredMark {
+    /// The look the paste was licensed by: a paste goes into the pane again only on a look whose
+    /// `at` is this one (the screen as it was, no key of the person's since).
+    pub(crate) at: cf_harness::At,
+    /// How many pastes in a row into the pane got no Enter, this one the last.
+    pub(crate) tries: u8,
+    /// Where ConsensFlow's copy of the window's conversations stood as the paste went in
+    /// ([`cf_ledger::Ledger::transcript_boundary`]): only an item given to the window that the
+    /// copy did not hold then lifts the mark, never one it had then and wrote again since.
+    pub(crate) after: cf_ledger::TranscriptBoundary,
+    /// The words of the messages given to the window after its task's turn that its last look read
+    /// as the paste went in ([`DeliveryPart::sent_after_task`]): one read since is sent after it,
+    /// which no copy of the conversation shows (agy's reader leaves it out), only where its words
+    /// are read more often than they were then. A record written again with its old steps
+    /// renumbered sends nothing (T-2657 finding 4).
+    pub(crate) sent_before: Vec<std::sync::Arc<str>>,
+    /// When the host said so, on the engine's clock that does not step ([`Time::monotonic_ms`]):
+    /// the next paste waits the settle from then, so that a window only slow to read the last is
+    /// not pasted again before it draws it.
+    ///
+    /// [`Time::monotonic_ms`]: cf_harness::seams::Time::monotonic_ms
+    pub(crate) answered: i64,
+}
+
+/// The messages given to the window after its task's turn that were sent since a paste got no
+/// Enter, `before` the words of those its look read then: each by its id and its words, where its
+/// words are read more often now than then. Ids are no proof: a record written again may renumber
+/// its old steps (T-2657 finding 4).
+fn sent_since(
+    now: &[cf_harness::records::SentAfterTask],
+    before: &[std::sync::Arc<str>],
+) -> Vec<(String, String)> {
+    let mut then: HashMap<&str, usize> = HashMap::new();
+    for text in before {
+        *then.entry(text).or_default() += 1;
+    }
+    now.iter()
+        .filter(|sent| match then.get_mut(&*sent.text) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .map(|sent| (sent.id.to_string(), sent.text.to_string()))
+        .collect()
+}
+
+/// How many pastes in a row into one pane may get no Enter: after the last the pane is held for
+/// the person, for every message to it. A window that draws nothing takes nothing, and more pastes
+/// only fill its terminal.
+pub(crate) const UNENTERED_PASTES: u8 = 3;
+
+/// Why a paste that got no Enter goes back to its queue: the try it was of the pane's
+/// [`UNENTERED_PASTES`].
+fn unentered_words(tries: u8) -> String {
+    format!(
+        "its paste got no Enter: the window drew nothing of it (paste {tries} of {UNENTERED_PASTES})"
+    )
 }
 
 /// What the Enter pressed once more for a paste does, as the ledger says now
@@ -673,6 +749,9 @@ impl Dispatcher {
         let (Some(window), Some(pane)) = self.window_of(record) else {
             return Ok(());
         };
+        if self.lift_unentered(record, &pane)? {
+            return Ok(());
+        }
         let ready = self.readiness_on_a_look(record, &window, &pane).await?;
         if let Some(input) = window.human_input() {
             record.delivery.borrow_mut().input = Some(input);
@@ -734,7 +813,7 @@ impl Dispatcher {
             .borrow()
             .uncleared
             .clone()
-            .filter(|stale| stale.pane == pane);
+            .filter(|stale| stale.pane == pane && stale.unentered.is_none());
         if let Some(stale) = &stale {
             // The human may have sent it from there: the window's record shows it
             // given since its Enter was withheld, and it arrived. Nothing of it is
@@ -755,7 +834,7 @@ impl Dispatcher {
                 .seams
                 .ledger
                 .borrow()
-                .copied_items_since(record.id, &marker_of(stale.message), &stale.since)?
+                .copied_items_since(record.id, Some(&marker_of(stale.message)), &stale.since)?
                 .into_iter()
                 .find(|(_, text)| is_paste_of(text, stale.message, first.as_deref()))
                 .map(|(item, _)| item);
@@ -884,6 +963,9 @@ impl Dispatcher {
             (None, Some(shown)) => Some(json!({ "boxShown": shown })),
             (look, None) => look,
         };
+        // Where the copy stands, read before the delivery begins: a read that fails leaves the
+        // message queued, never begun with nothing pasted (T-2657 finding 3).
+        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
         let begun = match begun_look {
             Some(look) => self
                 .seams
@@ -896,7 +978,7 @@ impl Dispatcher {
         {
             let mut part = record.delivery.borrow_mut();
             part.paced = None;
-            part.begun_at = Some((message.id, at));
+            part.begun_at = Some((message.id, at.clone()));
         }
         let owner = record.window.borrow().owner;
         if self.begins_a_turn(owner, &begun.message)? {
@@ -927,6 +1009,13 @@ impl Dispatcher {
         // and so did the rest the window was seen at, as every monitor of the turn will.
         self.mark_turn(record, &pane).await;
         record.held.borrow_mut().rests.pasted();
+        // A paste that gets no Enter is marked with the look it went in on, and the pastes in a
+        // row into this pane that got none before it.
+        let unentered_before = self.unentered_before(record, &pane);
+        let licensed_at = match &licence {
+            Some(PasteLicence::Go { at, .. }) => Some(at.clone()),
+            _ => None,
+        };
         // The adapter asks the ledger at its hand-over whether the project is still
         // open and nothing of the paste was withdrawn since it was begun.
         let admitting = Admitting::handing(self, message.id, carried.clone());
@@ -987,6 +1076,38 @@ impl Dispatcher {
             self.give_back(message.id, admitting.because())?;
             return failed.map_or(Ok(()), Err);
         }
+        // The paste went in and got no Enter, the window having drawn nothing of it: nothing was
+        // sent, so it was not handed over. It goes back to its queue with no attempt spent, the
+        // pane is marked, and it goes again at the window's next rest, with no key before it, only
+        // on a screen as it was (`licence_paste`). One withdrawn or settled meanwhile is not given
+        // back; the pane is marked all the same, for its box may come to hold the paste.
+        if matches!(outcome, Admission::Unentered { .. }) {
+            let tries = unentered_before.saturating_add(1);
+            let why = unentered_words(tries);
+            // The pane's mark first: its box may hold the paste whatever the ledger says next
+            // (T-2654 finding 8).
+            if let Some(licensed) = licensed_at {
+                self.mark_unentered(
+                    record,
+                    &pane,
+                    message.id,
+                    carried,
+                    (at, boundary),
+                    licensed,
+                    tries,
+                );
+            }
+            self.rest_ends(record);
+            self.changed();
+            record.delivery.borrow_mut().unrefunded = Some((message.id, why));
+            // Held for its window's reason only where it is back in its queue: one read whole
+            // meanwhile, withdrawn or settled waits for nothing (T-2654 finding 5).
+            if self.refund_unentered(record)? == Some(true) {
+                let why = unentered_words(tries);
+                self.held_once(record, message.id, &why).await?;
+            }
+            return Ok(());
+        }
         let mut delivering = self.delivering(record, message.id, carried);
         let since = delivering.since;
         // The window was at rest when it was handed over, unless its harness holds what
@@ -1006,9 +1127,10 @@ impl Dispatcher {
                     seen: latest.as_ref().map(|look| look.at().seen),
                 })
             }
-            Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. } => {
-                None
-            }
+            Admission::Refused { .. }
+            | Admission::Busy { .. }
+            | Admission::LookAgain { .. }
+            | Admission::Unentered { .. } => None,
         };
         delivering.session = session;
         if let Admission::Refused { reason } = &outcome {
@@ -1107,6 +1229,9 @@ impl Dispatcher {
         let (Some(window), Some(pane)) = self.window_of(record) else {
             return Ok(());
         };
+        if self.lift_unentered(record, &pane)? {
+            return Ok(());
+        }
         let ready = self.readiness_on_a_look(record, &window, &pane).await?;
         record.delivery.borrow_mut().input = window.human_input();
         // Forgotten, closed, handed or given up while the window got ready: nothing.
@@ -1121,10 +1246,29 @@ impl Dispatcher {
         let Some(message) = self.seams.ledger.borrow().message(first.message)? else {
             return Ok(());
         };
+        // Read whole by its recipient while it was held (its window drew nothing of a paste and
+        // waits for the person, say): owed no more, and held for nothing. The pane's mark stays,
+        // for the box may hold the paste still (T-2654 finding 5).
+        if self
+            .seams
+            .ledger
+            .borrow_mut()
+            .owed_unless_read(first.message)?
+            != Owed::Still
+        {
+            self.owe_nothing(record, first.message);
+            return Ok(());
+        }
         match ready {
             Readiness::Ready => self.came_up(record),
             Readiness::Held(held) => {
                 let unsent = held.for_typing();
+                // Held for the person over a paste the window drew nothing of (its screen changed
+                // since, a key of theirs, or the last of the pastes): theirs to send or clear, as
+                // what they typed is, and the launch's time is not spent on it; its held notice
+                // tells them (T-2654 finding 6).
+                let spared =
+                    unsent || matches!(held, Held::ForHuman(_)) && self.unentered_in(record, &pane);
                 {
                     let now = self.now();
                     let mut part = record.delivery.borrow_mut();
@@ -1137,7 +1281,7 @@ impl Dispatcher {
                     // What the human typed is theirs to send: the launch's time is not
                     // spent while it waits for them, as it is not while the window asks
                     // whether to trust its folder (`trust`).
-                    if unsent {
+                    if spared {
                         let now = self.now();
                         if let Some(delivering) = part
                             .delivering
@@ -1227,6 +1371,9 @@ impl Dispatcher {
         // The look that licensed this first paste, kept for the one look made if its record is
         // late (`boxChanged`).
         let licensing = record.delivery.borrow().looked.clone();
+        let unentered_before = self.unentered_before(record, &pane);
+        let pasted_at = self.seams.ledger.borrow_mut().now();
+        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
         let handed = self
             .hand_over(
                 &*window,
@@ -1300,6 +1447,30 @@ impl Dispatcher {
                     Some(why),
                 )
             }
+            // Written with no Enter, the window having drawn nothing of it: nothing was sent, so
+            // nothing was handed over. The pane is marked, and it goes again at a later ready
+            // look within the launch's time, as `deliver`'s does, with no key before it.
+            Admission::Unentered { .. } => {
+                let tries = unentered_before.saturating_add(1);
+                if let Some(PasteLicence::Go { at, .. }) = &licence {
+                    self.mark_unentered(
+                        record,
+                        &pane,
+                        first.message,
+                        first.carried.clone(),
+                        (pasted_at, boundary),
+                        at.clone(),
+                        tries,
+                    );
+                }
+                let why = unentered_words(tries);
+                (
+                    Some(format!(
+                        "the window is not ready for its first message: {why}"
+                    )),
+                    Some(why),
+                )
+            }
         };
         if let Some(reason) = turned_away {
             // Nothing written: handed to nobody, and read where its recipient read it whole
@@ -1337,7 +1508,23 @@ impl Dispatcher {
                 .borrow_mut()
                 .question_brief_handed_over(first.message)?;
         }
-        record.delivery.borrow_mut().held = None;
+        {
+            // The paste went, its Enter with it: the box the last one lay in was sent or pasted
+            // over, as `deliver`'s clears its mark. Kept, it would hold this window's next
+            // Enter and its next paste for a box that holds nothing of ours (T-2654 finding 1).
+            let mut part = record.delivery.borrow_mut();
+            part.held = None;
+            if matches!(
+                outcome,
+                Admission::Admitted { .. } | Admission::Uncertain { .. }
+            ) && part
+                .uncleared
+                .as_ref()
+                .is_some_and(|stale| stale.pane == pane)
+            {
+                part.uncleared = None;
+            }
+        }
         let now = self.now();
         if let Some(delivering) = record
             .delivery
@@ -1362,11 +1549,198 @@ impl Dispatcher {
                 }
                 Admission::Refused { .. }
                 | Admission::Busy { .. }
-                | Admission::LookAgain { .. } => None,
+                | Admission::LookAgain { .. }
+                | Admission::Unentered { .. } => None,
             };
         }
         self.changed();
         Ok(())
+    }
+
+    /// Gives back to its queue the message of a paste that got no Enter, where the ledger has not
+    /// yet ([`DeliveryPart::unrefunded`]): with no attempt spent, if it is on its way still. True
+    /// where it is queued now, false where it waits for nothing (read whole meanwhile, withdrawn,
+    /// settled), none where nothing was owed. A failure of the ledger keeps it owed for the next
+    /// look, and is the error.
+    pub(crate) fn refund_unentered(&self, record: &Record) -> Result<Option<bool>, EngineError> {
+        let Some((message, why)) = record.delivery.borrow().unrefunded.clone() else {
+            return Ok(None);
+        };
+        let found = self.seams.ledger.borrow().message(message)?;
+        let queued = match found {
+            Some(found) if found.state == "delivering" => {
+                let given = self
+                    .seams
+                    .ledger
+                    .borrow_mut()
+                    .retry_delivery(message, &why, true)?;
+                given.state == "queued"
+            }
+            _ => false,
+        };
+        let mut part = record.delivery.borrow_mut();
+        if part
+            .unrefunded
+            .as_ref()
+            .is_some_and(|(owed, _)| *owed == message)
+        {
+            part.unrefunded = None;
+        }
+        Ok(Some(queued))
+    }
+
+    /// Whether a paste into `pane`, this window, got no Enter and its mark stands: no key goes into
+    /// it but the paste's own.
+    pub(crate) fn unentered_in(&self, record: &Record, pane: &Pane) -> bool {
+        self.unentered_before(record, pane) > 0
+    }
+
+    /// Whether `delivering`, a launch's first message owed to its window, is held for the person
+    /// over a paste of it the window drew nothing of: the window's wait is the person's, and its
+    /// pane holds the mark of that paste ([`Dispatcher::hand_first`]).
+    pub(crate) fn held_over_unentered(&self, record: &Record, delivering: &Delivering) -> bool {
+        let held = {
+            let part = record.delivery.borrow();
+            delivering.owed.is_some() && part.for_human.is_some()
+        };
+        let pane = record.window.borrow().pane.clone();
+        held && pane.is_some_and(|pane| self.unentered_in(record, &pane))
+    }
+
+    /// How many pastes in a row into `pane` got no Enter: none where its mark is not of one.
+    fn unentered_before(&self, record: &Record, pane: &Pane) -> u8 {
+        record
+            .delivery
+            .borrow()
+            .uncleared
+            .as_ref()
+            .filter(|stale| &stale.pane == pane)
+            .and_then(|stale| stale.unentered.as_ref())
+            .map_or(0, |unentered| unentered.tries)
+    }
+
+    /// Marks `pane` with the paste of `message` that got no Enter: pasted at `since` on the ledger's
+    /// clock, on the look `at`, the `tries`th in a row.
+    #[allow(clippy::too_many_arguments)]
+    fn mark_unentered(
+        &self,
+        record: &Record,
+        pane: &Pane,
+        message: i64,
+        carried: Vec<i64>,
+        since: (String, cf_ledger::TranscriptBoundary),
+        at: cf_harness::At,
+        tries: u8,
+    ) {
+        let (since, after) = since;
+        let mut part = record.delivery.borrow_mut();
+        let sent_before = part
+            .sent_after_task
+            .iter()
+            .map(|sent| std::sync::Arc::clone(&sent.text))
+            .collect();
+        part.uncleared = Some(Uncleared {
+            pane: pane.clone(),
+            message,
+            carried,
+            since,
+            unquiet_since: None,
+            unquiet_last: None,
+            unentered: Some(UnenteredMark {
+                at,
+                tries,
+                after,
+                sent_before,
+                answered: self.seams.time.monotonic_ms(),
+            }),
+        });
+    }
+
+    /// The mark of a paste that got no Enter lifts once the window's record shows any message
+    /// given to it since: a send empties the box. Where that message is the paste (an item it
+    /// begins, so words of the person's typed behind it confirm it too), the person's Enter sent
+    /// it: it is confirmed as sent by hand, and never pasted again; true where it was. A mark of
+    /// another pane is left: the window opened since has a box of its own.
+    pub(crate) fn lift_unentered(&self, record: &Record, pane: &Pane) -> Result<bool, EngineError> {
+        let Some(stale) = record
+            .delivery
+            .borrow()
+            .uncleared
+            .clone()
+            .filter(|stale| &stale.pane == pane && stale.unentered.is_some())
+        else {
+            return Ok(false);
+        };
+        let Some(mark) = stale.unentered.as_ref() else {
+            return Ok(false);
+        };
+        let mut given = self
+            .seams
+            .ledger
+            .borrow()
+            .user_items_after(record.id, &mark.after)?;
+        // A message given after the task's turn, which the copy never holds: a send of the
+        // person's own all the same, and maybe the paste, by its words.
+        given.extend(sent_since(
+            &record.delivery.borrow().sent_after_task,
+            &mark.sent_before,
+        ));
+        if given.is_empty() {
+            return Ok(false);
+        }
+        let found = self.seams.ledger.borrow().message(stale.message)?;
+        let first = match &found {
+            Some(found) => self.brief_given_first(found)?,
+            None => None,
+        };
+        let sent = given
+            .into_iter()
+            .find(|(_, text)| is_paste_of(text, stale.message, first.as_deref()))
+            .map(|(item, _)| item);
+        // The ledger first, the mark after, as the withheld Enter's (`deliver`): a write that
+        // fails leaves the mark, and the next look confirms it then (T-2654 finding 8).
+        let confirmed = match (sent, found) {
+            (Some(item), Some(found)) => {
+                let receipt = json!({ "item": item });
+                match found.state.as_str() {
+                    // Given back to its queue, as `deliver` gives one; or withdrawn or given up
+                    // since, which arrived all the same and says so in its receipt.
+                    "queued" | "cancelled" | "failed" => {
+                        let tells = self.tells_a_role(&found)?;
+                        self.seams.ledger.borrow_mut().confirm_sent_by_hand(
+                            stale.message,
+                            &stale.carried,
+                            &receipt,
+                            tells == Some(true),
+                        )?;
+                        true
+                    }
+                    // A launch's first message, owed to its window still (`hand_first`), or one
+                    // whose giving back the ledger failed (`refund_unentered`).
+                    "delivering" => {
+                        self.confirm_delivered(&found, &receipt)?;
+                        self.owe_nothing(record, stale.message);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        {
+            let mut part = record.delivery.borrow_mut();
+            part.uncleared = None;
+            if confirmed
+                && part
+                    .unrefunded
+                    .as_ref()
+                    .is_some_and(|(owed, _)| *owed == stale.message)
+            {
+                part.unrefunded = None;
+            }
+        }
+        self.changed();
+        Ok(confirmed)
     }
 
     /// Why the window is not ready for `message`, its launch's first, which it is owed:
@@ -1553,6 +1927,7 @@ impl Dispatcher {
         // pasted into, beside the ledger's note of the hand-over.
         let paste = match &handed {
             Ok(Admission::Admitted { paste, .. } | Admission::Uncertain { paste, .. }) => *paste,
+            Ok(Admission::Unentered { paste, .. }) => Some(*paste),
             Ok(
                 Admission::Refused { .. } | Admission::Busy { .. } | Admission::LookAgain { .. },
             )

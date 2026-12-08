@@ -55,6 +55,8 @@ pub(crate) const INPUT_STALE_PAGE: &str = "pane-input-stale-page";
 /// A skip whose number cannot be spent yet: the page asks again, and the skip stays pending.
 pub const SKIP_PENDING: &str = "pane-input-skip-pending";
 const INPUT_FAILED: &str = "input-failed";
+/// The code of a paste that went in with no Enter, the window having drawn nothing of it.
+const UNECHOED: &str = "unechoed";
 
 /// Where a paste's worker leaves its report, for whoever asked for the paste to read once it is
 /// answered. Two slots are equal where they are the same one.
@@ -89,6 +91,8 @@ pub enum InputWork {
         at: Option<At>,
         read_empty: Option<ReadEmpty>,
         clear_first: Option<Vec<u8>>,
+        /// No Enter where the window draws nothing of the paste ([`Paste::enter_needs_echo`]).
+        enter_needs_echo: bool,
         /// Where the worker leaves how the paste went, once it has ([`PasteReport`]).
         report: PasteSlot,
     },
@@ -113,15 +117,25 @@ impl InputWork {
 /// A failed write is uncertain and also holds this generation until restart.
 #[derive(Clone, Debug)]
 pub enum InputError {
-    Refused { code: &'static str, cause: String },
+    Refused {
+        code: &'static str,
+        cause: String,
+    },
     Uncertain(String),
     FailedWrite(String),
+    /// The paste went in and no Enter was written: the window drew nothing of it
+    /// ([`ArbiterError::Unechoed`]). Admitted, never a refusal: its bytes are in the window's
+    /// terminal, and nothing of them was sent.
+    Unentered(String),
 }
 
 impl InputError {
     /// Whether some of this input may already have reached the pane.
     pub fn is_uncertain(&self) -> bool {
-        matches!(self, Self::Uncertain(_) | Self::FailedWrite(_))
+        matches!(
+            self,
+            Self::Uncertain(_) | Self::FailedWrite(_) | Self::Unentered(_)
+        )
     }
 
     /// Whether the pane's generation refuses later input until replaced.
@@ -164,6 +178,12 @@ impl InputError {
                 "error":"uncertain",
                 "cause":cause,
             }),
+            Self::Unentered(cause) => json!({
+                "ok":false,
+                "admitted":true,
+                "error":UNECHOED,
+                "cause":cause,
+            }),
         }
     }
 }
@@ -172,9 +192,10 @@ impl InputError {
 impl fmt::Display for InputError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused { cause, .. } | Self::Uncertain(cause) | Self::FailedWrite(cause) => {
-                formatter.write_str(cause)
-            }
+            Self::Refused { cause, .. }
+            | Self::Uncertain(cause)
+            | Self::FailedWrite(cause)
+            | Self::Unentered(cause) => formatter.write_str(cause),
         }
     }
 }
@@ -183,6 +204,7 @@ impl From<ArbiterError> for InputError {
     fn from(error: ArbiterError) -> Self {
         let code = match &error {
             ArbiterError::Pane(_) => return Self::FailedWrite(error.to_string()),
+            ArbiterError::Unechoed => return Self::Unentered(error.to_string()),
             ArbiterError::Stale => "stale-pane",
             ArbiterError::Busy => "paste-in-flight",
             ArbiterError::InputFailed => INPUT_FAILED,
@@ -1965,7 +1987,7 @@ impl InputQueue {
         read_empty: Option<ReadEmpty>,
         clear_first: Option<Vec<u8>>,
     ) -> Result<oneshot::Receiver<InputResponse>, InputError> {
-        self.paste_reported(key, body, at, read_empty, clear_first)
+        self.paste_reported(key, body, at, read_empty, clear_first, false)
             .map(|(pending, _)| pending)
     }
 
@@ -1977,6 +1999,7 @@ impl InputQueue {
         at: Option<At>,
         read_empty: Option<ReadEmpty>,
         clear_first: Option<Vec<u8>>,
+        enter_needs_echo: bool,
     ) -> Result<(oneshot::Receiver<InputResponse>, PasteSlot), InputError> {
         let report = PasteSlot::default();
         let pending = self.submit(
@@ -1986,6 +2009,7 @@ impl InputQueue {
                 at,
                 read_empty,
                 clear_first,
+                enter_needs_echo,
                 report: report.clone(),
             },
         )?;
@@ -2256,6 +2280,7 @@ fn input_worker(
                 at,
                 read_empty,
                 clear_first,
+                enter_needs_echo,
                 report,
             } => {
                 let pasted = arbiter.write_paste(
@@ -2266,6 +2291,7 @@ fn input_worker(
                         at,
                         read_empty,
                         clear_first: clear_first.as_deref(),
+                        enter_needs_echo,
                     },
                 );
                 match pasted {

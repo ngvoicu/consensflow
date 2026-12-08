@@ -145,7 +145,7 @@ runs = ["paste-enter-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = "            timing.wait(self.clock.as_ref(), &output, at);"
+find = "            timing.wait(self.clock.as_ref(), &output, at, None);"
 replace = "            drop((output, at, timing));"
 
 [[plant]]
@@ -232,7 +232,7 @@ runs = ["paste-enter-console"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = "            timing.wait(self.clock.as_ref(), &output, at);"
+find = "            timing.wait(self.clock.as_ref(), &output, at, None);"
 replace = "            drop((output, at, timing));"
 
 [[plant]]

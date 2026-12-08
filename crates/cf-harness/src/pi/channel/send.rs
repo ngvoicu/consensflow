@@ -172,6 +172,7 @@ impl Answer {
         Sent {
             ok: self.ok,
             refused: self.admitted == Some(false),
+            admitted: self.admitted == Some(true),
             cause: self.cause.clone(),
             error: self.error.map(str::to_owned),
             paste: None,

@@ -16,7 +16,9 @@
 //! drawn, and whether its input box has been drawn at all, before any window's first paste. agy
 //! drops what is pasted before its box is there (T-2495). Its delivery is one paste and one
 //! Enter ([`Window::sent_once`]): the box's words are never read, and a paste the record never
-//! showed is held, not sent again.
+//! showed is held, not sent again. A paste agy drew nothing of gets no Enter
+//! ([`Window::enter_needs_echo`]): it was not handed over, and is pasted again with no key before
+//! it, only on a screen as it was when it went in.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -370,6 +372,12 @@ impl Window for AgyWindow {
     }
 
     fn sent_once(&self) -> bool {
+        true
+    }
+
+    /// agy threw away a paste it drew nothing of and its Enter fell on an empty box (T-2630:
+    /// m-22710, m-22790): its pastes ask the host for no Enter where it draws nothing of them.
+    fn enter_needs_echo(&self) -> bool {
         true
     }
 

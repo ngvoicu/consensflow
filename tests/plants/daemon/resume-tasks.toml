@@ -1937,6 +1937,7 @@ find = """
                     since,
                     unquiet_since: None,
                     unquiet_last: None,
+                    unentered: None,
                 });"""
 replace = """
                 let _ = (pane, carried, since);"""
@@ -2092,8 +2093,8 @@ runs = ["engine-stale-box"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/transcripts/read.rs"
-find = "         AND t.compaction = 0 AND instr(t.text, ?) > 0 AND t.copied_at >= ?"
-replace = "         AND t.compaction = 0 AND instr(t.text, ?) > 0 AND (t.copied_at >= ? OR 1)"
+find = "         AND t.compaction = 0 AND (?2 IS NULL OR instr(t.text, ?2) > 0) AND t.copied_at >= ?3"
+replace = "         AND t.compaction = 0 AND (?2 IS NULL OR instr(t.text, ?2) > 0) AND (t.copied_at >= ?3 OR 1)"
 
 [[plant]]
 name = "resume tasks: the mark of a paste the human sent goes before the ledger has it"
@@ -2102,8 +2103,12 @@ runs = ["engine-stale-box"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = "                self.seams.ledger.borrow_mut().confirm_sent_by_hand("
-replace = """                record.delivery.borrow_mut().uncleared = None;
+find = """                    None => None,
+                };
+                self.seams.ledger.borrow_mut().confirm_sent_by_hand("""
+replace = """                    None => None,
+                };
+                record.delivery.borrow_mut().uncleared = None;
                 self.seams.ledger.borrow_mut().confirm_sent_by_hand("""
 
 [[plant]]

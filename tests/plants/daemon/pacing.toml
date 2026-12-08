@@ -220,8 +220,8 @@ runs = ["pacing-kit"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/arrival.rs"
-find = "                .copied_items_since(participant, &marker_of(message), &begun)?"
-replace = "                .copied_items_since(participant, &marker_of(message), &begun[..0])?"
+find = "                .copied_items_since(participant, Some(&marker_of(message)), &begun)?"
+replace = "                .copied_items_since(participant, Some(&marker_of(message)), &begun[..0])?"
 
 [[plant]]
 name = "questions first: every queue goes oldest first"

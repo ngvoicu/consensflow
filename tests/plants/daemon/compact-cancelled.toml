@@ -111,9 +111,8 @@ runs = ["compact-cancelled-adapter"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/look.rs"
-find = '''    let clear_first = (stale && reads != BoxReading::Empty).then_some(clear);'''
-replace = '''    let clear_first = None::<&'static [u8]>;
-    let _ = (stale, clear);'''
+find = '''    let clear_first = if stale && reads != BoxReading::Empty {'''
+replace = '''    let clear_first = if false && stale && reads != BoxReading::Empty {'''
 
 [[plant]]
 name = "compact-cancelled: the adapter never clears the box a cancel left, and the worker's result goes in behind the /compact"
@@ -133,8 +132,8 @@ runs = ["compact-cancelled-adapter"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/shared/look.rs"
-find = """    let clear_first = (stale && reads != BoxReading::Empty).then_some(clear);"""
-replace = """    let clear_first = stale.then_some(clear);"""
+find = """    let clear_first = if stale && reads != BoxReading::Empty {"""
+replace = """    let clear_first = if stale {"""
 
 [[plant]]
 name = "compact-cancelled: a box the screen does not show after a cancel is pasted into, behind what it may hold"

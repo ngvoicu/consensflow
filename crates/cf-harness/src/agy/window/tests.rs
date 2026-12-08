@@ -83,6 +83,7 @@ fn go() -> PasteLicence {
         },
         read_empty: None,
         clear_first: None,
+        enter_needs_echo: false,
     }
 }
 
@@ -367,6 +368,8 @@ fn a_delivery_is_one_paste_and_no_other_request_of_the_pane() {
     let window = home.window(Some("c-1"));
     home.hook_said("c-1");
     assert!(window.sent_once());
+    // Its pastes ask the host for no Enter where it draws nothing of them (T-2649).
+    assert!(window.enter_needs_echo());
     assert_eq!(
         finished(window.unsent_words(&ScriptedHost::default(), &pane())),
         None

@@ -3892,3 +3892,1068 @@ fn a_note_the_host_took_unnoted_is_never_pasted_again_after_a_close_and_resume()
     run(&c, 4);
     assert_eq!(c.message(message).state, "read");
 }
+
+// ---- T-2649: a paste agy drew nothing of gets no Enter, and goes again on its screen ----
+
+/// agy's screen with `body` in its box, from a host that withholds the Enter of a paste that asks
+/// for its echo and gets none (`enterNeedsEcho`).
+fn snap_asking(c: &Context, drawn: Vec<String>) {
+    let tail = cf_proto::panes::word_tail(drawn.clone(), cf_proto::panes::TAIL_LINES);
+    c.host.set_snapshot(json!({
+        "bottom": drawn, "tail": tail, "typed": 0, "unsent": false, "pasteInFlight": false,
+        "quietMs": 60000, "screenQuietMs": 60000, "enterNeedsEcho": true
+    }));
+}
+
+/// The bodies of every `pane.write_paste` the engine asked, in order.
+fn paste_requests(c: &Context) -> Vec<Value> {
+    c.host
+        .requests()
+        .into_iter()
+        .filter(|(op, _)| op == "pane.write_paste")
+        .map(|(_, body)| body)
+        .collect()
+}
+
+/// Every key or Enter the engine wrote into a pane outside a paste: none goes into an agy window.
+fn keys_outside_pastes(c: &Context) -> Vec<(String, Value)> {
+    c.host
+        .requests()
+        .into_iter()
+        .filter(|(op, _)| op == "pane.input" || op == "pane.enter")
+        .collect()
+}
+
+/// The `delivery.handed` events of `message`.
+fn handed_events(c: &Context, message: i64) -> i64 {
+    c.ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT COUNT(*) FROM event WHERE kind = 'delivery.handed'
+               AND json_extract(data, '$.message') = ?",
+            [message],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+}
+
+/// Passes until `pastes` holds `count` pastes, at most ten: the settle is none in these tests, so
+/// the next paste may come at the next pass.
+fn until_pasted(c: &Context, pastes: &Rc<RefCell<Vec<String>>>, count: usize) {
+    for _ in 0..10 {
+        if pastes.borrow().len() >= count {
+            return;
+        }
+        c.pass().unwrap();
+    }
+}
+
+/// The reports the trace's `delivery.pasted` holds for `message`, in order.
+fn pasted_reports(c: &Context, message: i64) -> Vec<cf_proto::panes::PasteReport> {
+    c.trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            cf_proto::trace::Traced::Window {
+                event: cf_proto::trace::WindowEvent::Pasted { message: of, paste },
+                ..
+            } if *of == message => Some(*paste),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An agy chief at rest, its host asking: the paste of a note to it is answered `unechoed`
+/// `unechoed` times.
+fn chief_unechoed(unechoed: usize) -> (Home, Context, i64, Rc<RefCell<Vec<String>>>) {
+    let home = Home::opened(1);
+    let c = engine(&home);
+    snap_asking(&c, rows(""));
+    let project = agy_chief(&c, home.path());
+    passes(&c, 3);
+    let pastes = pastes_of(&c);
+    c.host.unechoed_pastes.set(unechoed);
+    (home, c, project, pastes)
+}
+
+/// The field's loss, fixed (T-2630, m-22710): agy drew nothing of the paste and the host wrote no
+/// Enter. Not handed over: no `delivery.handed`, back in its queue with its attempt given back and
+/// no `handed_at`, the trace holding the host's report. At the window's next rest, its screen as
+/// it was, it is pasted once more with no key before it and asking again; one Enter in all, the
+/// host's; and confirmed where the record shows it.
+#[test]
+fn an_unentered_paste_is_given_back_and_pasted_once_more_with_no_key() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    assert_eq!(pastes.borrow().len(), 1, "the first paste");
+    assert_eq!(handed_events(&c, note.id), 0, "not handed over");
+    assert!(!c.ledger.borrow().handed_once(note.id).unwrap());
+    let given_back = c.message(note.id);
+    assert_eq!(given_back.state, "queued", "back in its queue");
+    assert_eq!(given_back.attempts, 0, "no attempt spent");
+    let handed_at: Option<String> = c
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT handed_at FROM message WHERE id = ?",
+            [note.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(handed_at, None);
+    let reports = pasted_reports(&c, note.id);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(reports[0].enter, cf_proto::panes::EnterReason::Unechoed);
+    assert!(!reports[0].entered);
+    // The window's next rest, its screen as it was: pasted once more, and no more.
+    passes(&c, 6);
+    assert_eq!(pastes.borrow().len(), 2, "pasted once more");
+    let asked = paste_requests(&c);
+    assert_eq!(asked.len(), 2);
+    for request in &asked {
+        assert_eq!(request["enterNeedsEcho"], json!(true), "{request}");
+        assert!(request.get("clearFirst").is_none(), "no key: {request}");
+    }
+    assert_eq!(asked[0]["at"], asked[1]["at"], "on the screen as it was");
+    assert!(
+        keys_outside_pastes(&c).is_empty(),
+        "{:?}",
+        keys_outside_pastes(&c)
+    );
+    assert_eq!(handed_events(&c, note.id), 1, "handed over by the second");
+    let sent = pastes.borrow()[1].clone();
+    home.user(2, &sent);
+    passes(&c, 3);
+    assert_ne!(c.message(note.id).state, "delivering");
+    assert_ne!(c.message(note.id).state, "queued");
+    assert_eq!(pastes.borrow().len(), 2);
+}
+
+/// The reasons the trace held `message` for, in order.
+fn held_reasons(c: &Context, message: i64) -> Vec<String> {
+    c.trace
+        .lines
+        .borrow()
+        .iter()
+        .filter_map(|line| match &line.what {
+            cf_proto::trace::Traced::Window {
+                event:
+                    cf_proto::trace::WindowEvent::DeliveryHeld {
+                        message: of,
+                        reason,
+                        ..
+                    },
+                ..
+            } if *of == message => Some(reason.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Why the chief's window holds its next message, as the board says it.
+fn for_human(c: &Context, project: i64) -> Option<String> {
+    let chief = c.id(project, "chief");
+    c.dispatcher.held_back(chief).map(|held| held.reason)
+}
+
+/// The screen changed since the paste that got no Enter (agy woke and drew it): its box may hold
+/// it, so nothing more is written, and the window is held for the person at once, in the words that
+/// tell them what to do. The message is not failed.
+#[test]
+fn a_screen_that_changed_since_an_unentered_paste_holds_the_window_and_nothing_is_written() {
+    let (_home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    snap_asking(&c, rows(&sent));
+    c.advance(10_000);
+    passes(&c, 6);
+    assert_eq!(pastes.borrow().len(), 1, "nothing written again");
+    assert!(keys_outside_pastes(&c).is_empty());
+    assert_eq!(c.message(note.id).state, "queued");
+    let held = for_human(&c, project).expect("held for the person");
+    assert!(held.contains("will not paste it again"), "{held}");
+    assert!(held.contains("press Enter to send it"), "{held}");
+}
+
+/// The person pressed Enter on the paste their window drew late: the record shows it given since,
+/// so it is confirmed as sent by hand and never pasted again.
+#[test]
+fn an_unentered_paste_the_person_sent_is_confirmed_and_not_pasted_again() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    snap_asking(&c, rows(&sent));
+    passes(&c, 3);
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "done");
+    home.hook("Stop", &sent);
+    snap_asking(&c, rows(""));
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(pastes.borrow().len(), 1, "never pasted again");
+    let state = c.message(note.id).state;
+    assert!(
+        state != "queued" && state != "delivering",
+        "confirmed: {state}"
+    );
+    assert_eq!(for_human(&c, project), None);
+}
+
+/// A message of the person's own given to the window since lifts the mark (a send empties the box):
+/// the note goes again as any other, once.
+#[test]
+fn a_message_of_the_persons_since_lifts_the_mark() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    // Their own words, and the screen they leave.
+    snap_asking(&c, rows("my own words"));
+    passes(&c, 3);
+    assert_eq!(pastes.borrow().len(), 1);
+    home.hook("PreInvocation", "my own words");
+    home.user(2, "my own words");
+    home.say(3, "ok");
+    home.hook("Stop", "my own words");
+    snap_asking(&c, rows(""));
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(copies_of(&pastes, note.id), 2, "pasted once more");
+    let last = paste_requests(&c).last().cloned().unwrap();
+    assert!(last.get("clearFirst").is_none(), "{last}");
+    assert!(keys_outside_pastes(&c).is_empty());
+}
+
+/// A key of the person's counted since the paste that got no Enter, on the same screen: their
+/// words may be in the box with it, so nothing is written and the window is held for them.
+#[test]
+fn a_key_of_the_persons_since_holds_it_for_them_and_nothing_is_written() {
+    let (_home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let tail = cf_proto::panes::word_tail(rows(""), cf_proto::panes::TAIL_LINES);
+    c.host.set_snapshot(json!({
+        "bottom": rows(""), "tail": tail, "typed": 1, "unsent": false, "pasteInFlight": false,
+        "quietMs": 60000, "screenQuietMs": 60000, "typedQuietMs": 60000, "enterNeedsEcho": true
+    }));
+    c.advance(10_000);
+    passes(&c, 6);
+    assert_eq!(pastes.borrow().len(), 1, "nothing written again");
+    assert_eq!(c.message(note.id).state, "queued");
+    let held = for_human(&c, project).expect("held for the person");
+    assert!(held.contains("you have typed in it"), "{held}");
+}
+
+/// Three pastes in a row into one window that drew nothing of any: the window is held for the
+/// person, no fourth goes, for this message or the next, and no message fails.
+#[test]
+fn three_unentered_pastes_hold_the_window_and_no_fourth_goes() {
+    let (_home, c, project, pastes) = chief_unechoed(10);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 12);
+    assert_eq!(pastes.borrow().len(), 3, "three pastes and no fourth");
+    let reasons = held_reasons(&c, note.id);
+    for tries in 1..=3 {
+        let words =
+            format!("its paste got no Enter: the window drew nothing of it (paste {tries} of 3)");
+        assert!(
+            reasons.iter().any(|reason| reason.contains(&words)),
+            "{reasons:?}"
+        );
+    }
+    let next = c.note_from_consensflow(project, "chief", "second note");
+    c.advance(60_000);
+    passes(&c, 8);
+    assert_eq!(
+        pastes.borrow().len(),
+        3,
+        "nothing for the next message either"
+    );
+    assert_eq!(c.message(note.id).state, "queued");
+    assert_eq!(c.message(next.id).state, "queued");
+    let held = for_human(&c, project).expect("held for the person");
+    assert!(
+        held.contains("This window drew nothing of three pastes in a row"),
+        "{held}"
+    );
+    assert!(keys_outside_pastes(&c).is_empty());
+}
+
+/// A launch's first message the window drew nothing of is owed still and handed to nobody, and is
+/// pasted again within the launch's time, with no key, on the screen as it was.
+#[test]
+fn a_first_message_unentered_is_asked_again_within_the_launch() {
+    let home = Home::opened(2);
+    let c = engine(&home);
+    snap_asking(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "unentered-first",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.host.unechoed_pastes.set(1);
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    until_pasted(&c, &pastes, 1);
+    assert_eq!(copies_of(&pastes, first), 1);
+    assert_eq!(c.message(first).state, "delivering", "owed still");
+    assert_eq!(handed_events(&c, first), 0, "nothing was handed over");
+    assert!(
+        c.ledger
+            .borrow()
+            .handed_unshown(project)
+            .unwrap()
+            .iter()
+            .all(|(id, _)| *id != first),
+        "handed over to nobody"
+    );
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, first), 2, "pasted once more");
+    let asked = paste_requests(&c);
+    let ours: Vec<&Value> = asked
+        .iter()
+        .filter(|body| {
+            body["body"]
+                .as_str()
+                .unwrap_or("")
+                .contains(&format!("m-{first} "))
+        })
+        .collect();
+    assert_eq!(ours.len(), 2);
+    assert!(ours.iter().all(|body| body.get("clearFirst").is_none()));
+    assert_eq!(ours[0]["at"], ours[1]["at"]);
+    assert_eq!(handed_events(&c, first), 1);
+    assert!(keys_outside_pastes(&c)
+        .iter()
+        .all(|(_, body)| !body["id"].as_str().unwrap_or("").contains("zeus")));
+}
+
+/// The window closed and opened again after a paste it drew nothing of, its screen changed: the new
+/// window has a box of its own, and the message, back in its queue, is pasted into it at its first
+/// rest.
+#[test]
+fn a_window_closed_and_opened_again_is_pasted_the_unentered_message_at_its_first_rest() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    snap_asking(&c, rows(&sent));
+    passes(&c, 3);
+    assert_eq!(pastes.borrow().len(), 1);
+    let original = c.host.last("chief").unwrap().pane;
+    c.close_project(project).unwrap();
+    c.exit("chief");
+    later_launches(&home, 2, 4);
+    snap_asking(&c, rows(""));
+    c.resume_project(project).unwrap();
+    for _ in 0..20 {
+        c.advance(5_000);
+        passes(&c, 2);
+        if copies_of(&pastes, note.id) >= 2 {
+            break;
+        }
+    }
+    assert_ne!(c.host.last("chief").unwrap().pane, original);
+    assert_eq!(copies_of(&pastes, note.id), 2, "pasted into the new window");
+    let last = paste_requests(&c).last().cloned().unwrap();
+    assert_ne!(last["generation"], json!(original.generation), "{last}");
+    assert!(last.get("clearFirst").is_none());
+}
+
+/// A window that drew nothing of a paste may only be slow to read it (stopped, or busy after its
+/// turn): the next paste into it waits the settle from the host's answer, a launch's first message
+/// too (it is spared the settle otherwise), lest the window draw the two together and send them as
+/// one.
+#[test]
+fn the_paste_after_one_unentered_waits_the_settle_from_the_hosts_answer() {
+    let home = Home::opened(2);
+    let mut c = Context::made(cf_engine::testing::Made {
+        settle_ms: 3_000,
+        ..Default::default()
+    });
+    c.with_production_agy(home.path());
+    snap_asking(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "unentered-settle",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.host.unechoed_pastes.set(1);
+    let first = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    for _ in 0..20 {
+        if copies_of(&pastes, first) >= 1 {
+            break;
+        }
+        c.advance(500);
+        passes(&c, 1);
+    }
+    assert_eq!(copies_of(&pastes, first), 1);
+    // Within the settle: nothing.
+    for _ in 0..5 {
+        c.advance(500);
+        passes(&c, 2);
+    }
+    assert_eq!(
+        copies_of(&pastes, first),
+        1,
+        "pasted again within the settle"
+    );
+    // Past it: once more.
+    for _ in 0..4 {
+        c.advance(500);
+        passes(&c, 2);
+    }
+    assert_eq!(
+        copies_of(&pastes, first),
+        2,
+        "pasted once more past the settle"
+    );
+}
+
+// ---- T-2654: the review of the unentered paste's first build ----
+
+/// A note to `to` about task `number`, from the chief.
+fn task_note(
+    c: &Context,
+    project: i64,
+    to: &str,
+    number: i64,
+    body: &str,
+) -> cf_ledger::MessageView {
+    c.ledger
+        .borrow_mut()
+        .note(
+            project,
+            &cf_ledger::NewNote {
+                from: Some("chief".to_owned()),
+                to: to.to_owned(),
+                body: body.to_owned(),
+                task: Some(number),
+            },
+        )
+        .expect("a note")
+}
+
+/// A project whose worker zeus is an agy window, its host asking: zeus is given T-1, and its brief
+/// is pasted once, `unechoed` of the first pastes answered with no Enter. The context's settle is
+/// `settle_ms`.
+fn agy_worker_given(
+    unechoed: usize,
+    settle_ms: i64,
+) -> (Home, Context, i64, i64, Rc<RefCell<Vec<String>>>) {
+    let home = Home::opened(2);
+    let mut c = Context::made(cf_engine::testing::Made {
+        settle_ms,
+        ..Default::default()
+    });
+    c.with_production_agy(home.path());
+    snap_asking(&c, rows(""));
+    let project = c
+        .open_project(json!({"directory": home.path(), "name": "unentered-review",
+            "chief": {"harness": "claude-code", "model": "claude-opus-5"},
+            "staff": [{"agent": "zeus", "harness": "agy", "role": "worker", "tier": "standard",
+                "model": "gpt-oss-120b-medium"}]}))
+        .unwrap()
+        .unwrap()
+        .id;
+    let pastes = pastes_of(&c);
+    c.host.unechoed_pastes.set(unechoed);
+    let brief = c
+        .give(project, "zeus", "Report the answer.")
+        .message
+        .unwrap()
+        .id;
+    for _ in 0..20 {
+        if copies_of(&pastes, brief) >= 1 {
+            break;
+        }
+        c.advance(500);
+        passes(&c, 1);
+    }
+    assert_eq!(copies_of(&pastes, brief), 1, "the brief's first paste");
+    (home, c, project, brief, pastes)
+}
+
+/// Passes, one at a time, until `message` was pasted `count` times, at most twenty: the test acts
+/// between that paste and the next pass, which may paste it again.
+fn until_copies(c: &Context, pastes: &Rc<RefCell<Vec<String>>>, message: i64, count: usize) {
+    for _ in 0..20 {
+        if copies_of(pastes, message) >= count {
+            return;
+        }
+        c.advance(500);
+        c.timers.fire_next();
+        c.settle();
+        passes(c, 1);
+    }
+}
+
+/// The Enters the engine wrote into zeus's window outside a paste.
+fn enters_into_zeus(c: &Context) -> usize {
+    keys_outside_pastes(c)
+        .iter()
+        .filter(|(op, body)| {
+            op == "pane.enter" && body["id"].as_str().unwrap_or("").contains("zeus")
+        })
+        .count()
+}
+
+/// T-2654 finding 1: the watch of a brief its window's record shows with no turn begun on it
+/// presses no Enter into the window while a later paste into it that got no Enter is marked: the
+/// Enter would send that paste, and its own paste again would be a second copy.
+#[test]
+fn the_watch_of_a_brief_presses_no_enter_into_a_window_whose_later_paste_got_none() {
+    let (home, c, project, _brief, pastes) = agy_worker_given(0, 0);
+    let sent = pastes.borrow()[0].clone();
+    home.user(2, &sent);
+    home.hook("Stop", &sent);
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    c.host.unechoed_pastes.set(1);
+    let note = task_note(&c, project, "zeus", 1, "a later task note");
+    until_pasted(&c, &pastes, 2);
+    assert_eq!(c.message(note.id).state, "queued");
+    let late = pastes.borrow()[1].clone();
+    snap_asking(&c, rows(&late));
+    for _ in 0..6 {
+        c.advance(31_000);
+        passes(&c, 2);
+    }
+    assert_eq!(enters_into_zeus(&c), 0, "{:?}", keys_outside_pastes(&c));
+    assert_eq!(pastes.borrow().len(), 2, "nothing pasted again");
+}
+
+/// T-2657 finding 1: the watch of a brief spends nothing and pauses nothing while a later paste into
+/// its window that got no Enter is marked, though the person's words wait unsent in the box: the
+/// box may hold the paste, and the watch's turn is the person's to take.
+#[test]
+fn the_watch_of_a_brief_spends_and_pauses_nothing_on_unsent_words_over_a_marked_paste() {
+    let (home, c, project, _brief, pastes) = agy_worker_given(0, 0);
+    let sent = pastes.borrow()[0].clone();
+    home.user(2, &sent);
+    home.hook("Stop", &sent);
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    c.host.unechoed_pastes.set(1);
+    let note = task_note(&c, project, "zeus", 1, "a later task note");
+    until_pasted(&c, &pastes, 2);
+    assert_eq!(c.message(note.id).state, "queued");
+    let late = pastes.borrow()[1].clone();
+    let drawn = rows(&late);
+    let tail = cf_proto::panes::word_tail(drawn.clone(), cf_proto::panes::TAIL_LINES);
+    c.host.set_snapshot(json!({
+        "bottom": drawn, "tail": tail, "typed": 0, "unsent": true, "pasteInFlight": false,
+        "quietMs": 60000, "screenQuietMs": 60000, "enterNeedsEcho": true
+    }));
+    for _ in 0..8 {
+        c.advance(31_000);
+        passes(&c, 2);
+    }
+    assert_eq!(enters_into_zeus(&c), 0, "{:?}", keys_outside_pastes(&c));
+    assert_eq!(pastes.borrow().len(), 2, "nothing pasted again");
+    assert_eq!(
+        c.task(project, 1).task.state,
+        "working",
+        "the watch paused nothing"
+    );
+}
+
+/// T-2654 finding 1: a launch's first message pasted again and handed over leaves no mark of the
+/// paste before it: the watch of the brief, which its record shows with no turn begun on it, presses
+/// its Enter once more, as for any brief.
+#[test]
+fn a_first_message_pasted_again_and_handed_over_leaves_no_mark_on_its_window() {
+    let (home, c, project, brief, pastes) = agy_worker_given(1, 0);
+    until_copies(&c, &pastes, brief, 2);
+    assert_eq!(copies_of(&pastes, brief), 2, "pasted again");
+    assert_eq!(handed_events(&c, brief), 1);
+    let sent = pastes.borrow()[1].clone();
+    home.user(2, &sent);
+    home.hook("Stop", &sent);
+    passes(&c, 3);
+    assert_eq!(c.task(project, 1).task.state, "working");
+    for _ in 0..4 {
+        c.advance(31_000);
+        passes(&c, 2);
+    }
+    assert_eq!(
+        enters_into_zeus(&c),
+        1,
+        "its Enter, pressed once more: {:?}",
+        keys_outside_pastes(&c)
+    );
+}
+
+/// An agy chief that took one note and answered it, its conversation's copy holding the note, and
+/// then a second note pasted with no Enter: its pastes, and the second note.
+fn chief_unentered_after_a_turn() -> (Home, Context, i64, Rc<RefCell<Vec<String>>>, i64) {
+    let (home, c, project, pastes) = chief_unechoed(0);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "noted");
+    home.hook("Stop", &sent);
+    passes(&c, 4);
+    assert_ne!(c.message(first.id).state, "queued");
+    c.host.unechoed_pastes.set(1);
+    let note = c.note_from_consensflow(project, "chief", "second note");
+    until_copies(&c, &pastes, note.id, 1);
+    assert_eq!(c.message(note.id).state, "queued");
+    (home, c, project, pastes, note.id)
+}
+
+/// T-2654 finding 3: an item the conversation's copy held before the paste lifts no mark however it
+/// is written again since (its completion changed, its copy time moved): the screen that changed
+/// since holds the window for the person, and nothing is pasted again.
+#[test]
+fn an_item_the_copy_had_before_the_paste_written_again_lifts_no_mark() {
+    let (_home, c, project, pastes, note) = chief_unentered_after_a_turn();
+    let sent = pastes.borrow().last().cloned().unwrap();
+    let rewritten = c
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE transcript SET complete = 1 - complete, copied_at = '9999-12-31T00:00:00.000Z'
+              WHERE role = 'user'",
+            [],
+        )
+        .unwrap();
+    assert!(rewritten > 0, "the copy holds the earlier note");
+    snap_asking(&c, rows(&sent));
+    passes(&c, 6);
+    assert_eq!(copies_of(&pastes, note), 1, "nothing pasted again");
+    assert_eq!(c.message(note).state, "queued");
+    let held = for_human(&c, project).expect("held for the person");
+    assert!(held.contains("will not paste it again"), "{held}");
+}
+
+/// T-2654 finding 3: an item copied before the paste in the same millisecond is no message given
+/// since: the mark stands.
+#[test]
+fn an_item_copied_before_the_paste_in_the_same_millisecond_lifts_no_mark() {
+    let (_home, c, project, pastes, note) = chief_unentered_after_a_turn();
+    let sent = pastes.borrow().last().cloned().unwrap();
+    let since = c.ledger.borrow_mut().now();
+    let tied = c
+        .ledger
+        .borrow()
+        .sqlite()
+        .execute(
+            "UPDATE transcript SET copied_at = ? WHERE role = 'user'",
+            [&since],
+        )
+        .unwrap();
+    assert!(tied > 0, "the copy holds the earlier note");
+    snap_asking(&c, rows(&sent));
+    passes(&c, 6);
+    assert_eq!(copies_of(&pastes, note), 1, "nothing pasted again");
+    assert_eq!(c.message(note).state, "queued");
+    let held = for_human(&c, project).expect("held for the person");
+    assert!(held.contains("will not paste it again"), "{held}");
+}
+
+/// T-2654 finding 4: after a board message the window answered, the person's own message (which
+/// agy's reader leaves out of the task's items) lifts the mark of a later paste that got no Enter,
+/// as the hold's words promise: the note goes again.
+#[test]
+fn the_persons_own_message_after_an_earlier_board_turn_lifts_the_mark() {
+    let (home, c, project, pastes) = chief_unechoed(0);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "noted");
+    home.hook("Stop", &sent);
+    passes(&c, 4);
+    assert_ne!(c.message(first.id).state, "queued");
+    c.host.unechoed_pastes.set(1);
+    let note = c.note_from_consensflow(project, "chief", "second note");
+    until_copies(&c, &pastes, note.id, 1);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    assert_eq!(c.message(note.id).state, "queued");
+    // Their own words, sent: the box is empty, their keys counted.
+    let tail = cf_proto::panes::word_tail(rows(""), cf_proto::panes::TAIL_LINES);
+    c.host.set_snapshot(json!({
+        "bottom": rows(""), "tail": tail, "typed": 12, "unsent": false, "pasteInFlight": false,
+        "quietMs": 60000, "screenQuietMs": 60000, "typedQuietMs": 60000, "enterNeedsEcho": true
+    }));
+    home.hook("PreInvocation", "my own words");
+    home.user(4, "my own words");
+    home.say(5, "ok");
+    home.hook("Stop", "my own words");
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(copies_of(&pastes, note.id), 2, "pasted once more");
+    assert_eq!(for_human(&c, project), None);
+}
+
+/// T-2654 finding 5: a launch's first message held for the person over a paste its window drew
+/// nothing of, then read whole in the inbox, is read at the next look and holds nothing; the pane's
+/// mark stays.
+#[test]
+fn a_first_message_held_over_an_unentered_paste_and_read_whole_holds_nothing() {
+    let (c, _home, project, chief, pastes, cut) = resumed_chief_turned_back();
+    *c.host.paste_refused_as.borrow_mut() = None;
+    c.host.unechoed_pastes.set(1);
+    let before = copies_of(&pastes, cut);
+    until_copies(&c, &pastes, cut, before + 1);
+    assert_eq!(copies_of(&pastes, cut), before + 1, "pasted with no Enter");
+    let sent = pastes.borrow().last().cloned().unwrap();
+    snap(&c, rows(&sent));
+    run(&c, 4);
+    let held = c.dispatcher.held_back(chief).expect("held for the person");
+    assert!(held.reason.contains("will not paste it again"), "{held:?}");
+    chief_reads(&c, project, cut);
+    run(&c, 4);
+    assert_eq!(c.message(cut).state, "read");
+    assert!(
+        c.dispatcher.held_back(chief).is_none(),
+        "the read holds nothing"
+    );
+    assert_eq!(copies_of(&pastes, cut), before + 1, "nothing pasted again");
+}
+
+/// T-2654 finding 5: an ordinary message read whole while its unentered paste was at the host is
+/// read, and no hold of it is published: it waits for nothing.
+#[test]
+fn a_message_read_whole_while_its_unentered_paste_was_at_the_host_is_held_nowhere() {
+    let (_home, c, project, pastes) = chief_unechoed(1);
+    let stalled = c
+        .host
+        .request_holds
+        .hold(|args| args[0] == "pane.write_paste");
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    passes(&c, 3);
+    assert_eq!(c.message(note.id).state, "delivering");
+    chief_reads(&c, project, note.id);
+    stalled.open();
+    c.settle();
+    assert_eq!(c.message(note.id).state, "read");
+    let chief = c.id(project, "chief");
+    assert!(c.dispatcher.held_back(chief).is_none());
+    assert!(
+        held_reasons(&c, note.id).is_empty(),
+        "{:?}",
+        held_reasons(&c, note.id)
+    );
+    assert_eq!(pastes.borrow().len(), 1);
+}
+
+/// T-2654 finding 6: a worker's first brief its window drew nothing of three times is held for the
+/// person past the launch's time: neither it nor its task fails, and the window stays.
+#[test]
+fn a_brief_held_after_three_unentered_pastes_outlives_the_launch_and_fails_nothing() {
+    let (_home, c, project, brief, pastes) = agy_worker_given(10, 0);
+    until_pasted(&c, &pastes, 3);
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, brief), 3);
+    let killed = c.host.killed().len();
+    for _ in 0..40 {
+        c.advance(10_000);
+        passes(&c, 1);
+    }
+    assert_eq!(copies_of(&pastes, brief), 3, "no fourth");
+    assert_eq!(c.message(brief).state, "delivering", "owed still");
+    assert_ne!(c.task(project, 1).task.state, "failed");
+    assert_eq!(c.host.killed().len(), killed, "the window stays");
+    let zeus = c.id(project, "zeus");
+    let held = c.dispatcher.held_back(zeus).expect("held for the person");
+    assert!(held.reason.contains("three pastes in a row"), "{held:?}");
+}
+
+/// T-2654 finding 7: the settle after a paste that got no Enter is counted on the clock that does
+/// not step: the machine's time set forward sends nothing early.
+#[test]
+fn the_settle_after_an_unentered_paste_is_not_cut_short_by_a_clock_set_forward() {
+    let (_home, c, _project, brief, pastes) = agy_worker_given(1, 3_000);
+    c.step_wall(60_000);
+    passes(&c, 3);
+    assert_eq!(
+        copies_of(&pastes, brief),
+        1,
+        "pasted again within the settle"
+    );
+    for _ in 0..4 {
+        c.advance(1_000);
+        passes(&c, 2);
+    }
+    assert_eq!(copies_of(&pastes, brief), 2, "once more past it");
+}
+
+/// T-2654 finding 7: the settle holds only a paste the look licenses: a screen changed within it
+/// holds the window for the person at once.
+#[test]
+fn a_screen_changed_within_the_settle_holds_the_window_for_the_person_at_once() {
+    let (_home, c, project, brief, pastes) = agy_worker_given(1, 3_000);
+    let sent = pastes.borrow()[0].clone();
+    snap_asking(&c, rows(&sent));
+    passes(&c, 2);
+    let zeus = c.id(project, "zeus");
+    let held = c.dispatcher.held_back(zeus).expect("held");
+    assert!(held.reason.contains("will not paste it again"), "{held:?}");
+    assert_eq!(copies_of(&pastes, brief), 1);
+}
+
+/// T-2654 finding 8: the ledger's giving back of the message fails once: the pane is marked all
+/// the same, and the message is given back at the next look and goes once more on the screen as it
+/// was.
+#[test]
+fn a_giving_back_that_fails_once_is_made_at_the_next_look() {
+    let (_home, c, project, pastes) = chief_unechoed(1);
+    crate::fixtures::fail_next_retry(&c);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    passes(&c, 2);
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(copies_of(&pastes, note.id), 2, "pasted once more");
+    let asked = paste_requests(&c);
+    assert_eq!(asked[0]["at"], asked[1]["at"], "on the screen as it was");
+    assert_eq!(handed_events(&c, note.id), 1);
+}
+
+/// The count of `delivery.begun` events of `message` that say it was sent by hand.
+fn sent_by_hand(c: &Context, message: i64) -> i64 {
+    c.ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT COUNT(*) FROM event WHERE kind = 'delivery.begun'
+               AND json_extract(data, '$.message') = ? AND json_extract(data, '$.sentByHand')",
+            [message],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+}
+
+/// T-2657 finding 3: where the copy stands is read before the delivery begins. A read of it that
+/// fails leaves the note queued, never begun with nothing pasted, and the next look pastes it.
+#[test]
+fn a_boundary_read_that_fails_leaves_the_note_queued_and_it_goes_at_the_next_look() {
+    let (_home, c, project, pastes) = chief_unechoed(0);
+    let failed = crate::fixtures::fail_next_transcript_boundary(&c);
+    let note = c.note_from_consensflow(project, "chief", "a note");
+    for _ in 0..10 {
+        if failed.get() {
+            break;
+        }
+        let _ = c.pass();
+    }
+    assert!(failed.get(), "the read failed once");
+    assert_eq!(c.message(note.id).state, "queued", "never begun");
+    assert_eq!(pastes.borrow().len(), 0, "nothing pasted");
+    for _ in 0..10 {
+        if !pastes.borrow().is_empty() {
+            break;
+        }
+        let _ = c.pass();
+    }
+    assert_eq!(pastes.borrow().len(), 1, "pasted at a later look");
+    assert_ne!(c.message(note.id).state, "queued");
+}
+
+/// T-2654 finding 8: the ledger's confirmation of a paste the person sent fails once: the mark
+/// stands, and the next look confirms it as sent by hand. Nothing is pasted again.
+#[test]
+fn a_confirmation_by_hand_that_fails_once_is_made_at_the_next_look() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    crate::fixtures::fail_next_confirm_by_hand(&c);
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "done");
+    home.hook("Stop", &sent);
+    c.advance(5_000);
+    passes(&c, 8);
+    assert_eq!(pastes.borrow().len(), 1, "never pasted again");
+    assert_eq!(sent_by_hand(&c, note.id), 1, "confirmed as sent by hand");
+}
+
+/// T-2654 finding 8: a note withdrawn after its paste got no Enter, which the person then sent: it
+/// arrived all the same, and its receipt says so.
+#[test]
+fn a_withdrawn_note_the_person_sent_is_confirmed_as_arrived_after_all() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    c.ledger
+        .borrow_mut()
+        .cancel_message(note.id, "withdrawn by the test")
+        .unwrap();
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "done");
+    home.hook("Stop", &sent);
+    passes(&c, 2);
+    // The next note drives the window's next delivery, which reads the record.
+    c.note_from_consensflow(project, "chief", "second note");
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(sent_by_hand(&c, note.id), 1);
+    let receipt = c.message(note.id).receipt;
+    assert_eq!(
+        receipt["cancelled"],
+        json!(cf_ledger::WITHDRAWN_AFTER_HANDED),
+        "{receipt}"
+    );
+    assert_eq!(copies_of(&pastes, note.id), 1);
+}
+
+/// An agy chief whose board turn on a first note is over and whose person then sent `own` lines of
+/// their own (agy's reader leaves them out of the task's items), with a second note pasted with no
+/// Enter after them: its pastes, and the second note.
+fn chief_unentered_after_own_lines(
+    own: &[&str],
+) -> (Home, Context, i64, Rc<RefCell<Vec<String>>>, i64) {
+    let (home, c, project, pastes) = chief_unechoed(0);
+    let first = c.note_from_consensflow(project, "chief", "first note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "noted");
+    home.hook("Stop", &sent);
+    passes(&c, 4);
+    assert_ne!(c.message(first.id).state, "queued");
+    for (at, line) in own.iter().enumerate() {
+        home.hook("PreInvocation", line);
+        home.user(4 + 2 * at, line);
+        home.say(5 + 2 * at, "ok");
+        home.hook("Stop", line);
+    }
+    passes(&c, 4);
+    c.host.unechoed_pastes.set(1);
+    let note = c.note_from_consensflow(project, "chief", "second note");
+    until_copies(&c, &pastes, note.id, 1);
+    assert_eq!(copies_of(&pastes, note.id), 1);
+    assert_eq!(c.message(note.id).state, "queued");
+    (home, c, project, pastes, note.id)
+}
+
+/// T-2657 finding 4: agy's record written again with the person's two old lines after the task's
+/// turn renumbered (steps 4 and 6 now 8 and 10) sends nothing: the mark stands, the screen that
+/// changed since holds the window for the person, and nothing is pasted again.
+#[test]
+fn old_lines_after_the_tasks_turn_renumbered_lift_no_mark() {
+    let (home, c, project, pastes, note) = chief_unentered_after_own_lines(&["mine A", "mine B"]);
+    let late = pastes.borrow().last().cloned().unwrap();
+    snap_asking(&c, rows(&late));
+    let first = pastes.borrow()[0].clone();
+    fs::write(&home.transcript, "").unwrap();
+    home.user(0, OPENING);
+    home.say(1, "ready");
+    home.user(2, &first);
+    home.say(3, "noted");
+    home.user(8, "mine A");
+    home.say(9, "ok");
+    home.user(10, "mine B");
+    home.say(11, "ok");
+    for _ in 0..6 {
+        c.advance(5_000);
+        passes(&c, 2);
+    }
+    assert_eq!(copies_of(&pastes, note), 1, "nothing pasted again");
+    assert_eq!(sent_by_hand(&c, note), 0);
+    assert!(for_human(&c, project).is_some(), "held for the person");
+}
+
+/// T-2657 finding 4: the person sends the paste with its header edited so that agy's reader reads
+/// it as a line of their own after the task's turn, never in the copy: its words are the paste's,
+/// so it is confirmed as sent by hand, and never pasted again.
+#[test]
+fn a_paste_sent_with_its_header_edited_after_an_earlier_board_turn_is_confirmed_by_hand() {
+    let (home, c, _project, pastes, note) = chief_unentered_after_own_lines(&[]);
+    let edited = format!("[ConsensFlow m-{note} please read the second note");
+    let tail = cf_proto::panes::word_tail(rows(""), cf_proto::panes::TAIL_LINES);
+    c.host.set_snapshot(json!({
+        "bottom": rows(""), "tail": tail, "typed": 12, "unsent": false, "pasteInFlight": false,
+        "quietMs": 60000, "screenQuietMs": 60000, "typedQuietMs": 60000, "enterNeedsEcho": true
+    }));
+    home.hook("PreInvocation", &edited);
+    home.user(4, &edited);
+    home.say(5, "ok");
+    home.hook("Stop", &edited);
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(sent_by_hand(&c, note), 1, "confirmed as sent by hand");
+    assert_eq!(copies_of(&pastes, note), 1, "never pasted again");
+}
+
+/// T-2657 finding 6: a worker's brief held for the person after three pastes its window drew nothing
+/// of outlives one gap of 200 s between two passes (past the launch's time): neither it nor its
+/// task fails, and the window stays.
+#[test]
+fn a_brief_held_over_unentered_pastes_outlives_one_long_gap_between_passes() {
+    let (_home, c, project, brief, pastes) = agy_worker_given(10, 0);
+    until_pasted(&c, &pastes, 3);
+    passes(&c, 4);
+    assert_eq!(copies_of(&pastes, brief), 3);
+    let zeus = c.id(project, "zeus");
+    assert!(
+        c.dispatcher.held_back(zeus).is_some(),
+        "held for the person"
+    );
+    let killed = c.host.killed().len();
+    c.advance(200_000);
+    passes(&c, 3);
+    assert_eq!(c.host.killed().len(), killed, "the window stays");
+    assert_eq!(c.message(brief).state, "delivering", "owed still");
+    assert_ne!(c.task(project, 1).task.state, "failed");
+    assert_eq!(copies_of(&pastes, brief), 3, "no fourth");
+}
+
+/// T-2657 finding 8: the last note, withdrawn after its paste got no Enter, which the person then
+/// sent, with nothing more queued: the look that copies the send confirms it as arrived after all.
+#[test]
+fn a_withdrawn_last_note_the_person_sent_is_confirmed_with_nothing_queued() {
+    let (home, c, project, pastes) = chief_unechoed(1);
+    let note = c.note_from_consensflow(project, "chief", "last note");
+    until_pasted(&c, &pastes, 1);
+    let sent = pastes.borrow()[0].clone();
+    c.ledger
+        .borrow_mut()
+        .cancel_message(note.id, "withdrawn by the test")
+        .unwrap();
+    home.hook("PreInvocation", &sent);
+    home.user(2, &sent);
+    home.say(3, "done");
+    home.hook("Stop", &sent);
+    c.advance(5_000);
+    passes(&c, 6);
+    assert_eq!(sent_by_hand(&c, note.id), 1, "confirmed as arrived");
+    let receipt = c.message(note.id).receipt;
+    assert_eq!(
+        receipt["cancelled"],
+        json!(cf_ledger::WITHDRAWN_AFTER_HANDED),
+        "{receipt}"
+    );
+    assert_eq!(copies_of(&pastes, note.id), 1);
+}

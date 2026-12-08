@@ -13,15 +13,20 @@
 use std::rc::Rc;
 
 use cf_harness::contract::{Held, Input, Pane, Readiness, Window};
-use cf_harness::{licence_paste, BoxState, Look, NoLook, PasteLicence, Sent, NO_LOOK};
+use cf_harness::{licence_paste, BoxState, Look, NoLook, PasteLicence, Sent, Unentered, NO_LOOK};
 use serde_json::Value;
 
 use crate::arrival::SLOW_READ_MS;
+use crate::deliveries::UNENTERED_PASTES;
 use crate::dispatcher::Dispatcher;
 use crate::record::Record;
 use crate::runtime::returning;
 use crate::seams::EngineError;
 use crate::windows::pane_body_drawn;
+
+/// What a paste waits for after one into the same window got no Enter, for the settle.
+pub(crate) const UNENTERED_SETTLING: &str =
+    "its last paste got no Enter: the window is given the settle to draw it";
 
 /// What a delivery waits for where it has no look.
 pub(crate) fn no_look_wait(no_look: NoLook) -> String {
@@ -45,12 +50,28 @@ impl Dispatcher {
                 "its window takes its messages through a channel".to_owned(),
             ));
         };
-        let uncleared = record
+        // The mark of this pane: a paste whose Enter was withheld (its box holds it, emptied by the
+        // key), or one the window drew nothing of (licensed again only on a screen as it was).
+        let mark = record
             .delivery
             .borrow()
             .uncleared
+            .clone()
+            .filter(|stale| &stale.pane == pane);
+        let uncleared = mark.as_ref().is_some_and(|stale| stale.unentered.is_none());
+        // When the host said the last paste got no Enter, on the clock that does not step, where
+        // the mark is one of that.
+        let answered = mark
             .as_ref()
-            .is_some_and(|stale| &stale.pane == pane);
+            .and_then(|stale| stale.unentered.as_ref())
+            .filter(|unentered| unentered.tries < UNENTERED_PASTES)
+            .map(|unentered| unentered.answered);
+        let unentered = mark
+            .and_then(|stale| stale.unentered)
+            .map(|unentered| Unentered {
+                at: unentered.at,
+                out: unentered.tries >= UNENTERED_PASTES,
+            });
         // The person's count of keys at the first look that saw our stop's put-back, kept until
         // the put-back is gone.
         let put_back = window.put_back_by_our_stop();
@@ -67,8 +88,25 @@ impl Dispatcher {
             stale_paste: uncleared || window.stale_paste(),
             put_back_by_our_stop: put_back,
             typed_at_put_back,
+            enter_needs_echo: window.enter_needs_echo(),
+            unentered,
         };
-        licence_paste(look, window.harness(), state, clear)
+        let licence = licence_paste(look, window.harness(), state, clear);
+        // A window that drew nothing of the last paste may only be slow to read it (stopped, or
+        // busy after its turn): a paste the look licenses waits the settle from the host's
+        // answer, lest the two be drawn together and sent as one. Only a go waits: a screen
+        // changed since, a key of the person's or the last of the pastes holds the window for
+        // the person at once (T-2654 finding 7). Counted on the clock that does not step, so a
+        // wall clock set back holds nothing longer, and one set forward sends nothing early.
+        let limits = &self.seams.limits;
+        if let (PasteLicence::Go { .. }, Some(answered)) = (&licence, answered) {
+            if !limits.settle_from_first_look
+                && self.seams.time.monotonic_ms() - answered < limits.settle_ms
+            {
+                return PasteLicence::Wait(Held::Because(UNENTERED_SETTLING.to_owned()));
+            }
+        }
+        licence
     }
 
     /// Whether the window of `record` in `pane` may take a delivery now, on one look at it where it

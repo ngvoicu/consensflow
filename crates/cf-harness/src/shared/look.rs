@@ -143,6 +143,8 @@ pub struct Look {
     lines: Vec<String>,
     cursor: Option<Cursor>,
     human: Option<HumanInput>,
+    /// The host withholds the Enter of a paste that asks for its echo and gets none.
+    enter_needs_echo: bool,
 }
 
 impl Look {
@@ -184,7 +186,14 @@ impl Look {
             lines,
             cursor: Cursor::of(snapshot.get("cursor")),
             human: HumanInput::of(snapshot),
+            enter_needs_echo: snapshot.get("enterNeedsEcho") == Some(&Value::Bool(true)),
         })
+    }
+
+    /// Whether the host that gave this look said it withholds the Enter of a paste that asks for
+    /// its echo and gets none (`enterNeedsEcho`): a host older than that refuses the field.
+    pub fn enter_needs_echo(&self) -> bool {
+        self.enter_needs_echo
     }
 
     /// The screen's last lines as drawn.
@@ -286,8 +295,17 @@ fn shows_a_dialog(harness: Harness, kept: &Kept) -> bool {
         })
 }
 
+/// A paste of ours the window drew nothing of and got no Enter for, which its box may come to hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unentered {
+    /// The look the unentered paste was licensed by: its screen, and the person's keys then.
+    pub at: At,
+    /// The pane's pastes without an Enter are spent ([`Held::ForHuman`] for every message).
+    pub out: bool,
+}
+
 /// What the adapter and the engine know of the input box that no screen says.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct BoxState {
     /// The box may hold a message of ours that did not go (a paste whose Enter was withheld, a
     /// message an interrupt put back, a `/compact` the human's cancel left): the paste clears it
@@ -301,6 +319,11 @@ pub struct BoxState {
     /// engine kept one: a key counted since may have recalled the person's own words into the box
     /// (an arrow does, and leaves nothing unsent), so nothing of ours clears it (N11).
     pub typed_at_put_back: Option<u64>,
+    /// The window's pastes ask for no Enter where it draws nothing of them
+    /// ([`crate::contract::Window::enter_needs_echo`]).
+    pub enter_needs_echo: bool,
+    /// The last paste into this pane got no Enter, the window having drawn nothing of it.
+    pub unentered: Option<Unentered>,
 }
 
 /// What a look licenses for a window that takes pastes.
@@ -313,21 +336,44 @@ pub enum PasteLicence {
         read_empty: Option<Evidence>,
         /// The key that empties the box, written with the paste: a stale paste is in the box.
         clear_first: Option<&'static [u8]>,
+        /// The paste asks for no Enter where the window draws nothing of it: the window asks, and
+        /// the look's host said it knows to.
+        enter_needs_echo: bool,
     },
     Wait(Held),
 }
 
-/// Whether a paste may go into a window on this look, `clear` being the key that empties its box.
+/// Whether a paste may go into a window on this look, `clear` being the key that empties its
+/// whole box where its harness has one.
 pub fn licence_paste(
     look: &Look,
     harness: Harness,
     state: BoxState,
-    clear: &'static [u8],
+    clear: Option<&'static [u8]>,
 ) -> PasteLicence {
     if look.paste_in_flight() {
         return PasteLicence::Wait(Held::Because(
             "a paste is on its way to the window".to_owned(),
         ));
+    }
+    let enter_needs_echo = state.enter_needs_echo && look.enter_needs_echo();
+    // The last paste got no Enter, the window having drawn nothing of it. Its box is not read and
+    // has no key that empties it: a paste goes again, with nothing before it, only on a screen as
+    // it was when that paste went in and no key of the person's since (the look's `at` the
+    // mark's). Anything else may be that paste in the box, or the person's words: held for them.
+    if let Some(unentered) = &state.unentered {
+        if unentered.out {
+            return PasteLicence::Wait(Held::ForHuman(UNENTERED_OUT.to_owned()));
+        }
+        if look.at() != unentered.at {
+            return PasteLicence::Wait(Held::ForHuman(UNENTERED_CHANGED.to_owned()));
+        }
+        return PasteLicence::Go {
+            at: look.at(),
+            read_empty: None,
+            clear_first: None,
+            enter_needs_echo,
+        };
     }
     // A key a moment ago may not be drawn yet: the box on the screen may lack it.
     if look
@@ -393,13 +439,30 @@ pub fn licence_paste(
     if !over_count && !stale && reads == BoxReading::Holds {
         return PasteLicence::Wait(Held::Unsent);
     }
-    let clear_first = (stale && reads != BoxReading::Empty).then_some(clear);
+    // A paste of ours may be in a box that does not read empty: it goes out with the key that
+    // empties the whole box, and a window that names none is held for the person.
+    let clear_first = if stale && reads != BoxReading::Empty {
+        let Some(clear) = clear else {
+            return PasteLicence::Wait(Held::ForHuman(PUT_BACK_UNREAD.to_owned()));
+        };
+        Some(clear)
+    } else {
+        None
+    };
     PasteLicence::Go {
         at: look.at(),
         read_empty,
         clear_first,
+        enter_needs_echo,
     }
 }
+
+/// What the lane says where a paste of ours got no Enter, the window having drawn nothing of it,
+/// and the window changed since, or the person typed in it.
+pub(crate) const UNENTERED_CHANGED: &str = "ConsensFlow pasted a message into this window and pressed no Enter, because the window drew nothing of it. The window has changed since, or you have typed in it, so ConsensFlow will not paste it again: the input box may hold that message. If the box shows it, press Enter to send it; otherwise send a message of your own in this window, or close and reopen the window";
+
+/// The same after the third paste in a row with no Enter into one window.
+pub(crate) const UNENTERED_OUT: &str = "This window drew nothing of three pastes in a row, and ConsensFlow pressed no Enter for any of them. Send a message of your own in this window, or close and reopen it";
 
 /// What the lane says while ConsensFlow's own message is in a box no reader reads and the person
 /// has pressed a key in the window (N7): what works, and never "press Enter", which would send

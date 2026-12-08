@@ -35,6 +35,7 @@ pub(crate) async fn write_paste(
         at,
         read_empty,
         clear_first,
+        enter_needs_echo,
     } = licence
     else {
         return not_admitted();
@@ -56,6 +57,10 @@ pub(crate) async fn write_paste(
         // The key is one control byte; the body of a request is text.
         request["clearFirst"] = json!(String::from_utf8_lossy(keys));
     }
+    // Only where the look said its host knows it: an older host refuses a field it does not know.
+    if *enter_needs_echo {
+        request["enterNeedsEcho"] = json!(true);
+    }
     answer(host, "pane.write_paste", request).await
 }
 
@@ -76,6 +81,7 @@ async fn answer(host: &dyn PaneHost, operation: &str, request: Value) -> Sent {
         Err(HostError { error, message }) => Sent {
             ok: false,
             refused: false,
+            admitted: false,
             cause: Some(message),
             error: Some(error.unwrap_or_else(|| "transport".to_owned())),
             paste: None,
@@ -123,6 +129,7 @@ fn not_admitted() -> Sent {
     Sent {
         ok: false,
         refused: true,
+        admitted: false,
         cause: Some(NOT_ADMITTED.to_owned()),
         error: Some("not-admitted".to_owned()),
         paste: None,

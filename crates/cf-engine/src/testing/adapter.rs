@@ -1603,7 +1603,9 @@ impl Adapter for Asked {
     /// pasted, their boxes emptied with Control-C, the others over a channel.
     fn input(&self) -> Input {
         match self.harness.as_str() {
-            "claude-code" | "devin" => Input::Pasted { clear: &[0x03] },
+            "claude-code" | "devin" => Input::Pasted {
+                clear: Some(&[0x03]),
+            },
             _ => Input::Channel,
         }
     }

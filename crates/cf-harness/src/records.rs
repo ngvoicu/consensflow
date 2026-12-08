@@ -35,7 +35,7 @@ pub use crate::shared::record::calls::LastCall;
 pub use crate::shared::record::drawn::{Detail, Kind, Status, Timeline};
 pub use crate::shared::record::reading::{
     Command, End, Item, Lines, ModelMoved, Monitor, Notice, Pending, Reading, Record, Role,
-    Settlement, Source,
+    SentAfterTask, Settlement, Source,
 };
 pub use crate::shared::record::torn::Say;
 pub use thread::Thread;

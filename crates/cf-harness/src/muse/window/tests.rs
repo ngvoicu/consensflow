@@ -668,7 +668,7 @@ fn a_window_whose_screen_lacks_bytes_the_host_has_read_is_held_and_never_read_em
     }))
     .unwrap();
     assert!(matches!(
-        crate::licence_paste(&look, Harness::Muse, crate::BoxState::default(), &[3]),
+        crate::licence_paste(&look, Harness::Muse, crate::BoxState::default(), Some(&[3])),
         crate::PasteLicence::Go {
             read_empty: Some(cf_proto::panes::Evidence::Erased),
             ..

@@ -7,7 +7,7 @@ use super::Ledger;
 use crate::{
     conversations, ChiefConversation, ChiefOpenWork, ChiefSwitch, ConversationView, HistoryAsk,
     HistoryKey, HistoryRead, LastSwitch, LedgerError, MessageParties, ProjectView, TaskTranscript,
-    TextPart,
+    TextPart, TranscriptBoundary,
 };
 
 impl Ledger {
@@ -236,15 +236,38 @@ impl Ledger {
     }
 
     /// Every item of the participant's current conversation it was given that
-    /// contains `text`, first copied at `since` or after ([`Ledger::now`]), in
-    /// order: its id and its words.
+    /// contains `text` (any, where none is named), first copied at `since` or after
+    /// ([`Ledger::now`]), in order: its id and its words.
     pub fn copied_items_since(
         &self,
         participant_id: i64,
-        text: &str,
+        text: Option<&str>,
         since: &str,
     ) -> Result<Vec<(String, String)>, LedgerError> {
         conversations::copied_items_since(&self.store, participant_id, text, since)
+    }
+
+    /// Where ConsensFlow's copy of the participant's current conversations stands now: items it
+    /// holds from now on that it does not hold now were given after it
+    /// ([`Ledger::user_items_after`]).
+    pub fn transcript_boundary(
+        &self,
+        participant_id: i64,
+    ) -> Result<TranscriptBoundary, LedgerError> {
+        #[cfg(feature = "test-support")]
+        self.watched("transcript_boundary", Some(participant_id))?;
+        conversations::transcript_boundary(&self.store, participant_id)
+    }
+
+    /// Every item of the participant's current conversation it was given that the copy did not
+    /// hold at `boundary` ([`Ledger::transcript_boundary`]), in order: its id and its words. An
+    /// item written again since, or copied before it in the same millisecond, is none of them.
+    pub fn user_items_after(
+        &self,
+        participant_id: i64,
+        boundary: &TranscriptBoundary,
+    ) -> Result<Vec<(String, String)>, LedgerError> {
+        conversations::user_items_after(&self.store, participant_id, boundary)
     }
 
     /// The time now, as the ledger writes it (a transcript item's `copied_at`).

@@ -461,6 +461,9 @@ fn admission(admission: &Admission) -> Value {
             json!({ "admitted": false, "lookAgain": true, "reason": reason })
         }
         Admission::Uncertain { reason, .. } => json!({ "admitted": null, "reason": reason }),
+        Admission::Unentered { reason, .. } => {
+            json!({ "admitted": true, "unentered": true, "reason": reason })
+        }
     }
 }
 
@@ -615,6 +618,7 @@ fn begin_asking(played: &mut Played, id: usize, step: &Value) {
                 },
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             };
             let outcome = window
                 .deliver_on(&*host, &pane, &text, Some(&licence))

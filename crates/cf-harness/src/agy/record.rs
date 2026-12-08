@@ -60,7 +60,7 @@ use crate::shared::record::cache::Look;
 use crate::shared::record::calls::LastCall;
 use crate::shared::record::followed::{Answer, Followed, Parser, TranscriptReader};
 use crate::shared::record::jsonl::Stop;
-use crate::shared::record::reading::{null_record, Item, Record, Role, Settlement};
+use crate::shared::record::reading::{null_record, Item, Record, Role, SentAfterTask, Settlement};
 
 /// What ConsensFlow opened an agy window on before 3.0.7-alpha.25: conversations made then
 /// hold it for life, and no item of it is read.
@@ -824,9 +824,20 @@ impl Answer for Log {
                 .map(|stop| stop.id.clone())
                 .collect()
         };
+        // What the window was given after the task's turn is left out, but that it was given is
+        // kept: a send empties the input box, which is what the engine reads of it.
+        let sent_after_task = items[kept..]
+            .iter()
+            .filter(|item| item.role == Role::User)
+            .map(|item| SentAfterTask {
+                id: Arc::clone(&item.id),
+                text: Arc::clone(&item.text),
+            })
+            .collect();
         items.truncate(kept);
         let at = &turns[focus];
         let mut record = Record::new();
+        record.lines.sent_after_task = sent_after_task;
         record.lines.unmatched_stops = unmatched;
         record.lines.ended_without_result = ended_without_result;
         record.items = items;
