@@ -456,6 +456,7 @@ impl Boxed {
                         by,
                     }),
                     clear_first: None,
+                    enter_needs_echo: false,
                 },
             )
             .plainly()
@@ -513,6 +514,7 @@ impl Boxed {
                         by: Evidence::Elsewhere,
                     }),
                     clear_first,
+                    enter_needs_echo: false,
                 },
             )
             .plainly()
@@ -1008,6 +1010,7 @@ fn a_reader_held_at_the_room_is_behind_on_a_real_terminal() {
                 at: Some(at),
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .plainly();

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::fixture::{gated_world, leads_only_world, world, World};
 
-fn a_lead(w: &mut World) -> String {
+pub(super) fn a_lead(w: &mut World) -> String {
     w.ledger
         .add_lead(
             w.project,
@@ -28,7 +28,7 @@ fn a_lead(w: &mut World) -> String {
 }
 
 /// A feature `lead` owns, by its number.
-fn feature_of(w: &mut World, lead: &str, brief: &str) -> i64 {
+pub(super) fn feature_of(w: &mut World, lead: &str, brief: &str) -> i64 {
     w.ledger
         .open_feature(
             w.project,
@@ -44,7 +44,7 @@ fn feature_of(w: &mut World, lead: &str, brief: &str) -> i64 {
 }
 
 /// The id of `handle`, in the project or gone from it.
-fn id(w: &World, handle: &str) -> i64 {
+pub(super) fn id(w: &World, handle: &str) -> i64 {
     w.ledger
         .sqlite()
         .query_row(
@@ -55,7 +55,7 @@ fn id(w: &World, handle: &str) -> i64 {
         .unwrap_or_else(|_| panic!("no @{handle}"))
 }
 
-fn task_id(w: &World, number: i64) -> i64 {
+pub(super) fn task_id(w: &World, number: i64) -> i64 {
     w.ledger
         .task(w.project, number)
         .expect("the task")
@@ -65,7 +65,12 @@ fn task_id(w: &World, number: i64) -> i64 {
 }
 
 /// A task `from` gave under `feature`, at work in a session of `member`, its brief delivered.
-fn at_work(w: &mut World, from: &str, feature: Option<i64>, member: &str) -> (i64, String) {
+pub(super) fn at_work(
+    w: &mut World,
+    from: &str,
+    feature: Option<i64>,
+    member: &str,
+) -> (i64, String) {
     let created = w
         .ledger
         .create_task(
@@ -95,7 +100,7 @@ fn at_work(w: &mut World, from: &str, feature: Option<i64>, member: &str) -> (i6
 }
 
 /// The member's own question to whoever gave its task, as the engine puts last words that ask.
-fn asks(w: &mut World, session: &str, task: i64, words: &str) -> cf_ledger::MessageView {
+pub(super) fn asks(w: &mut World, session: &str, task: i64, words: &str) -> cf_ledger::MessageView {
     w.ledger
         .ask_to(
             w.project,
@@ -130,7 +135,7 @@ fn summary_to(notes: &[(i64, i64)], heir: i64) -> i64 {
 }
 
 /// The message's row as SQLite holds it, every column.
-fn row(w: &World, id: i64) -> String {
+pub(super) fn row(w: &World, id: i64) -> String {
     w.ledger
         .sqlite()
         .query_row("SELECT * FROM message WHERE id = ?", [id], |row| {
@@ -143,7 +148,7 @@ fn row(w: &World, id: i64) -> String {
         .expect("the row")
 }
 
-fn answer_by(
+pub(super) fn answer_by(
     w: &mut World,
     question: i64,
     who: &str,
@@ -153,7 +158,7 @@ fn answer_by(
     w.ledger.answer(question, by, Some(&json!(words)), None)
 }
 
-fn events(w: &World, kind: &str, message: i64) -> i64 {
+pub(super) fn events(w: &World, kind: &str, message: i64) -> i64 {
     w.ledger
         .sqlite()
         .query_row(
@@ -164,7 +169,7 @@ fn events(w: &World, kind: &str, message: i64) -> i64 {
         .expect("a count")
 }
 
-fn wait_of(w: &World, question: i64) -> Option<cf_ledger::QuestionWait> {
+pub(super) fn wait_of(w: &World, question: i64) -> Option<cf_ledger::QuestionWait> {
     w.ledger
         .waiting_questions(w.project)
         .expect("the waits")
@@ -811,7 +816,7 @@ fn inbox_with(w: &World, to: i64, word: &str) -> Vec<String> {
 }
 
 /// The close notice of `question`'s wait.
-fn close_notice(w: &World, question: i64) -> i64 {
+pub(super) fn close_notice(w: &World, question: i64) -> i64 {
     w.ledger
         .sqlite()
         .query_row(
@@ -956,7 +961,7 @@ fn a_reopened_question_passes_unseen_to_the_second_inheritor() {
 }
 
 /// The lead's pause with words to its own worker, on `a`'s feature `f`.
-fn a_pause(w: &mut World, a: &str, task: i64, zeus: &str) -> cf_ledger::MessageView {
+pub(super) fn a_pause(w: &mut World, a: &str, task: i64, zeus: &str) -> cf_ledger::MessageView {
     w.ledger
         .ask(
             w.project,

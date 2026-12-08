@@ -135,6 +135,9 @@ pub enum EnterReason {
     Cap,
     /// The cap and its grace were over, with the window's output still not drawn.
     Overdue,
+    /// No Enter: the paste asked for its echo (`enterNeedsEcho`) and the window drew nothing of
+    /// it. [`PasteReport::entered`] is false with it, and nothing of the paste was sent.
+    Unechoed,
 }
 
 impl EnterReason {
@@ -144,6 +147,7 @@ impl EnterReason {
             Self::Echo => "Enter after the window's echo",
             Self::Cap => "Enter at the cap",
             Self::Overdue => "Enter overdue, the window's output still not drawn",
+            Self::Unechoed => "no Enter, the window drew nothing of the paste",
         }
     }
 }
@@ -152,7 +156,8 @@ impl PasteReport {
     /// How the paste went, in fixed words, for a warning: why the Enter went (or that its write
     /// failed) and what the window printed, from the numbers alone.
     pub fn how_it_went(&self) -> String {
-        let enter = if self.entered {
+        // A withheld Enter is no failed write: it says why none was written.
+        let enter = if self.entered || self.enter == EnterReason::Unechoed {
             self.enter.words()
         } else {
             "the Enter's write failed"
@@ -730,6 +735,33 @@ mod tests {
             report(false, 0, 0).how_it_went(),
             "the Enter's write failed; the window printed nothing during or after the paste"
         );
+    }
+
+    /// A paste whose Enter the host withheld for want of an echo says so, never that the Enter's
+    /// write failed, and goes on the wire as `unechoed` with `entered: false`.
+    #[test]
+    fn an_unechoed_paste_says_no_enter_was_written_and_never_that_one_failed() {
+        let report = PasteReport {
+            bytes: 7302,
+            enter: EnterReason::Unechoed,
+            waited_ms: 5003,
+            pending_ms: 0,
+            printed_while_written: 0,
+            printed: 0,
+            first_print_ms: None,
+            quiet_ms: 5003,
+            box_changed: Some(false),
+            read: 48213377,
+            entered: false,
+        };
+        assert_eq!(
+            report.how_it_went(),
+            "no Enter, the window drew nothing of the paste; the window printed nothing during or after the paste"
+        );
+        let wire = serde_json::to_value(report).unwrap();
+        assert_eq!(wire["enter"], json!("unechoed"));
+        assert_eq!(wire["entered"], json!(false));
+        assert_eq!(serde_json::from_value::<PasteReport>(wire).unwrap(), report);
     }
 
     #[test]

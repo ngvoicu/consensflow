@@ -25,7 +25,7 @@ const TABLES: [&str; 7] = [
 ];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 20] = [
+const ALLOWED: [(&str, &str, &str); 21] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -127,6 +127,13 @@ const ALLOWED: [(&str, &str, &str); 20] = [
         "crates/cf-ledger/src/features.rs",
         "write_row",
         "INSERT INTO feature (task_id, copy_id, no_copy_because) VALUES (?, ?, ?)",
+    ),
+    // A removal hands a feature on with its look cleared: its inheritor looks itself (leads
+    // step 10b).
+    (
+        "crates/cf-ledger/src/removal.rs",
+        "move_task",
+        "UPDATE feature SET looked_head = NULL, looked_target = NULL, looked_branch = NULL, looked_at = NULL WHERE task_id = ?",
     ),
 ];
 

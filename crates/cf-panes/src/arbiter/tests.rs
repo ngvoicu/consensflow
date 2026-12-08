@@ -272,6 +272,13 @@ struct RecordingWriter {
     screen: Mutex<Option<Arc<crate::screen::PaneScreen>>>,
     /// Whether the screen's lock is held as the Enter looks: the look that never waits finds none.
     screen_busy: std::sync::atomic::AtomicBool,
+    /// Whether the window prints ten bytes as the first write it is given is written (`window`).
+    prints_as_written: std::sync::atomic::AtomicBool,
+    /// What the window does once, as the Enter is about to look at its screen: the moment
+    /// between a count taken before the look and the look itself.
+    before_look: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the window does once, as the Enter's look at its screen has let the screen go.
+    after_look: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A window a test plays behind a pane ([`RecordingWriter::window`]).
@@ -323,6 +330,9 @@ impl RecordingWriter {
                 window: Mutex::new(None),
                 screen: Mutex::new(None),
                 screen_busy: std::sync::atomic::AtomicBool::new(false),
+                prints_as_written: std::sync::atomic::AtomicBool::new(false),
+                before_look: Mutex::new(None),
+                after_look: Mutex::new(None),
             }),
             receiver,
         )
@@ -350,8 +360,15 @@ impl PaneInputWriter for RecordingWriter {
         if self.screen_busy.load(Ordering::SeqCst) {
             return false;
         }
+        if let Some(before) = self.before_look.lock().expect("the hook").take() {
+            before();
+        }
         let screen = self.screen.lock().expect("the screen").clone();
-        screen.is_some_and(|screen| screen.try_with_screen(under))
+        let looked = screen.is_some_and(|screen| screen.try_with_screen(under));
+        if let Some(after) = self.after_look.lock().expect("the hook").take() {
+            after();
+        }
+        looked
     }
 
     fn write(&self, _pane: &PaneKey, bytes: &[u8]) -> Result<(), PaneError> {
@@ -366,6 +383,11 @@ impl PaneInputWriter for RecordingWriter {
         // The window prints in answer to the first thing it is given.
         if let Some(clock) = &self.clock {
             if let Some((output, prints, shows)) = self.window.lock().expect("the window").take() {
+                if self.prints_as_written.load(Ordering::SeqCst) {
+                    output.counts().took(10);
+                    output.counts().drew(10);
+                    output.note(shows);
+                }
                 for after in prints {
                     let output = Arc::clone(&output);
                     clock.at(after, move || {
@@ -2352,7 +2374,8 @@ fn a_write_that_finds_its_pane_gone_is_refused_and_fails_nothing() {
                     body: b"body",
                     at: None,
                     read_empty: None,
-                    clear_first: None
+                    clear_first: None,
+                    enter_needs_echo: false,
                 }
             )
             .plainly(),
@@ -2797,6 +2820,7 @@ fn reported(enter: EnterTiming, silent_ms: u64, printing_ms: u64, body: &[u8]) -
                 at: None,
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .expect("write paste");
@@ -2913,6 +2937,7 @@ fn an_enter_held_for_output_not_drawn_answers_how_long() {
                 at: None,
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .expect("write paste");
@@ -2958,6 +2983,7 @@ fn a_paste_report_holds_no_byte_of_the_body_or_the_screen() {
                 at: None,
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .expect("write paste");
@@ -3017,6 +3043,7 @@ fn an_enter_does_not_wait_for_a_screen_held_and_reports_no_look() {
             at: None,
             read_empty: None,
             clear_first: None,
+            enter_needs_echo: false,
         },
     );
     let report = report.expect("the Enter went with the screen held");
@@ -3052,9 +3079,352 @@ fn an_overdue_enter_reports_no_look() {
                 at: None,
                 read_empty: None,
                 clear_first: None,
+                enter_needs_echo: false,
             },
         )
         .expect("the Enter went");
     assert_eq!(report.enter, EnterReason::Overdue, "{report:?}");
     assert_eq!(report.box_changed, None, "{report:?}");
+}
+
+/// The host's wait as agy's windows are given it: an echo is 120 ms of quiet after a print, the
+/// cap 2 s, and so the grace's end 5 s.
+const ECHO_ASKED: EnterTiming = EnterTiming {
+    least_ms: 0,
+    drawn_after_ms: 0,
+    quiet_ms: 120,
+    most_ms: 2_000,
+};
+
+/// What a paste's writes were: the bytes of each, in order.
+fn written(rig: &Rig) -> Vec<Vec<u8>> {
+    rig.records()
+        .into_iter()
+        .map(|record| record.bytes)
+        .collect()
+}
+
+/// A pane with a screen the Enter's gate looks at, the window behind it printing at `prints` (and
+/// nothing shown by them), and the look a paste is licensed by: the screen now, no key typed.
+fn echo_rig(
+    name: &str,
+    prints: Vec<Duration>,
+) -> (Rig, PaneKey, Arc<crate::screen::PaneScreen>, super::At) {
+    let rig = Rig::new(ECHO_ASKED);
+    let key = PaneKey::new(name, 1);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    screen.feed(b"> \r\n? for shortcuts");
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    rig.window_showing(&key, None, prints, false);
+    let mut seen = None;
+    rig.writer.with_screen(&key, &mut |shown| {
+        seen = shown.map(crate::screen::Screen::seen)
+    });
+    let at = super::At {
+        seen: seen.expect("the screen's look"),
+        typed: 0,
+    };
+    (rig, key, screen, at)
+}
+
+/// The paste of `rig`, on the look `at` where one is given, asking for its echo.
+fn echo_asked(
+    rig: &Rig,
+    key: &PaneKey,
+    at: Option<super::At>,
+) -> Result<PasteReport, super::PasteFailed> {
+    rig.arbiter.write_paste_via(
+        rig.writer.as_ref(),
+        key,
+        Paste {
+            body: b"body",
+            at,
+            read_empty: None,
+            clear_first: None,
+            enter_needs_echo: true,
+        },
+    )
+}
+
+/// T-2657 finding 2: the answer of a paste that got no Enter reports the one moment it was
+/// decided at, the screen's lock held. The machine stalls 1,250 ms before that look, and the
+/// window's terminal gives seven bytes once the look let the screen go: the time is the look's
+/// (6,250 ms), and its quiet is the look's too, not a reading taken after it.
+#[test]
+fn an_unechoed_answer_reports_the_time_and_the_quiet_of_its_locked_look() {
+    let rig = Rig::new(ECHO_ASKED);
+    let key = PaneKey::new("unechoed-moment", 1);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    screen.feed(b"> \r\n? for shortcuts");
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    let output = rig
+        .arbiter
+        .register_with(&key, None)
+        .expect("register pane");
+    *rig.writer.window.lock().expect("the window") = Some((Arc::clone(&output), Vec::new(), false));
+    let mut seen = None;
+    rig.writer.with_screen(&key, &mut |shown| {
+        seen = shown.map(crate::screen::Screen::seen)
+    });
+    let at = super::At {
+        seen: seen.expect("the screen's look"),
+        typed: 0,
+    };
+    let stalled = Arc::clone(&rig.clock);
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        stalled.advance(Duration::from_millis(1_250));
+    }));
+    let late = Arc::clone(&output);
+    *rig.writer.after_look.lock().expect("the hook") = Some(Box::new(move || {
+        late.counts().took(7);
+    }));
+    let failed = echo_asked(&rig, &key, Some(at)).expect_err("no Enter is written");
+    assert!(
+        matches!(failed.error, ArbiterError::Unechoed),
+        "{:?}",
+        failed.error
+    );
+    let report = failed.report.expect("the paste went in");
+    assert!(
+        (6_250..6_255).contains(&report.waited_ms),
+        "the time of the locked look: {report:?}"
+    );
+    assert_eq!(
+        report.quiet_ms, report.waited_ms,
+        "the quiet of the locked look, nothing printed since the paste: {report:?}"
+    );
+}
+
+/// The field's loss (T-2630, m-22710): a window that drew nothing of a paste had its Enter at the
+/// cap fall on an empty box. A paste that asks for its echo and gets none by the grace's end gets
+/// no Enter: no byte is written after it, and the answer says so with its report.
+#[test]
+fn a_paste_that_asks_for_its_echo_and_gets_none_gets_no_enter() {
+    let (rig, key, _screen, at) = echo_rig("unechoed", Vec::new());
+    let failed = echo_asked(&rig, &key, Some(at)).expect_err("no Enter is written");
+    assert!(
+        matches!(failed.error, ArbiterError::Unechoed),
+        "{:?}",
+        failed.error
+    );
+    let report = failed.report.expect("the paste went in");
+    assert_eq!(report.enter, EnterReason::Unechoed, "{report:?}");
+    assert!(!report.entered, "{report:?}");
+    assert_eq!(report.box_changed, Some(false), "{report:?}");
+    assert_eq!((report.printed, report.printed_while_written), (0, 0));
+    assert!(
+        (5_000..5_005).contains(&report.waited_ms),
+        "the cap and the grace: {report:?}"
+    );
+    let writes = written(&rig);
+    assert_eq!(
+        writes.len(),
+        1,
+        "the paste and nothing after it: {writes:?}"
+    );
+    assert!(
+        !writes.iter().any(|bytes| bytes.contains(&b'\r')),
+        "{writes:?}"
+    );
+    // The pane takes its next paste: nothing of this one is in flight.
+    assert!(
+        !rig.arbiter
+            .snapshot(&key)
+            .expect("snapshot")
+            .paste_in_flight
+    );
+}
+
+/// A window that draws the paste after the cap, within the grace, has echoed it: its Enter goes
+/// once it is quiet.
+#[test]
+fn an_echo_after_the_cap_within_the_grace_gets_its_enter() {
+    let (rig, key, _screen, at) = echo_rig("late-echo", printing_from(3_000, 50));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Echo, "{report:?}");
+    assert!(report.entered);
+    assert!((3_160..3_170).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
+}
+
+/// A window that printed anything since the paste's admission has its Enter as before: one that
+/// never stops printing at the cap, one that printed only while the paste was written at the cap.
+#[test]
+fn a_window_that_printed_anything_gets_its_enter_at_the_cap_as_before() {
+    let (rig, key, _screen, at) = echo_rig("printing", printing_from(0, 3_000));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!((2_000..2_005).contains(&report.waited_ms), "{report:?}");
+    assert!(report.entered);
+
+    let (rig, key, _screen, at) = echo_rig("printed-as-written", Vec::new());
+    rig.writer.prints_as_written.store(true, Ordering::SeqCst);
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert_eq!(report.printed_while_written, 10, "{report:?}");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!((2_000..2_005).contains(&report.waited_ms), "{report:?}");
+    assert!(report.entered);
+}
+
+/// Where the screen's lock is held at the grace's end, the gate asks again for
+/// `UNECHOED_LOOK_MS` and then the Enter goes, as before: no look, no withholding.
+#[test]
+fn a_screen_that_cannot_be_looked_at_gets_its_enter() {
+    let (rig, key, _screen, at) = echo_rig("busy-screen", Vec::new());
+    // Held as the Enter looks: the paste's own admission waited for it, as it does.
+    let busy = Arc::clone(&rig.writer);
+    rig.clock.at(Duration::from_millis(10), move || {
+        busy.screen_busy.store(true, Ordering::SeqCst)
+    });
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.box_changed, None, "{report:?}");
+    assert!((5_250..5_260).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
+}
+
+/// A screen that changed with nothing printed (a resize) is no proof that nothing of the paste was
+/// drawn: the Enter goes.
+#[test]
+fn a_screen_that_changed_with_nothing_printed_gets_its_enter() {
+    let (rig, key, screen, at) = echo_rig("resized", Vec::new());
+    rig.clock.at(Duration::from_millis(1_000), move || {
+        screen.feed(b"\r\nresized");
+    });
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.box_changed, Some(true), "{report:?}");
+    assert_eq!(report.printed, 0, "{report:?}");
+}
+
+/// T-2654 finding 2: the window printed, and drew back the very screen it showed, between a
+/// count taken before the Enter's look and the look itself. No one moment says nothing was
+/// printed, the window current and its screen unchanged: the count is taken with the screen's
+/// lock held, and the Enter goes, its report the moment it was decided at.
+#[test]
+fn a_print_between_the_count_and_the_look_is_seen_and_the_enter_goes() {
+    let (rig, key, _screen, at) = echo_rig("count-then-look", Vec::new());
+    let counts = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        counts.took(62);
+        counts.drew(62);
+    }));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_ne!(report.enter, EnterReason::Unechoed, "{report:?}");
+    assert_eq!(report.printed, 62, "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
+}
+
+/// The same print still undrawn at the look: the window is not current at that moment, and the
+/// Enter goes overdue.
+#[test]
+fn a_print_undrawn_at_the_look_is_seen_and_the_enter_goes() {
+    let (rig, key, _screen, at) = echo_rig("count-then-undrawn", Vec::new());
+    let counts = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    // Drawn a moment later, as a feed draws what it read: the Enter has gone by then.
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        counts.took(7);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            counts.drew(7);
+        });
+    }));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.enter, EnterReason::Overdue, "{report:?}");
+    assert_eq!(report.box_changed, None, "{report:?}");
+}
+
+/// The grace's end is a hard deadline: a window that printed 47 ms before it, too late to be
+/// quiet for the echo's 120 ms, has its Enter at the deadline, said `cap` with what it printed,
+/// never withheld as unechoed.
+#[test]
+fn a_print_just_before_the_graces_end_gets_its_enter_at_the_deadline_said_cap() {
+    let (rig, key, _screen, at) = echo_rig("grace-end", printing_from(4_953, 1));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert!(report.entered, "{report:?}");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!(report.printed > 0, "{report:?}");
+    assert!(
+        report
+            .first_print_ms
+            .is_some_and(|first| (4_953..4_960).contains(&first)),
+        "{report:?}"
+    );
+    assert!((5_000..5_005).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(written(&rig).last().map(Vec::as_slice), Some(&b"\r"[..]));
+}
+
+/// A window with output it has not drawn at the grace's end has its Enter overdue, as before.
+#[test]
+fn a_window_not_current_gets_its_enter_overdue_as_before() {
+    let (rig, key, _screen, at) = echo_rig("behind", Vec::new());
+    let counts = rig
+        .writer
+        .window
+        .lock()
+        .expect("the window")
+        .as_ref()
+        .map(|(output, _, _)| Arc::clone(output.counts()))
+        .expect("the window");
+    rig.clock
+        .at(Duration::from_millis(100), move || counts.took(10));
+    let report = echo_asked(&rig, &key, Some(at)).expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Overdue, "{report:?}");
+    assert!(report.entered);
+}
+
+/// A paste that asks with no look, or into a pane with no screen, gets its Enter at the cap as
+/// before: nothing says the window showed nothing of it.
+#[test]
+fn a_paste_with_no_look_or_no_screen_gets_its_enter_at_the_cap() {
+    let (rig, key, _screen, _at) = echo_rig("no-look", Vec::new());
+    let report = echo_asked(&rig, &key, None).expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!((2_000..2_005).contains(&report.waited_ms), "{report:?}");
+
+    let rig = Rig::new(ECHO_ASKED);
+    let key = PaneKey::new("no-screen", 1);
+    rig.window_showing(&key, None, Vec::new(), false);
+    let report = echo_asked(&rig, &key, None).expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!(report.entered);
+}
+
+/// A paste that does not ask (every harness but agy) is today's: no echo, the Enter at the cap.
+#[test]
+fn a_paste_that_does_not_ask_gets_its_enter_at_the_cap_on_the_same_screen() {
+    let (rig, key, _screen, at) = echo_rig("not-asked", Vec::new());
+    let report = rig
+        .arbiter
+        .write_paste_via(
+            rig.writer.as_ref(),
+            &key,
+            Paste {
+                body: b"body",
+                at: Some(at),
+                read_empty: None,
+                clear_first: None,
+                enter_needs_echo: false,
+            },
+        )
+        .expect("the Enter went");
+    assert_eq!(report.enter, EnterReason::Cap, "{report:?}");
+    assert!((2_000..2_005).contains(&report.waited_ms), "{report:?}");
+    assert_eq!(report.box_changed, Some(false));
 }

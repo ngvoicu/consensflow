@@ -476,7 +476,7 @@ impl Adapter for ClaudeAdapter {
     /// Pasted, and its box cleared with Control-C ([`stopped::CLEAR_INPUT`]).
     fn input(&self) -> Input {
         Input::Pasted {
-            clear: &stopped::CLEAR_INPUT,
+            clear: Some(&stopped::CLEAR_INPUT),
         }
     }
 

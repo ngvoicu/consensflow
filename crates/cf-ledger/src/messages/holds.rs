@@ -354,11 +354,20 @@ pub(crate) fn note_hold_busy(
 /// correct. Not when the words go in: a limit still spent refuses them at once,
 /// and the wait goes on with no word to correct (T-96).
 pub(crate) fn tell_goes_on(store: &mut Store, task: &TaskRow) -> Result<(), LedgerError> {
+    // Over the requester's handover chain, both ways: a correction already sent to whoever
+    // inherited from a removed requester counts, so it is sent once (T-2655, 5).
     let notes = store
         .db
         .prepare(
             "SELECT body, state FROM message
-           WHERE task_id = ? AND recipient_id = ? AND sender_id IS NULL AND kind = 'note'
+           WHERE task_id = ?1 AND recipient_id IN (WITH RECURSIVE
+                   gave(id) AS
+                     (SELECT ?2 UNION SELECT h.left_id FROM handover h JOIN gave ON h.to_id = gave.id),
+                   heirs(id) AS
+                     (SELECT id FROM gave
+                      UNION SELECT h.to_id FROM handover h JOIN heirs ON h.left_id = heirs.id)
+                 SELECT id FROM heirs)
+             AND sender_id IS NULL AND kind = 'note'
            ORDER BY id",
         )?
         .query_map(params![task.id, task.requester_id], |row| {
@@ -382,12 +391,15 @@ pub(crate) fn tell_goes_on(store: &mut Store, task: &TaskRow) -> Result<(), Ledg
     if notes[given..].iter().any(|(body, _)| *body == told) {
         return Ok(());
     }
-    let requester = store.participant_row(task.requester_id)?;
+    // By id: a requester that was removed (the chief that handed a feature) is told nothing,
+    // whoever its removal handed the rest to is.
+    let requester = crate::actor::addressee(store, &store.participant_row(task.requester_id)?)?;
     send(
         store,
         task.project_id,
         &Sent {
             to: &requester.handle,
+            to_id: Some(requester.id),
             body: &told,
             task: Some(task.number),
             kind: "note",

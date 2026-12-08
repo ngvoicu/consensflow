@@ -50,9 +50,9 @@ runs = ["paste-arbiter"]
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter/timing.rs"
 find = '''            if since >= self.most_ms {
-                if since >= self.pending_cap_ms()'''
+                let silent = '''
 replace = '''            if since > self.most_ms {
-                if since >= self.pending_cap_ms()'''
+                let silent = '''
 
 # A launch's first message the pane host turned back at its gate, nothing written (`look-again`,
 # `unsent-text`), is owed still and handed to nobody, and is pasted once at a later look (m-22651,
@@ -66,13 +66,15 @@ runs = ["turned-back"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''                (
+find = '''                let why = format!("{CHANGED_AS_HANDED_OVER}: {reason}");
+                (
                     Some(format!(
                         "the window is not ready for its first message: {why}"
                     )),
                     Some(why),
                 )'''
-replace = '''                let _ = why;
+replace = '''                let why = format!("{CHANGED_AS_HANDED_OVER}: {reason}");
+                let _ = why;
                 (None, None)'''
 
 [[plant]]

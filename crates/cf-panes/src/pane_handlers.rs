@@ -115,6 +115,10 @@ struct PasteRequest {
     /// stale paste.
     #[serde(default, rename = "clearFirst")]
     clear_first: Option<String>,
+    /// No Enter where the window draws nothing of the paste: a daemon sends it only where the
+    /// look that licensed the paste said this host knows it (`pane.snapshot`'s `enterNeedsEcho`).
+    #[serde(default, rename = "enterNeedsEcho")]
+    enter_needs_echo: bool,
 }
 
 #[derive(Deserialize)]
@@ -589,6 +593,9 @@ fn snapshot_answer(snapshot: &ArbiterSnapshot) -> Value {
         "outputCaughtUp":snapshot.output_caught_up,
         "pasteQuietMs":snapshot.paste_quiet_ms,
         "humanWrites":writes,
+        // This host withholds the Enter of a paste that asks for its echo and gets none
+        // (`pane.write_paste`'s `enterNeedsEcho`): a daemon asks only a host that says so.
+        "enterNeedsEcho":true,
     })
 }
 
@@ -927,6 +934,7 @@ fn paste_answer(queue: &InputQueue, body: Value) -> Value {
             request.at,
             request.read_empty,
             request.clear_first.map(String::into_bytes),
+            request.enter_needs_echo,
         )?;
         report = Some(slot);
         wait_for_input_blocking(pending)
@@ -950,6 +958,7 @@ struct PasteWanted {
     at: Option<At>,
     read_empty: Option<ReadEmpty>,
     clear_first: Option<String>,
+    enter_needs_echo: bool,
 }
 
 fn paste_request(body: Value) -> Result<PasteWanted, InputError> {
@@ -977,6 +986,7 @@ fn paste_request(body: Value) -> Result<PasteWanted, InputError> {
         at,
         read_empty: request.read_empty,
         clear_first: request.clear_first,
+        enter_needs_echo: request.enter_needs_echo,
     })
 }
 
@@ -2725,6 +2735,37 @@ repaint 80 '> Ask anything'; repaint 1200 '> Tsk anything'"#;
             "an Enter that went says nothing: {went}"
         );
         assert!(!went.to_string().contains("MARKER"), "{went}");
+        // The host says it withholds the Enter of a paste that asks for its echo, and one that
+        // asks, on a look, into this window that draws nothing, is answered with no Enter: the
+        // answer whole, its code, its cause and its report (T-2649).
+        let looked = send(
+            "pane.snapshot",
+            json!({"id":"reported-pane","generation":1,"bottom":40}),
+        );
+        let look = answer(&looked);
+        assert_eq!(look["enterNeedsEcho"], json!(true), "{look}");
+        let asked = send(
+            "pane.write_paste",
+            json!({"id":"reported-pane","generation":1,"body":"MARKER-asked",
+                   "at":look["seen"],"typed":look["typed"],"enterNeedsEcho":true}),
+        );
+        let mut unechoed = answer(&asked);
+        let waited = unechoed["paste"]["waitedMs"].take();
+        let quiet = unechoed["paste"]["quietMs"].take();
+        let read = unechoed["paste"]["read"].take();
+        assert!(
+            waited.as_u64().is_some_and(|ms| ms >= 3_000) && quiet == waited,
+            "the cap and the grace, silent all of it: {waited} {quiet}"
+        );
+        assert!(read.is_u64(), "{read}");
+        assert_eq!(
+            unechoed,
+            json!({"ok":false,"admitted":true,"error":"unechoed",
+                   "cause":"the window drew nothing of the paste: no Enter was written",
+                   "paste":{"bytes":24,"enter":"unechoed","entered":false,"waitedMs":null,
+                            "pendingMs":0,"printedWhileWritten":0,"printed":0,
+                            "firstPrintMs":null,"quietMs":null,"boxChanged":false,"read":null}}),
+        );
         let stale = send(
             "pane.write_paste",
             json!({"id":"reported-pane","generation":2,"body":"late"}),

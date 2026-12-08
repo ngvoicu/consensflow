@@ -331,6 +331,7 @@ impl World {
                             at,
                             read_empty,
                             clear_first,
+                            enter_needs_echo: false,
                         },
                     );
                     *reply.lock().unwrap() = Some(done.plainly());
@@ -394,7 +395,8 @@ impl World {
             at,
             read_empty,
             clear_first,
-        } = licence_paste(look, self.harness, BoxState::default(), &[3])
+            ..
+        } = licence_paste(look, self.harness, BoxState::default(), Some(&[3]))
         else {
             return None;
         };
@@ -554,8 +556,9 @@ impl World {
             stale_paste: self.stale.load(Ordering::SeqCst),
             put_back_by_our_stop: self.stale.load(Ordering::SeqCst),
             typed_at_put_back: None,
+            ..BoxState::default()
         };
-        let licence = licence_paste(&look, self.harness, state, &[3]);
+        let licence = licence_paste(&look, self.harness, state, Some(&[3]));
         self.log.lock().unwrap().push(format!(
             "{now:?}: {licence:?}, box {:?}, lines {:?}",
             look.reads(self.harness),
@@ -565,6 +568,7 @@ impl World {
             at,
             read_empty,
             clear_first,
+            ..
         } = licence
         else {
             return;
@@ -659,7 +663,7 @@ impl World {
             return false;
         };
         matches!(
-            licence_paste(&look, self.harness, BoxState::default(), &[3]),
+            licence_paste(&look, self.harness, BoxState::default(), Some(&[3])),
             PasteLicence::Wait(Held::Unsent | Held::Unproven | Held::Settling)
         )
     }

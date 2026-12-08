@@ -1312,6 +1312,8 @@ impl Ledger {
         receipt: &Value,
         telling: bool,
     ) -> Result<Option<MessageView>, LedgerError> {
+        #[cfg(feature = "test-support")]
+        self.watched("confirm_sent_by_hand", Some(message_id))?;
         messages::confirm_sent_by_hand(&mut self.store, message_id, held, receipt, telling)
     }
 

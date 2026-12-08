@@ -189,6 +189,24 @@ impl ModelMoved {
     }
 }
 
+/// A message given to the window after its task's turn ([`Lines::sent_after_task`]): its item's
+/// id, which a record written again may renumber, and its words, which say what was sent. Its
+/// words are never printed: its `Debug` says only how many characters they are.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SentAfterTask {
+    pub id: Arc<str>,
+    pub text: Arc<str>,
+}
+
+impl std::fmt::Debug for SentAfterTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SentAfterTask")
+            .field("id", &self.id)
+            .field("chars", &self.text.chars().count())
+            .finish()
+    }
+}
+
 /// Where a record's lines stand, as its reader read them (T-223, T-290, T-483). Behind a box in
 /// [`Record`], which a reader's `Err` holds too ([`crate::records::Open`]): a reading stays
 /// as small as one without them (the merge with turn-end, T-494).
@@ -221,6 +239,13 @@ pub struct Lines {
     /// at a time (agy, T-1989, 22): the engine tells whoever can act once for the message
     /// (T-2585).
     pub ended_without_result: Vec<i64>,
+    /// The messages given to the window that its record shows after the task's turn, which the
+    /// reader leaves out of its items (agy's: a person's lines after the turn a board message
+    /// began, T-1929), each by its item's id and its words, in order. They are no part of the
+    /// task; the engine reads from them only that the window's input box was sent since (a send
+    /// empties it, T-2654 finding 4), and whether the send was a paste of its own, by its words
+    /// (T-2657 finding 4). Empty for a reader that leaves nothing out.
+    pub sent_after_task: Vec<SentAfterTask>,
     /// The harness says the window is not free though no turn runs (Pi's word `busy`: it
     /// compacts, sums up a branch, or holds a prompt someone submitted): neither at rest nor at
     /// work ([`Record::neither`]).

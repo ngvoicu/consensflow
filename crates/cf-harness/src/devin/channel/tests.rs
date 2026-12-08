@@ -35,6 +35,7 @@ fn go() -> PasteLicence {
         },
         read_empty: None,
         clear_first: None,
+        enter_needs_echo: false,
     }
 }
 
@@ -141,6 +142,7 @@ fn a_message_is_refused_before_it_is_pasted_while_the_window_shows_another_conve
         Sent {
             ok: false,
             refused: true,
+            admitted: false,
             cause: None,
             error: Some("Devin is displaying another conversation".to_owned()),
             paste: None,
@@ -291,6 +293,7 @@ fn what_the_pane_host_says_of_the_paste_is_what_the_send_says() {
         Sent {
             ok: false,
             refused: true,
+            admitted: false,
             cause: Some("stale pane".to_owned()),
             error: Some("stale".to_owned()),
             paste: None,

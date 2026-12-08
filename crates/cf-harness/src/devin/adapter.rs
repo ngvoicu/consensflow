@@ -260,10 +260,12 @@ fn found(look: &Look) -> Found {
                 Found::Held(Held::Unsent)
             }
         }
-        BoxReading::Empty => match licence_paste(look, Harness::Devin, BoxState::default(), &[]) {
-            PasteLicence::Wait(held) => Found::Held(held),
-            go => Found::Empty(go),
-        },
+        BoxReading::Empty => {
+            match licence_paste(look, Harness::Devin, BoxState::default(), Some(&[])) {
+                PasteLicence::Wait(held) => Found::Held(held),
+                go => Found::Empty(go),
+            }
+        }
         BoxReading::Unread => Found::NoBox,
     }
 }
@@ -534,7 +536,7 @@ impl Adapter for DevinAdapter {
     /// Pasted, and its box cleared with [`CLEAR_INPUT`].
     fn input(&self) -> Input {
         Input::Pasted {
-            clear: &CLEAR_INPUT,
+            clear: Some(&CLEAR_INPUT),
         }
     }
 

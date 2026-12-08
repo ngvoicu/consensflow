@@ -138,6 +138,14 @@ pub(crate) fn withdraw_queued_note(
         if now.kind != "note" || now.sender.is_some() || now.state != "queued" {
             return Ok(false);
         }
+        // A removal's summary is withdrawn by nothing but its recipient's own removal.
+        if store
+            .db
+            .prepare("SELECT 1 FROM handover WHERE note_id = ?")?
+            .exists([now.id])?
+        {
+            return Ok(false);
+        }
         withdraw_each(store, now.project_id, &[now.id], reason)?;
         Ok(true)
     })

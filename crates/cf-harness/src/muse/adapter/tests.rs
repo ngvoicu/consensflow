@@ -316,7 +316,12 @@ fn its_servers_start_with_the_window_on_a_mac_and_its_box_is_cleared_with_contro
     assert_eq!(adapter(&env).servers(), expected);
     let windows = Env::from_vars([("OS", "Windows_NT"), ("HOME", "/h")]);
     assert_eq!(adapter(&windows).servers(), Servers::Unknown);
-    assert_eq!(adapter(&env).input(), Input::Pasted { clear: &[0x03] });
+    assert_eq!(
+        adapter(&env).input(),
+        Input::Pasted {
+            clear: Some(&[0x03])
+        }
+    );
     assert!(
         !adapter(&env).keeps_first_instructions(),
         "the hook says the role at each start"

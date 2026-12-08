@@ -8,11 +8,16 @@
 //! command line, fresh or resumed (T-2606): agy makes a fresh window's conversation at its first
 //! message, which is pasted once the window's input box is drawn ([`FirstMessage::Delivered`]).
 //!
-//! Not proven (T-1861 step 1, no login could run agy): the keys that interrupt and that empty
-//! its input box, how it reads a paste, its self-updater (which has a lock and a last-check file
-//! in its data folder, and no switch that stops it was found), the Windows install, and that its
-//! members have no question tool. Each stands as the default of every window until a signed-in
-//! run shows it.
+//! **agy names no key that empties its input box** (T-2648, agy 1.5.25, live): Control-U (`0x15`)
+//! deletes from the cursor to the start of the cursor's line only (its box is Bubble Tea's
+//! `textarea`), and agy's binary and changelog name no action that empties the whole box. So no
+//! key is written into an agy window before a paste ([`Input::Pasted`]'s `clear` is none), here
+//! or anywhere: a paste of ours that may be in its box holds the window for the person.
+//!
+//! Not proven (T-1861 step 1, no login could run agy): the key that interrupts, how it reads a
+//! paste, its self-updater (which has a lock and a last-check file in its data folder, and no
+//! switch that stops it was found), the Windows install, and that its members have no question
+//! tool. Each stands as the default of every window until a signed-in run shows it.
 
 use std::rc::Rc;
 
@@ -31,9 +36,6 @@ use crate::seams::Services;
 use crate::shared::paths::agents_skills;
 use crate::shared::resumable::transcript_kept;
 use crate::shared::{specmint, window_args};
-
-/// The key that empties agy's input box: Control-U, the line editors' own. Unproven in agy.
-pub(super) const CLEAR_INPUT: [u8; 1] = [0x15];
 
 /// The variable agy's binary names for switching its updater off (a string of 1.5.13, found
 /// with `strings`: `AGY_CLI_DISABLE_AUTO_UPDATE`). Unproven: a run that signs in has not shown
@@ -193,9 +195,7 @@ impl Adapter for AgyAdapter {
     }
 
     fn input(&self) -> Input {
-        Input::Pasted {
-            clear: &CLEAR_INPUT,
-        }
+        Input::Pasted { clear: None }
     }
 
     fn specmint(&self, variant: Variant, folder: &str) -> Result<Skill, String> {

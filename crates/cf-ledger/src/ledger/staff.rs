@@ -46,6 +46,25 @@ impl Ledger {
         crate::leads::add_lead(&mut self.store, project, lead)
     }
 
+    /// What a removal of coordinator `who` would hand over: read only, for the page's dialog.
+    /// Refused as the removal is (`last-coordinator`, `lead-removed`, `not-a-coordinator`).
+    pub fn leaving(&self, project: i64, who: i64) -> Result<crate::Leaving, LedgerError> {
+        crate::removal::leaving(&self.store, project, who)
+    }
+
+    /// Removes coordinator `who` of `project` in one write: its questions, its work and its
+    /// other mail to the inheritors `handover` names (a line left out takes the default), one
+    /// summary to each, then its retirement. Its window is closed and settled by now (the
+    /// engine's retirement, step 10c); a refusal anywhere writes nothing.
+    pub fn remove_coordinator(
+        &mut self,
+        project: i64,
+        who: i64,
+        handover: &crate::Handover,
+    ) -> Result<crate::Removed, LedgerError> {
+        crate::removal::remove_coordinator(&mut self.store, project, who, handover)
+    }
+
     /// Refuses an id that is no lead of `project` (`no-lead`) or a lead that was removed
     /// (`lead-removed`), in the contracts' words; answers the lead's handle otherwise.
     pub fn require_present_lead(&self, project: i64, lead: i64) -> Result<String, LedgerError> {

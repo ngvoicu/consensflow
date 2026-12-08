@@ -5,9 +5,9 @@
 //! `inherited`. A row no window has seen is addressed again in place.
 //!
 //! Every function here runs inside its caller's write, and these are the only statements that
-//! write the two tables (`tests/handover_writers.rs`). Step 10a has no public removal: the only
-//! caller of [`open`], [`hand_questions`] and [`retire`] is the fixture
-//! (`testing::retire_for_tests`), which settles the transport first.
+//! write the two tables (`tests/handover_writers.rs`). Their callers are the removal's one write
+//! (`removal.rs`, step 10b) and the fixture of 10a's tests (`testing::retire_for_tests`); the
+//! engine settles the transport first (step 10c).
 
 use std::collections::BTreeMap;
 
@@ -22,13 +22,6 @@ use crate::MessageView;
 /// One removal, resolved to ids. `features`: each feature `left` owns, by its task id, to its
 /// inheritor. `rest`: the inheritor of what is under no feature, and of what comes late. The
 /// last message id when the removal began is each `handover` row's `after_id`.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 #[derive(Clone)]
 pub(crate) struct Heirs {
     pub(crate) project_id: i64,
@@ -37,13 +30,6 @@ pub(crate) struct Heirs {
     pub(crate) features: BTreeMap<i64, i64>,
 }
 
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 impl Heirs {
     /// Who inherits `task` (none: a question bound to no task): the feature it is gives that
     /// feature's inheritor; a task the person requested, the rest's, whatever feature it is
@@ -78,13 +64,6 @@ impl Heirs {
     }
 }
 
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 fn refused(code: &'static str, words: impl Into<String>) -> LedgerError {
     LedgerError::refused_with(code, words, 409)
 }
@@ -100,13 +79,6 @@ fn broken(words: impl Into<String>) -> LedgerError {
 /// `left` owns that are not final (`not-its-feature`, `feature-left-out`). Anything of
 /// `left`'s still `delivering`, claimed or handed is an internal error: the window was not
 /// settled.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 pub(crate) fn open(
     store: &Store,
     project_id: i64,
@@ -114,38 +86,7 @@ pub(crate) fn open(
     features: &[(i64, i64)],
     rest: i64,
 ) -> Result<Heirs, LedgerError> {
-    let gone = store.participant_row(left)?;
-    if gone.project_id != project_id {
-        return Err(LedgerError::refused_with(
-            "unknown-participant",
-            format!("no participant {left} in project {project_id}"),
-            404,
-        ));
-    }
-    if gone.left_at.is_some() {
-        crate::model::require_active(&gone)?;
-    }
-    if !gone.seat().coordinates() {
-        return Err(refused(
-            "not-a-coordinator",
-            format!("@{} is no coordinator in the project", gone.handle),
-        ));
-    }
-    let others: i64 = store.db.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM participant WHERE project_id = ?1 AND id != ?2
-               AND left_at IS NULL AND role IN {}",
-            cf_proto::coordinator_roles_sql!()
-        ),
-        params![project_id, left],
-        |row| row.get(0),
-    )?;
-    if others == 0 {
-        return Err(refused(
-            "last-coordinator",
-            format!("@{} is the project's last coordinator", gone.handle),
-        ));
-    }
+    let gone = require_removable(store, project_id, left)?;
     let heir = |id: i64| -> Result<(), LedgerError> {
         let row = store.participant_row(id).ok();
         match row {
@@ -157,10 +98,8 @@ pub(crate) fn open(
             {
                 Ok(())
             }
-            _ => Err(refused(
-                "unknown-inheritor",
-                format!("participant {id} is no other coordinator in the project"),
-            )),
+            Some(row) if row.project_id == project_id => Err(cannot_inherit(&row.handle)),
+            _ => Err(cannot_inherit(&format!("participant {id}"))),
         }
     };
     heir(rest)?;
@@ -193,13 +132,48 @@ pub(crate) fn open(
         .db
         .prepare(
             "SELECT 1 FROM message WHERE recipient_id = ?1
-               AND (state = 'delivering' OR (state = 'queued'
+               AND (state = 'delivering' OR (state IN ('queued', 'gated')
                     AND (claimed_at IS NOT NULL OR handed_at IS NOT NULL)))",
         )?
         .exists([left])?;
     if unsettled {
         return Err(broken(format!(
             "@{}'s window still has a message on its way: its transport was not settled",
+            gone.handle
+        )));
+    }
+    // A landing or an accept it began and did not end names it by its handle (the copy's mark,
+    // the landing's attempt): settled first, so its record is never another's.
+    let marked: Option<Option<i64>> = store
+        .db
+        .query_row(
+            "SELECT busy_task FROM copy WHERE project_id = ?1 AND busy IS NOT NULL
+               AND busy_by = ?2 ORDER BY id LIMIT 1",
+            params![project_id, gone.handle],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(number) = marked {
+        let on = number.map_or_else(|| "a copy".to_owned(), |n| format!("T-{n}'s copy"));
+        return Err(broken(format!(
+            "@{}'s work on {on} is under way: it was not settled",
+            gone.handle
+        )));
+    }
+    // A stopped landing clears the copy's mark and keeps its attempt for recovery: that attempt
+    // names it too (T-2655, 6).
+    let attempt: Option<i64> = store
+        .db
+        .query_row(
+            "SELECT c.task_number FROM landing_attempt a JOIN copy c ON c.id = a.copy_id
+              WHERE c.project_id = ?1 AND a.owner = ?2 ORDER BY c.id LIMIT 1",
+            params![project_id, gone.handle],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(number) = attempt {
+        return Err(broken(format!(
+            "@{}'s landing of T-{number} stopped and was not recovered: it was not settled",
             gone.handle
         )));
     }
@@ -224,14 +198,63 @@ pub(crate) fn open(
     Ok(heirs)
 }
 
-/// How a question changed hands: what the summary names for its inheritor.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
+/// The checks of a removal before any inheritor is read: `left` is a coordinator still in
+/// `project_id` (`unknown-participant`, `lead-removed`, `not-a-coordinator`), and not the last
+/// (`last-coordinator`, in the contract's words). Its row.
+pub(crate) fn require_removable(
+    store: &Store,
+    project_id: i64,
+    left: i64,
+) -> Result<ParticipantRow, LedgerError> {
+    let gone = store.participant_row(left)?;
+    if gone.project_id != project_id {
+        return Err(LedgerError::refused_with(
+            "unknown-participant",
+            format!("no participant {left} in project {project_id}"),
+            404,
+        ));
+    }
+    if gone.left_at.is_some() {
+        crate::model::require_active(&gone)?;
+    }
+    if !gone.seat().coordinates() {
+        return Err(refused(
+            "not-a-coordinator",
+            format!("@{} is no coordinator in the project", gone.handle),
+        ));
+    }
+    let others: i64 = store.db.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM participant WHERE project_id = ?1 AND id != ?2
+               AND left_at IS NULL AND role IN {}",
+            cf_proto::coordinator_roles_sql!()
+        ),
+        params![project_id, left],
+        |row| row.get(0),
+    )?;
+    if others == 0 {
+        return Err(refused(
+            "last-coordinator",
+            "a project keeps one coordinator: add another first",
+        ));
+    }
+    Ok(gone)
+}
+
+/// The refusal of an inheritor that is no other coordinator in the project, by its handle.
+pub(crate) fn cannot_inherit(handle: &str) -> LedgerError {
+    let named = if handle.starts_with("participant ") {
+        handle.to_owned()
+    } else {
+        format!("@{handle}")
+    };
+    refused(
+        "unknown-inheritor",
+        format!("{named} can't inherit: it is no coordinator of this project"),
     )
-)]
+}
+
+/// How a question changed hands: what the summary names for its inheritor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Way {
     /// No window had it: it is addressed to the inheritor in place.
@@ -247,13 +270,6 @@ pub(crate) enum Way {
 }
 
 /// One question that changed hands.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Passed {
     pub(crate) question: i64,
@@ -264,13 +280,6 @@ pub(crate) struct Passed {
 
 /// What `left` holds now, before it is classified: a question put to it (or inherited by it),
 /// or one it asked as a pause with words (or inherited as one).
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 struct Held {
     id: i64,
     /// The task it is held on: its binding's, else its topic's.
@@ -283,44 +292,9 @@ struct Held {
 /// Every question `left` holds now (its own, and each it inherited): a row, or addressed again;
 /// its reminders that no window had are cancelled and its cursors cleared, so the inheritor's
 /// first reminder is a first one. No time of the one who left is written or cleared.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 pub(crate) fn hand_questions(store: &mut Store, heirs: &Heirs) -> Result<Vec<Passed>, LedgerError> {
     let left = heirs.left.id;
-    let task_of = crate::holding::task_for_question_sql("q");
-    let held: Vec<Held> = store
-        .db
-        .prepare(&format!(
-            "SELECT q.id, {task_of},
-                    (SELECT COALESCE(MAX(hop), 0) FROM inherited i WHERE i.question_id = q.id),
-                    CASE WHEN EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id)
-                         THEN (SELECT i.left_id FROM inherited i WHERE i.question_id = q.id AND i.hop = 1)
-                              = q.sender_id
-                         ELSE q.sender_id = ?2 AND q.urgent = 1 END
-             FROM message q JOIN participant s ON s.id = q.sender_id
-             WHERE q.project_id = ?1 AND q.kind = 'question'
-               AND ((NOT EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id)
-                     AND ((q.recipient_id = ?2 AND s.role NOT IN {roles})
-                          OR (q.sender_id = ?2 AND q.urgent = 1)))
-                 OR (SELECT i.to_id FROM inherited i WHERE i.question_id = q.id
-                     ORDER BY i.hop DESC LIMIT 1) = ?2)
-             ORDER BY q.id",
-            roles = cf_proto::non_member_roles_sql!()
-        ))?
-        .query_map(params![heirs.project_id, left], |row| {
-            Ok(Held {
-                id: row.get(0)?,
-                task: row.get(1)?,
-                hops: row.get(2)?,
-                asks: row.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let held = held_by_left(store, heirs.project_id, left)?;
     let mut passed = Vec::new();
     for question in held {
         let task = question
@@ -357,14 +331,59 @@ pub(crate) fn hand_questions(store: &mut Store, heirs: &Heirs) -> Result<Vec<Pas
     Ok(passed)
 }
 
+/// What `left` holds now, oldest first: each question put to it (or inherited by it), and each
+/// pause with words it asked (or inherited).
+fn held_by_left(store: &Store, project_id: i64, left: i64) -> Result<Vec<Held>, LedgerError> {
+    let task_of = crate::holding::task_for_question_sql("q");
+    let held: Vec<Held> = store
+        .db
+        .prepare(&format!(
+            "SELECT q.id, {task_of},
+                    (SELECT COALESCE(MAX(hop), 0) FROM inherited i WHERE i.question_id = q.id),
+                    CASE WHEN EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id)
+                         THEN (SELECT i.left_id FROM inherited i WHERE i.question_id = q.id AND i.hop = 1)
+                              = q.sender_id
+                         ELSE q.sender_id = ?2 AND q.urgent = 1 END
+             FROM message q JOIN participant s ON s.id = q.sender_id
+             WHERE q.project_id = ?1 AND q.kind = 'question'
+               AND ((NOT EXISTS (SELECT 1 FROM inherited i WHERE i.question_id = q.id)
+                     AND ((q.recipient_id = ?2 AND s.role NOT IN {roles})
+                          OR (q.sender_id = ?2 AND q.urgent = 1)))
+                 OR (SELECT i.to_id FROM inherited i WHERE i.question_id = q.id
+                     ORDER BY i.hop DESC LIMIT 1) = ?2)
+             ORDER BY q.id",
+            roles = cf_proto::non_member_roles_sql!()
+        ))?
+        .query_map(params![project_id, left], |row| {
+            Ok(Held {
+                id: row.get(0)?,
+                task: row.get(1)?,
+                hops: row.get(2)?,
+                asks: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(held)
+}
+
+/// How many questions `left` holds now that a removal would hand on: what `hand_questions`
+/// would pass, read only (the page's dialog, `Ledger::leaving`).
+pub(crate) fn held_count(store: &Store, project_id: i64, left: i64) -> Result<u32, LedgerError> {
+    let mut count = 0;
+    for question in held_by_left(store, project_id, left)? {
+        let task = question
+            .task
+            .map(|id| task_by_id(store, id))
+            .transpose()?
+            .flatten();
+        if way_of(store, &question, task.as_ref(), left)?.is_some() {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// The question's next hop: from `left`, who held it, to `to`.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 fn add_hop(store: &Store, question: i64, hop: i64, left: i64, to: i64) -> Result<(), LedgerError> {
     store.db.execute(
         "INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES (?1, ?2, ?3, ?4)",
@@ -373,13 +392,6 @@ fn add_hop(store: &Store, question: i64, hop: i64, left: i64, to: i64) -> Result
     Ok(())
 }
 
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 fn task_by_id(store: &Store, id: i64) -> Result<Option<TaskRow>, LedgerError> {
     let found: Option<(i64, i64)> = store
         .db
@@ -396,13 +408,6 @@ fn task_by_id(store: &Store, id: i64) -> Result<Option<TaskRow>, LedgerError> {
 
 /// What a held question is to its inheritor, or none: a question that waits for nobody any
 /// more (answered and the answer had, withdrawn, its task over) passes to nobody.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 fn way_of(
     store: &Store,
     question: &Held,
@@ -446,6 +451,9 @@ fn way_of(
                    AND a.state IN ('queued', 'delivering')",
             )?
             .exists([question.id])?;
+        // An answer no window had is no answer on its way: it is addressed again to whoever
+        // asks the pause now, so the pause passes with it (leads step 10b).
+        let on_its_way = on_its_way && !answers_unseen(store, question.id)?;
         return Ok((question.hops > 0 || requested)
             .then_some(Way::Pause)
             .filter(|_| live && !had_answer && !on_its_way));
@@ -477,6 +485,26 @@ fn way_of(
     }
 }
 
+/// Whether every answer to `question` that still stands is one no window has seen: queued, and
+/// [`unseen`]. One at the gate or on its way into a window is not.
+fn answers_unseen(store: &Store, question: i64) -> Result<bool, LedgerError> {
+    let answers: Vec<i64> = store
+        .db
+        .prepare(
+            "SELECT id FROM message WHERE reply_to = ?1 AND kind = 'answer'
+               AND state IN ('queued', 'delivering', 'gated') ORDER BY id",
+        )?
+        .query_map([question], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in answers {
+        match store.message(id)? {
+            Some(answer) if answer.state == "queued" && unseen(store, &answer)? => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 /// Whether no window has seen `message`: queued or at the gate, not claimed, not carried in
 /// another's paste, its hand-over not begun, not read whole early, its question not read early.
 pub(crate) fn unseen(store: &Store, message: &MessageView) -> Result<bool, LedgerError> {
@@ -499,13 +527,6 @@ pub(crate) fn unseen(store: &Store, message: &MessageView) -> Result<bool, Ledge
 
 /// The reminders of `question` queued for the one who left that no window had are cancelled,
 /// and both cursors cleared: the inheritor's first reminder is a first one.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 fn forget_reminders(store: &mut Store, heirs: &Heirs, question: i64) -> Result<(), LedgerError> {
     let pending: Vec<i64> = store
         .db
@@ -551,13 +572,6 @@ fn forget_reminders(store: &mut Store, heirs: &Heirs, question: i64) -> Result<(
 
 /// `note` is the one note that told `to` of `left`'s removal. Once a pair: a second link, or a
 /// note that is not `to`'s, is an internal error.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 pub(crate) fn link_summary(
     store: &Store,
     left: i64,
@@ -590,13 +604,6 @@ pub(crate) fn summary_received(store: &Store, note: i64, at: &str) -> Result<(),
 
 /// The last step of a removal's write: `left_at`; a chief's handle given back (`chief-N`); the
 /// one who left's own unseen summaries cancelled; `coordinator.removed`, with ids.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(
-        dead_code,
-        reason = "its only caller is the fixture until leads step 10b"
-    )
-)]
 pub(crate) fn retire(store: &mut Store, heirs: &Heirs) -> Result<(), LedgerError> {
     let left = &heirs.left;
     let at = store.at();

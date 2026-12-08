@@ -460,6 +460,10 @@ impl Window for FakeWindow {
                 Ok(Admission::Uncertain { reason, .. }) => {
                     json!({ "admitted": null, "reason": reason })
                 }
+                // Nor written with no Enter.
+                Ok(Admission::Unentered { reason, .. }) => {
+                    json!({ "admitted": true, "unentered": true, "reason": reason })
+                }
                 Err(error) => json!({ "$error": { "message": error } }),
             };
             self.fake.recorder.answered(at, written);

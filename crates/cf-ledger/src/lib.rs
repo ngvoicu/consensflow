@@ -36,6 +36,7 @@ mod page_reads;
 mod projects;
 mod questions;
 mod queue;
+mod removal;
 pub mod roles;
 mod rollback;
 mod saved_agents;
@@ -64,8 +65,8 @@ pub use cf_proto::ledger::{
 };
 pub use cf_proto::wake_ups::WakeUpView;
 pub use conversations::{
-    ChiefSwitch, HistoryAsk, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART, HISTORY_SCAN_BYTES,
-    ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
+    ChiefSwitch, HistoryAsk, TranscriptBoundary, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART,
+    HISTORY_SCAN_BYTES, ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
 pub use copies::{
     AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
@@ -97,6 +98,7 @@ pub use projects::{
     STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
 };
 pub use queue::{OVER, SHOWN};
+pub use removal::{Handover, Leaving, Removed};
 #[cfg(feature = "test-support")]
 pub use rollback::refuse_next_rollback;
 pub use schema::{migrate, MIGRATIONS, SCHEMA_VERSION};

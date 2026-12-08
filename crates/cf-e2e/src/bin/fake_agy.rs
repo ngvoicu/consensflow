@@ -7,7 +7,12 @@
 //! `Stop`), and draws what the daemon reads off its screen: its footer, `? for shortcuts` at rest
 //! and `esc to cancel` at work, and its folder trust dialog (`FAKE_AGY_TRUST=1`). It reads its
 //! terminal raw: a bracketed paste followed by Enter is one message, Control-U empties its box, and
-//! Escape alone stops a turn at work (`ERROR_MESSAGE` "The stream was interrupted").
+//! Escape alone stops a turn at work (`ERROR_MESSAGE` "The stream was interrupted"). It draws a
+//! paste in its box as the paste ends, as agy does (the pane host's echo of it, T-2649).
+//! `FAKE_AGY_DEAF_AFTER_STOP_MS` is agy busy after its turn's `Stop` (the field's m-22710): for that
+//! long it drops what it is given and draws nothing of it, and an Enter only draws its box again.
+//! Each bracketed paste it is given is written, a line of JSON a paste, to
+//! `$HOME/.gemini/antigravity-cli/fake-pastes.jsonl` (a test counts the pastes of a message).
 //!
 //! With `AGY_LLM_GATEWAY_URL` set it asks that endpoint instead, as agy does in gateway mode
 //! (`gateway.rs`): the answer, the tool call and the failure are the endpoint's.
@@ -243,14 +248,25 @@ impl Agy {
     }
 
     fn draw(&self, footer: &str, above: &str) {
+        self.draw_box(footer, above, "");
+    }
+
+    /// The screen with `typed` in its box: its first line, as agy draws a long paste.
+    fn draw_box(&self, footer: &str, above: &str, typed: &str) {
         if self.hidden {
             return;
         }
         let rule = "─".repeat(100);
+        let typed = typed.lines().next().unwrap_or("");
+        let boxed = if typed.is_empty() {
+            ">".to_owned()
+        } else {
+            format!("> {typed}")
+        };
         let mut out = std::io::stdout();
         let _ = write!(
             out,
-            "\x1b[2J\x1b[H{above}\r\n{rule}\r\n>\r\n{rule}\r\n{footer}auto · {}\r\n",
+            "\x1b[2J\x1b[H{above}\r\n{rule}\r\n{boxed}\r\n{rule}\r\n{footer}auto · {}\r\n",
             self.model
         );
         let _ = out.flush();
@@ -400,6 +416,11 @@ fn main() {
     let stall = std::env::var("FAKE_AGY_STALL_FIRST_INPUT_MS")
         .ok()
         .and_then(|ms| ms.parse::<u64>().ok());
+    // `FAKE_AGY_STALL_PASTE_MS` is agy busy as its first paste begins (T-2649): its terminal is read
+    // on, so nothing written to it waits, but nothing is drawn or done with it for that long.
+    let mut stall_paste = std::env::var("FAKE_AGY_STALL_PASTE_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok());
     let (keys, input) = mpsc::channel::<u8>();
     thread::spawn(move || {
         let mut byte = [0_u8; 1];
@@ -419,9 +440,20 @@ fn main() {
         agy.hidden = false;
         agy.draw(REST, "");
     }
+    let deaf_ms = std::env::var("FAKE_AGY_DEAF_AFTER_STOP_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok());
+    let mut deaf_until: Option<Instant> = None;
     let mut text = Vec::<u8>::new();
     let mut pasting = false;
+    let mut paste_from = 0;
     while let Ok(byte) = input.recv() {
+        if deaf_until.is_some_and(|until| Instant::now() < until) {
+            if byte == b'\r' {
+                agy.draw(REST, "");
+            }
+            continue;
+        }
         match byte {
             0x1b => {
                 // A control sequence (`ESC [ … final`), or a lone Escape, which at rest does nothing.
@@ -434,8 +466,18 @@ fn main() {
                         }
                     }
                     match sequence.as_slice() {
-                        b"200~" => pasting = true,
-                        b"201~" => pasting = false,
+                        b"200~" => {
+                            pasting = true;
+                            paste_from = text.len();
+                            if let Some(ms) = stall_paste.take() {
+                                thread::sleep(Duration::from_millis(ms));
+                            }
+                        }
+                        b"201~" => {
+                            pasting = false;
+                            note_paste(&text[paste_from.min(text.len())..]);
+                            agy.draw_box(REST, "", &String::from_utf8_lossy(&text));
+                        }
                         _ => {}
                     }
                 }
@@ -445,12 +487,23 @@ fn main() {
                 text.clear();
                 if !said.trim().is_empty() {
                     turn(&mut agy, said.trim(), &input);
+                    deaf_until = deaf_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
                 }
             }
             0x15 => text.clear(),
             0x03 => {}
             other => text.push(other),
         }
+    }
+}
+
+/// Writes down a paste the stand-in was given (`fake-pastes.jsonl`).
+fn note_paste(body: &[u8]) {
+    let path = home().join(".gemini/antigravity-cli/fake-pastes.jsonl");
+    let _ = cf_e2e::door::make_dir(path.parent().unwrap_or(Path::new(".")));
+    if let Ok(mut file) = cf_e2e::door::append(&path) {
+        let line = json!({ "paste": String::from_utf8_lossy(body) });
+        let _ = writeln!(file, "{line}");
     }
 }
 

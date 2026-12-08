@@ -23,3 +23,15 @@ fn a_conversation_agy_kept_no_transcript_of_is_not_resumed() {
     assert_eq!(finished(agy.resumable("c-1")), Some(true));
     assert_eq!(finished(agy.resumable("c-2")), Some(false));
 }
+
+/// T-2648: agy's Control-U deletes one line of its box, and agy names no key that empties the
+/// whole box: none is written into its windows.
+#[test]
+fn agy_names_no_key_that_empties_its_box() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().to_str().unwrap();
+    let env = Env::from_vars([("HOME", path), ("CONSENSFLOW_HOME", path)]);
+    let fakes = Fakes::new(&env);
+    let agy = AgyAdapter::new(&fakes.services(&env, Path::new("")));
+    assert_eq!(agy.input(), Input::Pasted { clear: None });
+}

@@ -310,10 +310,11 @@ pub enum Input {
     /// sends it.
     #[default]
     Channel,
-    /// Pasted into the window's input box, and sent by an Enter (Claude Code,
-    /// Devin): what an Enter withheld leaves in the box, `clear` takes out, the
-    /// keys that empty the box and do no harm to an empty one.
-    Pasted { clear: &'static [u8] },
+    /// Pasted into the window's input box, and sent by an Enter (Claude Code, Devin, Muse Code,
+    /// agy). `clear` is the key that empties the whole box, where a live run proved its harness
+    /// has one, and does no harm to an empty one: what an Enter withheld leaves in the box, it
+    /// takes out. None is written into a window that names none.
+    Pasted { clear: Option<&'static [u8]> },
 }
 
 /// A window to launch (`adapter.prepare`'s argument).
@@ -768,6 +769,13 @@ pub trait Window {
     fn put_back_by_our_stop(&self) -> bool {
         false
     }
+    /// Whether the window's pastes ask the pane host for no Enter where the window draws nothing
+    /// of the paste (`enterNeedsEcho`): only where the harness's field evidence shows a paste it
+    /// threw away unseen and an Enter that then fell on an empty box (agy, T-2630). False for
+    /// every other harness.
+    fn enter_needs_echo(&self) -> bool {
+        false
+    }
     /// Whether a delivery may go in now, or why that could not be told, on `look` where the
     /// window takes pastes ([`Input::Pasted`]): the one observation it reads, which the engine
     /// took. A window whose harness takes its messages through a channel is given none.
@@ -854,9 +862,11 @@ pub trait Window {
                 stale_paste: self.stale_paste(),
                 put_back_by_our_stop: self.put_back_by_our_stop(),
                 typed_at_put_back: None,
+                enter_needs_echo: self.enter_needs_echo(),
+                unentered: None,
             };
             Ok(
-                match crate::licence_paste(look, self.harness(), state, &[3]) {
+                match crate::licence_paste(look, self.harness(), state, Some(&[3])) {
                     crate::PasteLicence::Wait(held) => Readiness::Held(held),
                     crate::PasteLicence::Go { .. } => ready,
                 },
@@ -890,8 +900,10 @@ pub trait Window {
                         stale_paste: self.stale_paste(),
                         put_back_by_our_stop: self.put_back_by_our_stop(),
                         typed_at_put_back: None,
+                        enter_needs_echo: self.enter_needs_echo(),
+                        unentered: None,
                     },
-                    &[3],
+                    Some(&[3]),
                 ),
                 Err(no_look) => {
                     crate::PasteLicence::Wait(Held::Because(no_look.words().to_owned()))
@@ -1162,6 +1174,13 @@ pub enum Admission {
         reason: String,
         /// How the paste went, where it went in and only the Enter failed.
         paste: Option<PasteReport>,
+    },
+    /// The paste was written and no Enter: the window drew nothing of it. Nothing was sent, and
+    /// nothing of it can be without another Enter. No attempt is spent; the box may come to hold
+    /// it. Made in one place only (`shared::admission`).
+    Unentered {
+        reason: String,
+        paste: PasteReport,
     },
 }
 

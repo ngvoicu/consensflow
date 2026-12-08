@@ -754,3 +754,147 @@ fn every_field_and_part_a_read_goes_through_is_charged_as_what_it_is() {
     let charged = usize::try_from(rows).expect("small");
     assert_eq!(read.scanned.fields, charged, "{:?}", read.scanned);
 }
+
+/// What the window was given since a time, with no words named (T-2649: a paste that got no
+/// Enter is lifted by any message given after it): every item copied since, in order; with words
+/// named, only the items that hold them; and nothing copied before the time.
+#[test]
+fn every_message_given_since_is_read_where_no_words_are_named() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut ledger = ledger_in(&dir);
+    let view = project(&mut ledger);
+    let chief = id_of(&view, "chief");
+    let conversation = ledger
+        .start_conversation(chief, "claude-code")
+        .expect("a conversation")
+        .id;
+    let given = vec![
+        json!({ "id": "u-1", "role": "user", "text": "[mark] ours" }),
+        json!({ "id": "a-1", "role": "assistant", "text": "an answer" }),
+        json!({ "id": "u-2", "role": "user", "text": "their own words" }),
+    ];
+    ledger
+        .copy_transcript(conversation, &given, 0)
+        .expect("copied");
+    let both = vec![
+        ("u-1".to_owned(), "[mark] ours".to_owned()),
+        ("u-2".to_owned(), "their own words".to_owned()),
+    ];
+    assert_eq!(
+        ledger.copied_items_since(chief, None, "").expect("read"),
+        both
+    );
+    assert_eq!(
+        ledger
+            .copied_items_since(chief, Some("[mark]"), "")
+            .expect("read"),
+        both[..1]
+    );
+    assert_eq!(
+        ledger
+            .copied_items_since(chief, None, "9999")
+            .expect("read"),
+        []
+    );
+}
+
+/// T-2657 finding 3: the boundary of a paste that got no Enter is the participant's own
+/// conversation's items, not the table's last row number. A suspended project deleted after the
+/// boundary gives its row numbers back to the next row made; a genuine new message in the marked
+/// conversation is read as given after the boundary all the same, and an item it held then is not,
+/// however it is written again.
+#[test]
+fn a_message_given_after_the_boundary_is_read_though_a_deleted_project_gave_its_row_back() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut ledger = ledger_in(&dir);
+    let view = project(&mut ledger);
+    let chief = id_of(&view, "chief");
+    let conversation = ledger
+        .start_conversation(chief, "agy")
+        .expect("a conversation")
+        .id;
+    ledger
+        .copy_transcript(
+            conversation,
+            &[json!({ "id": "u-1", "role": "user", "text": "first" })],
+            0,
+        )
+        .expect("copied");
+    let other = ledger
+        .create_project(&cf_ledger::NewProject {
+            directory: "/work/quay".into(),
+            name: "quay".into(),
+            chief: Some(cf_ledger::NewChief {
+                harness: "agy".into(),
+                model: None,
+                effort: None,
+                model_name: None,
+            }),
+            leads: Vec::new(),
+            staff: Vec::new(),
+            gate: false,
+            wake_up: None,
+            specs: None,
+            staff_rules: None,
+            compaction: None,
+            advisor_tool: false,
+            prompt_suggestion: false,
+            own_hands: false,
+        })
+        .expect("another project");
+    let other_chief = id_of(&other, "chief");
+    let other_conversation = ledger
+        .start_conversation(other_chief, "agy")
+        .expect("its conversation")
+        .id;
+    ledger
+        .copy_transcript(
+            other_conversation,
+            &[json!({ "id": "u-1", "role": "user", "text": "theirs" })],
+            0,
+        )
+        .expect("copied");
+    let boundary = ledger.transcript_boundary(chief).expect("the boundary");
+    let last_row: i64 = ledger
+        .sqlite()
+        .query_row("SELECT MAX(rowid) FROM transcript", [], |row| row.get(0))
+        .expect("the last row");
+    ledger
+        .set_project_state(other.id, "suspended")
+        .expect("suspended");
+    ledger.delete_project(other.id).expect("deleted");
+    // The first item written again (completed later), and a new message given after the boundary.
+    ledger
+        .copy_transcript(
+            conversation,
+            &[
+                json!({ "id": "u-1", "role": "user", "text": "first", "complete": false }),
+                json!({ "id": "u-2", "role": "user", "text": "sent after" }),
+            ],
+            0,
+        )
+        .expect("copied");
+    // The new message took the deleted project's row number: a boundary of row numbers misses it.
+    let new_row: i64 = ledger
+        .sqlite()
+        .query_row(
+            "SELECT rowid FROM transcript WHERE conversation_id = ? AND item_id = 'u-2'",
+            [conversation],
+            |row| row.get(0),
+        )
+        .expect("its row");
+    assert!(
+        new_row <= last_row,
+        "the row given back: {new_row} <= {last_row}"
+    );
+    assert_eq!(
+        ledger.user_items_after(chief, &boundary).expect("read"),
+        vec![("u-2".to_owned(), "sent after".to_owned())]
+    );
+    // A participant with no conversation at the boundary reads every item given since.
+    let empty = cf_ledger::TranscriptBoundary::default();
+    assert_eq!(
+        ledger.user_items_after(chief, &empty).expect("read").len(),
+        2
+    );
+}

@@ -276,6 +276,23 @@ impl Dispatcher {
             if delivering.chief || waited <= self.seams.limits.launch_ms {
                 return Ok(());
             }
+            // A first message held for the person over a paste its window drew nothing of
+            // (`hand_first`'s hold: the screen changed since, a key of theirs, or the last of the
+            // pastes) is theirs to send or clear: the launch's time is not spent on it, however
+            // long between two looks, and counts again from this one (T-2657 finding 6).
+            if self.held_over_unentered(record, &delivering) {
+                let now = self.now();
+                if let Some(owed) = record
+                    .delivery
+                    .borrow_mut()
+                    .delivering
+                    .as_mut()
+                    .filter(|owed| owed.message == delivering.message)
+                {
+                    owed.since = now;
+                }
+                return Ok(());
+            }
             // What the window shows is asked before it closes: the screen goes with it.
             let pane = record.window.borrow().pane.clone();
             let shown = match pane.as_ref() {
@@ -681,7 +698,7 @@ impl Dispatcher {
                 return Ok(false);
             };
             ledger
-                .copied_items_since(participant, &marker_of(message), &begun)?
+                .copied_items_since(participant, Some(&marker_of(message)), &begun)?
                 .into_iter()
                 .find(|(item, _)| !own(item))
         };
@@ -1450,6 +1467,7 @@ impl Dispatcher {
                     since,
                     unquiet_since: None,
                     unquiet_last: None,
+                    unentered: None,
                 });
                 return Ok(());
             }

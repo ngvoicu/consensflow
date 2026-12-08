@@ -130,7 +130,7 @@ pub(super) fn devin_readiness(question: &Value) -> Result<Value, String> {
                             look,
                             Harness::Devin,
                             crate::BoxState::default(),
-                            &[],
+                            None,
                         );
                         Some(matches!(
                             window
