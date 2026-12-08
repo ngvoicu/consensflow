@@ -241,6 +241,15 @@ impl OutputClock {
         self.since(&self.printed, now)
     }
 
+    /// [`OutputClock::quiet_ms`] at `now`, a moment the screen's lock is held at, where the
+    /// window's counts said it was `current` then: nothing pending is read again after it.
+    pub(super) fn quiet_ms_held(&self, now: Instant, current: bool) -> Option<u64> {
+        if !current {
+            return Some(0);
+        }
+        self.since(&self.printed, now)
+    }
+
     /// How long what the pane's screen shows had not changed at `now`, once it has shown
     /// anything.
     pub(super) fn screen_quiet_ms(&self, now: Instant) -> Option<u64> {

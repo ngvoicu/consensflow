@@ -6,6 +6,7 @@
 //! part; the window's part it only reads.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use cf_base::js;
@@ -255,10 +256,10 @@ pub(crate) struct DeliveryPart {
     /// transient failure of its file): its id and the reason, given back at the window's next
     /// look ([`Dispatcher::refund_unentered`]). The pane's mark is kept meanwhile.
     pub(crate) unrefunded: Option<(i64, String)>,
-    /// The messages given to the window after its task's turn, by item id, as its last readable
-    /// look read them ([`cf_harness::records::Lines::sent_after_task`]): a send among them that
-    /// is new since a paste got no Enter lifts that paste's mark.
-    pub(crate) sent_after_task: Vec<std::sync::Arc<str>>,
+    /// The messages given to the window after its task's turn, as its last readable look read
+    /// them ([`cf_harness::records::Lines::sent_after_task`]): a send among them that is new since
+    /// a paste got no Enter lifts that paste's mark.
+    pub(crate) sent_after_task: Vec<cf_harness::records::SentAfterTask>,
     /// The look the attempt's licence is made from: the one the delivery took as it began, and
     /// the fresh one the pacing took just before the paste ([`crate::box_keys`]).
     pub(crate) looked: Option<cf_harness::Look>,
@@ -345,13 +346,15 @@ pub(crate) struct UnenteredMark {
     pub(crate) at: cf_harness::At,
     /// How many pastes in a row into the pane got no Enter, this one the last.
     pub(crate) tries: u8,
-    /// Where ConsensFlow's copy of the conversations stood as the paste went in
-    /// ([`cf_ledger::Ledger::transcript_boundary`]): only an item given to the window in a row
-    /// made after it lifts the mark, never one the copy had then and wrote again since.
-    pub(crate) after: i64,
-    /// The messages given to the window after its task's turn that its last look read as the paste
-    /// went in ([`DeliveryPart::sent_after_task`]): one read since that is not among them was sent
-    /// after it, which no copy of the conversation shows (agy's reader leaves it out).
+    /// Where ConsensFlow's copy of the window's conversations stood as the paste went in
+    /// ([`cf_ledger::Ledger::transcript_boundary`]): only an item given to the window that the
+    /// copy did not hold then lifts the mark, never one it had then and wrote again since.
+    pub(crate) after: cf_ledger::TranscriptBoundary,
+    /// The words of the messages given to the window after its task's turn that its last look read
+    /// as the paste went in ([`DeliveryPart::sent_after_task`]): one read since is sent after it,
+    /// which no copy of the conversation shows (agy's reader leaves it out), only where its words
+    /// are read more often than they were then. A record written again with its old steps
+    /// renumbered sends nothing (T-2657 finding 4).
     pub(crate) sent_before: Vec<std::sync::Arc<str>>,
     /// When the host said so, on the engine's clock that does not step ([`Time::monotonic_ms`]):
     /// the next paste waits the settle from then, so that a window only slow to read the last is
@@ -359,6 +362,30 @@ pub(crate) struct UnenteredMark {
     ///
     /// [`Time::monotonic_ms`]: cf_harness::seams::Time::monotonic_ms
     pub(crate) answered: i64,
+}
+
+/// The messages given to the window after its task's turn that were sent since a paste got no
+/// Enter, `before` the words of those its look read then: each by its id and its words, where its
+/// words are read more often now than then. Ids are no proof: a record written again may renumber
+/// its old steps (T-2657 finding 4).
+fn sent_since(
+    now: &[cf_harness::records::SentAfterTask],
+    before: &[std::sync::Arc<str>],
+) -> Vec<(String, String)> {
+    let mut then: HashMap<&str, usize> = HashMap::new();
+    for text in before {
+        *then.entry(text).or_default() += 1;
+    }
+    now.iter()
+        .filter(|sent| match then.get_mut(&*sent.text) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .map(|sent| (sent.id.to_string(), sent.text.to_string()))
+        .collect()
 }
 
 /// How many pastes in a row into one pane may get no Enter: after the last the pane is held for
@@ -936,6 +963,9 @@ impl Dispatcher {
             (None, Some(shown)) => Some(json!({ "boxShown": shown })),
             (look, None) => look,
         };
+        // Where the copy stands, read before the delivery begins: a read that fails leaves the
+        // message queued, never begun with nothing pasted (T-2657 finding 3).
+        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
         let begun = match begun_look {
             Some(look) => self
                 .seams
@@ -945,7 +975,6 @@ impl Dispatcher {
             None => self.seams.ledger.borrow_mut().begin_delivery(message.id)?,
         };
         let at = self.seams.ledger.borrow_mut().now();
-        let boundary = self.seams.ledger.borrow().transcript_boundary()?;
         {
             let mut part = record.delivery.borrow_mut();
             part.paced = None;
@@ -1344,7 +1373,7 @@ impl Dispatcher {
         let licensing = record.delivery.borrow().looked.clone();
         let unentered_before = self.unentered_before(record, &pane);
         let pasted_at = self.seams.ledger.borrow_mut().now();
-        let boundary = self.seams.ledger.borrow().transcript_boundary()?;
+        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
         let handed = self
             .hand_over(
                 &*window,
@@ -1566,6 +1595,18 @@ impl Dispatcher {
         self.unentered_before(record, pane) > 0
     }
 
+    /// Whether `delivering`, a launch's first message owed to its window, is held for the person
+    /// over a paste of it the window drew nothing of: the window's wait is the person's, and its
+    /// pane holds the mark of that paste ([`Dispatcher::hand_first`]).
+    pub(crate) fn held_over_unentered(&self, record: &Record, delivering: &Delivering) -> bool {
+        let held = {
+            let part = record.delivery.borrow();
+            delivering.owed.is_some() && part.for_human.is_some()
+        };
+        let pane = record.window.borrow().pane.clone();
+        held && pane.is_some_and(|pane| self.unentered_in(record, &pane))
+    }
+
     /// How many pastes in a row into `pane` got no Enter: none where its mark is not of one.
     fn unentered_before(&self, record: &Record, pane: &Pane) -> u8 {
         record
@@ -1587,13 +1628,17 @@ impl Dispatcher {
         pane: &Pane,
         message: i64,
         carried: Vec<i64>,
-        since: (String, i64),
+        since: (String, cf_ledger::TranscriptBoundary),
         at: cf_harness::At,
         tries: u8,
     ) {
         let (since, after) = since;
         let mut part = record.delivery.borrow_mut();
-        let sent_before = part.sent_after_task.clone();
+        let sent_before = part
+            .sent_after_task
+            .iter()
+            .map(|sent| std::sync::Arc::clone(&sent.text))
+            .collect();
         part.uncleared = Some(Uncleared {
             pane: pane.clone(),
             message,
@@ -1626,25 +1671,21 @@ impl Dispatcher {
         else {
             return Ok(false);
         };
-        let after = stale.unentered.as_ref().map_or(i64::MAX, |mark| mark.after);
-        let given = self
+        let Some(mark) = stale.unentered.as_ref() else {
+            return Ok(false);
+        };
+        let mut given = self
             .seams
             .ledger
             .borrow()
-            .user_items_after(record.id, after)?;
+            .user_items_after(record.id, &mark.after)?;
         // A message given after the task's turn, which the copy never holds: a send of the
-        // person's own all the same.
-        let sent_after_task = {
-            let part = record.delivery.borrow();
-            let before = stale
-                .unentered
-                .as_ref()
-                .map_or(&[][..], |mark| mark.sent_before.as_slice());
-            part.sent_after_task
-                .iter()
-                .any(|item| !before.contains(item))
-        };
-        if given.is_empty() && !sent_after_task {
+        // person's own all the same, and maybe the paste, by its words.
+        given.extend(sent_since(
+            &record.delivery.borrow().sent_after_task,
+            &mark.sent_before,
+        ));
+        if given.is_empty() {
             return Ok(false);
         }
         let found = self.seams.ledger.borrow().message(stale.message)?;

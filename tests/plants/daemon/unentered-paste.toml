@@ -10,6 +10,11 @@
 # the task's turn, the read of a held message, the launch spared, the settle's clock and order, and
 # the ledger's failures.
 #
+# The second review T-2657 added a plant for each guard its findings asked for: the refusal's one
+# locked moment, the host's literal words, the watch that spends and pauses nothing, the boundary of
+# the conversation's own items read before the delivery begins, the words of the sends past the
+# task's turn, the launch's time at its own decision, and the mark read at every look.
+#
 # Every name holds `unentered paste`: `npm run plants:daemon -- "unentered paste"` runs them all.
 
 [run]
@@ -32,6 +37,12 @@ up-settle-changed = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", 
 up-refund = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_giving_back_that_fails_once"]
 up-confirm = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_confirmation_by_hand_that_fails_once"]
 up-withdrawn = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_withdrawn_note_the_person_sent"]
+up-withdrawn-last = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_withdrawn_last_note_the_person_sent"]
+up-renumbered = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::old_lines_after_the_tasks_turn_renumbered"]
+up-edited = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_paste_sent_with_its_header_edited"]
+up-gap = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_brief_held_over_unentered_pastes_outlives_one_long_gap"]
+up-boundary-read = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "agy_production::a_boundary_read_that_fails"]
+up-ledger-boundary = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "whole_history", "a_message_given_after_the_boundary"]
 
 [[plant]]
 name = "unentered paste: the gate always writes the Enter"
@@ -183,13 +194,9 @@ runs = ["up-arbiter"]
 
 [[plant.edit]]
 file = "crates/cf-panes/src/arbiter.rs"
-find = '''                    writer.try_with_screen(pane, &mut |screen| {
-                        let (read, _, current) = output.counts().sample();
-                        one_moment = Some((read, current, screen.seen()));
-                    });'''
-replace = '''                    writer.try_with_screen(pane, &mut |screen| {
-                        one_moment = Some((read, current, screen.seen()));
-                    });'''
+find = '''                        let (read, _, current) = output.counts().sample();
+                        let quiet = output.quiet_ms_held(then, current);'''
+replace = '''                        let quiet = output.quiet_ms_held(then, current);'''
 
 [[plant]]
 name = "unentered paste: an answer that does not say it was admitted is read as no Enter"
@@ -247,6 +254,27 @@ find = '''        if self.unentered_in(record, &pane) {
 '''
 replace = ''''''
 
+[[plant.edit]]
+file = "crates/cf-engine/src/never_began.rs"
+find = '''        if self.unentered_in(record, &pane) {
+            return Ok(());
+        }
+'''
+replace = ''''''
+
+[[plant]]
+name = "unentered paste: the watch of a brief spends its once and pauses on unsent words over a marked paste"
+meant = "the_watch_of_a_brief_spends_and_pauses_nothing_on_unsent_words_over_a_marked_paste"
+runs = ["up-watch"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/never_began.rs"
+find = '''        if self.unentered_in(record, &pane) {
+            return Ok(());
+        }
+'''
+replace = ''''''
+
 [[plant]]
 name = "unentered paste: a first message handed over keeps the mark of the paste before it"
 meant = "a_first_message_pasted_again_and_handed_over_leaves_no_mark_on_its_window"
@@ -267,19 +295,18 @@ runs = ["up-boundary"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''            .user_items_after(record.id, after)?;'''
-replace = '''            .copied_items_since(record.id, None, &stale.since)?;
-        let _ = after;'''
+find = '''            .user_items_after(record.id, &mark.after)?;'''
+replace = '''            .copied_items_since(record.id, None, &stale.since)?;'''
 
 [[plant]]
 name = "unentered paste: the ledger counts every item copied since, not those made after"
 meant = "an_item_copied_before_the_paste_in_the_same_millisecond_lifts_no_mark"
-runs = ["up-boundary"]
+runs = ["up-boundary", "up-ledger-boundary"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/transcripts/read.rs"
-find = '''         AND t.compaction = 0 AND t.rowid > ?2'''
-replace = '''         AND t.compaction = 0 AND (t.rowid > ?2 OR t.copied_at >= '')'''
+find = '''        .filter(|(conversation, item, _)| !boundary.given.contains(&(*conversation, item.clone())))'''
+replace = '''        .filter(|(conversation, item, _)| !boundary.given.contains(&(*conversation, item.clone())) || true)'''
 
 [[plant]]
 name = "unentered paste: the person's own send past the task's turn lifts no mark"
@@ -288,9 +315,11 @@ runs = ["up-own-send"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/deliveries.rs"
-find = '''        if given.is_empty() && !sent_after_task {'''
-replace = '''        if given.is_empty() {
-            let _ = sent_after_task;'''
+find = '''        given.extend(sent_since(
+            &record.delivery.borrow().sent_after_task,
+            &mark.sent_before,
+        ));'''
+replace = ''''''
 
 [[plant]]
 name = "unentered paste: agy's reader says nothing of the sends past the task's turn"
@@ -300,7 +329,7 @@ runs = ["up-own-send"]
 [[plant.edit]]
 file = "crates/cf-harness/src/agy/record.rs"
 find = '''        record.lines.sent_after_task = sent_after_task;'''
-replace = '''        let _: Vec<Arc<str>> = sent_after_task;'''
+replace = '''        let _: Vec<SentAfterTask> = sent_after_task;'''
 
 [[plant]]
 name = "unentered paste: a first message read whole while held stays held"
@@ -343,6 +372,21 @@ file = "crates/cf-engine/src/deliveries.rs"
 find = '''                let spared =
                     unsent || matches!(held, Held::ForHuman(_)) && self.unentered_in(record, &pane);'''
 replace = '''                let spared = unsent;'''
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            if self.held_over_unentered(record, &delivering) {'''
+replace = '''            if false && self.held_over_unentered(record, &delivering) {'''
+
+[[plant]]
+name = "unentered paste: the launch's time is spent at its own decision on a brief held over pastes that got no Enter"
+meant = "a_brief_held_over_unentered_pastes_outlives_one_long_gap_between_passes"
+runs = ["up-gap"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/arrival.rs"
+find = '''            if self.held_over_unentered(record, &delivering) {'''
+replace = '''            if false && self.held_over_unentered(record, &delivering) {'''
 
 [[plant]]
 name = "unentered paste: the settle is counted on the wall clock"
@@ -395,3 +439,73 @@ runs = ["up-withdrawn"]
 file = "crates/cf-engine/src/deliveries.rs"
 find = '''                    "queued" | "cancelled" | "failed" => {'''
 replace = '''                    "queued" => {'''
+
+[[plant]]
+name = "unentered paste: the refusal reports a time and a quiet read after its locked look"
+meant = "an_unechoed_answer_reports_the_time_and_the_quiet_of_its_locked_look"
+runs = ["up-arbiter"]
+
+[[plant.edit]]
+file = "crates/cf-panes/src/arbiter.rs"
+find = '''                                    moment.unwrap_or_else(|| (now, output.quiet_ms(now)));'''
+replace = '''                                    (now, output.quiet_ms(now));
+                                let _ = moment;'''
+
+[[plant]]
+name = "unentered paste: an answer without the host's literal words is read as a paste that got no Enter"
+meant = "an_unechoed_answer_is_read_only_on_the_hosts_literal_words"
+runs = ["up-admission"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/shared/admission.rs"
+find = '''        if speaks && !proven {'''
+replace = '''        if false && speaks && !proven {'''
+
+[[plant]]
+name = "unentered paste: the boundary is read after the delivery has begun"
+meant = "a_boundary_read_that_fails_leaves_the_note_queued_and_it_goes_at_the_next_look"
+runs = ["up-boundary-read"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
+        let begun = match begun_look {'''
+replace = '''        let begun = match begun_look {'''
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        let at = self.seams.ledger.borrow_mut().now();
+'''
+replace = '''        let at = self.seams.ledger.borrow_mut().now();
+        let boundary = self.seams.ledger.borrow().transcript_boundary(record.id)?;
+'''
+
+[[plant]]
+name = "unentered paste: a send past the task's turn is new by its id, not by its words"
+meant = "old_lines_after_the_tasks_turn_renumbered_lift_no_mark"
+runs = ["up-renumbered"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''            .map(|sent| std::sync::Arc::clone(&sent.text))'''
+replace = '''            .map(|sent| std::sync::Arc::clone(&sent.id))'''
+
+[[plant]]
+name = "unentered paste: a send past the task's turn is never read as the paste"
+meant = "a_paste_sent_with_its_header_edited_after_an_earlier_board_turn_is_confirmed_by_hand"
+runs = ["up-edited"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/deliveries.rs"
+find = '''        .map(|sent| (sent.id.to_string(), sent.text.to_string()))'''
+replace = '''        .map(|sent| (sent.id.to_string(), String::new()))'''
+
+[[plant]]
+name = "unentered paste: the mark is read only when something more goes in"
+meant = "a_withdrawn_last_note_the_person_sent_is_confirmed_with_nothing_queued"
+runs = ["up-withdrawn-last"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/dispatcher.rs"
+find = '''            if let Err(error) = self.lift_unentered(record, &pane) {'''
+replace = '''            if let Err(error) = Ok::<bool, EngineError>(pane.id.is_empty()) {'''

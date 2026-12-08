@@ -36,7 +36,7 @@ impl Sent {
                 .filter(|value| !value.is_null())
                 .map(|value| js::text(Some(value)).into_owned())
         };
-        Self {
+        let mut sent = Self {
             ok: reply.get("ok") == Some(&Value::Bool(true)),
             refused: reply.get("admitted") == Some(&Value::Bool(false)),
             admitted: reply.get("admitted") == Some(&Value::Bool(true)),
@@ -45,7 +45,24 @@ impl Sent {
             paste: reply
                 .get("paste")
                 .and_then(|report| serde_json::from_value(report.clone()).ok()),
+        };
+        // An answer that speaks of a paste left with no Enter is read so only on the host's
+        // literal words: `ok` the JSON false, `error` the JSON string `unechoed`, and a report
+        // this reads. Anything less (an `ok` missing, null or of another type, a code that is not
+        // a string, a report that says `unechoed` and is not one this reads) says neither that it
+        // went nor that nothing did: it is uncertain (T-2657 finding 2).
+        let speaks = sent.error.as_deref() == Some("unechoed")
+            || reply.get("paste").and_then(|report| report.get("enter"))
+                == Some(&Value::String("unechoed".to_owned()));
+        let proven = reply.get("ok") == Some(&Value::Bool(false))
+            && reply.get("error") == Some(&Value::String("unechoed".to_owned()))
+            && sent.paste.is_some();
+        if speaks && !proven {
+            sent.ok = false;
+            sent.refused = false;
+            sent.admitted = false;
         }
+        sent
     }
 }
 

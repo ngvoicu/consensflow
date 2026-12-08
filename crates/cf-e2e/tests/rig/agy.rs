@@ -461,6 +461,38 @@ fn an_agy_chief_deaf_after_its_stop_gets_the_result_pasted_again_and_once() -> O
 /// The host withholds the Enter only on a look at the screen as the paste went in and at its
 /// Enter; where the pane's screen could not be looked at then (a loaded machine), the Enter goes as
 /// before, and its report says so (`boxChanged` none). Any other way it went fails the case.
+/// Whether a paste's report says its Enter went, as the wire writes it (`cf_proto::panes`'s
+/// `PasteReport::entered`): left out, which is true, or the JSON true. Anything else (false, a
+/// word, a number, null) is no Enter that went (T-2657 finding 9).
+fn said_entered(paste: &serde_json::Map<String, Value>) -> bool {
+    matches!(paste.get("entered"), None | Some(Value::Bool(true)))
+}
+
+/// The oracle of the Enter that went takes only the wire's own words for it.
+#[test]
+fn the_entered_oracle_takes_only_the_field_left_out_or_true() {
+    let report = |entered: Option<Value>| {
+        let mut paste = serde_json::Map::new();
+        paste.insert("enter".to_owned(), json!("cap"));
+        if let Some(entered) = entered {
+            paste.insert("entered".to_owned(), entered);
+        }
+        said_entered(&paste)
+    };
+    assert!(report(None));
+    assert!(report(Some(json!(true))));
+    for wrong in [
+        json!(false),
+        json!("false"),
+        json!("true"),
+        json!(0),
+        json!(1),
+        Value::Null,
+    ] {
+        assert!(!report(Some(wrong.clone())), "{wrong}");
+    }
+}
+
 #[test]
 fn an_agy_worker_stopped_for_six_seconds_is_held_for_the_person_whose_enter_sends_it_once(
 ) -> Outcome {
@@ -534,7 +566,7 @@ fn an_agy_worker_stopped_for_six_seconds_is_held_for_the_person_whose_enter_send
             ),
             "{paste:?}"
         );
-        assert_ne!(paste.get("entered"), Some(&Value::Bool(false)), "{paste:?}");
+        assert!(said_entered(paste), "{paste:?}");
     } else {
         // Held for the person after the one paste that got no Enter: nothing more was pasted.
         assert_eq!(

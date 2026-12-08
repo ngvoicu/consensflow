@@ -166,6 +166,12 @@ impl Dispatcher {
         if record.never_began.borrow().as_ref() != Some(&unbegun) || self.forgotten(record) {
             return Ok(());
         }
+        // A paste of ours the window drew nothing of may lie in its box (`deliver`'s unentered
+        // mark): the person's to send or clear, whatever else the box holds. The watch spends
+        // nothing and pauses nothing while the mark of this window stands (T-2657 finding 1).
+        if self.unentered_in(record, &pane) {
+            return Ok(());
+        }
         let Some((entered, pressed)) = unbegun.entered else {
             // Spent before the host is asked: no other look presses it meanwhile.
             self.spent(record, &unbegun.item, now, Pressed::Unanswered);

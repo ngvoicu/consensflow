@@ -277,6 +277,8 @@ struct RecordingWriter {
     /// What the window does once, as the Enter is about to look at its screen: the moment
     /// between a count taken before the look and the look itself.
     before_look: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the window does once, as the Enter's look at its screen has let the screen go.
+    after_look: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// A window a test plays behind a pane ([`RecordingWriter::window`]).
@@ -330,6 +332,7 @@ impl RecordingWriter {
                 screen_busy: std::sync::atomic::AtomicBool::new(false),
                 prints_as_written: std::sync::atomic::AtomicBool::new(false),
                 before_look: Mutex::new(None),
+                after_look: Mutex::new(None),
             }),
             receiver,
         )
@@ -361,7 +364,11 @@ impl PaneInputWriter for RecordingWriter {
             before();
         }
         let screen = self.screen.lock().expect("the screen").clone();
-        screen.is_some_and(|screen| screen.try_with_screen(under))
+        let looked = screen.is_some_and(|screen| screen.try_with_screen(under));
+        if let Some(after) = self.after_look.lock().expect("the hook").take() {
+            after();
+        }
+        looked
     }
 
     fn write(&self, _pane: &PaneKey, bytes: &[u8]) -> Result<(), PaneError> {
@@ -3137,6 +3144,55 @@ fn echo_asked(
             enter_needs_echo: true,
         },
     )
+}
+
+/// T-2657 finding 2: the answer of a paste that got no Enter reports the one moment it was
+/// decided at, the screen's lock held. The machine stalls 1,250 ms before that look, and the
+/// window's terminal gives seven bytes once the look let the screen go: the time is the look's
+/// (6,250 ms), and its quiet is the look's too, not a reading taken after it.
+#[test]
+fn an_unechoed_answer_reports_the_time_and_the_quiet_of_its_locked_look() {
+    let rig = Rig::new(ECHO_ASKED);
+    let key = PaneKey::new("unechoed-moment", 1);
+    let screen = Arc::new(crate::screen::PaneScreen::new(10, 60));
+    screen.feed(b"> \r\n? for shortcuts");
+    *rig.writer.screen.lock().expect("the screen") = Some(Arc::clone(&screen));
+    let output = rig
+        .arbiter
+        .register_with(&key, None)
+        .expect("register pane");
+    *rig.writer.window.lock().expect("the window") = Some((Arc::clone(&output), Vec::new(), false));
+    let mut seen = None;
+    rig.writer.with_screen(&key, &mut |shown| {
+        seen = shown.map(crate::screen::Screen::seen)
+    });
+    let at = super::At {
+        seen: seen.expect("the screen's look"),
+        typed: 0,
+    };
+    let stalled = Arc::clone(&rig.clock);
+    *rig.writer.before_look.lock().expect("the hook") = Some(Box::new(move || {
+        stalled.advance(Duration::from_millis(1_250));
+    }));
+    let late = Arc::clone(&output);
+    *rig.writer.after_look.lock().expect("the hook") = Some(Box::new(move || {
+        late.counts().took(7);
+    }));
+    let failed = echo_asked(&rig, &key, Some(at)).expect_err("no Enter is written");
+    assert!(
+        matches!(failed.error, ArbiterError::Unechoed),
+        "{:?}",
+        failed.error
+    );
+    let report = failed.report.expect("the paste went in");
+    assert!(
+        (6_250..6_255).contains(&report.waited_ms),
+        "the time of the locked look: {report:?}"
+    );
+    assert_eq!(
+        report.quiet_ms, report.waited_ms,
+        "the quiet of the locked look, nothing printed since the paste: {report:?}"
+    );
 }
 
 /// The field's loss (T-2630, m-22710): a window that drew nothing of a paste had its Enter at the

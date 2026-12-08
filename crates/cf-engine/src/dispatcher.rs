@@ -2268,6 +2268,19 @@ impl Dispatcher {
         // A paste that got no Enter whose message the ledger failed to give back is given back
         // now (`deliver`).
         self.refund_unentered(record)?;
+        // A mark of a paste that got no Enter is read against what this look copied, whether or
+        // not anything waits to go in: a last note withdrawn that the person sent is confirmed as
+        // arrived now, and a send of theirs lifts the mark (T-2657 finding 8). A ledger that fails
+        // it leaves the mark, and the next look reads it again.
+        let pane = record.window.borrow().pane.clone();
+        if let Some(pane) = pane {
+            if let Err(error) = self.lift_unentered(record, &pane) {
+                self.seams.log.warn(&format!(
+                    "the mark of a paste into {} that got no Enter was not read: {error}",
+                    pane.id
+                ));
+            }
+        }
         // The human switched the window to another conversation: this look was the old one's last.
         if let Some(session) = &observed.switched {
             if record.delivery.borrow().delivering.is_some() {

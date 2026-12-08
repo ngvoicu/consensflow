@@ -295,3 +295,62 @@ fn an_unechoed_answer_that_contradicts_itself_is_uncertain() {
         Admission::Refused { .. }
     ));
 }
+
+/// T-2657 finding 2: the host's proof is its literal words. An `ok` missing, null, a number or a
+/// word, a code that is not the string `unechoed`, and a report that says `unechoed` but is not
+/// one this reads are each uncertain: never `Unentered`, which pastes again, nor `Admitted`.
+#[test]
+fn an_unechoed_answer_is_read_only_on_the_hosts_literal_words() {
+    let read = |reply: Value| admission(&Sent::from_reply(&reply), "refused", false);
+    let whole = || unechoed(unechoed_report("unechoed", false));
+    type Change = Box<dyn Fn(&mut Value)>;
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "ok missing",
+            Box::new(|reply| {
+                reply.as_object_mut().unwrap().remove("ok");
+            }),
+        ),
+        ("ok null", Box::new(|reply| reply["ok"] = json!(null))),
+        ("ok 0", Box::new(|reply| reply["ok"] = json!(0))),
+        ("ok a word", Box::new(|reply| reply["ok"] = json!("false"))),
+        (
+            "error an array",
+            Box::new(|reply| reply["error"] = json!(["unechoed"])),
+        ),
+        (
+            "a report this reads not, with ok true and no code",
+            Box::new(|reply| {
+                reply["ok"] = json!(true);
+                reply.as_object_mut().unwrap().remove("error");
+                reply["paste"]["boxChanged"] = json!("false");
+            }),
+        ),
+        (
+            "a report this reads not",
+            Box::new(|reply| reply["paste"]["boxChanged"] = json!("false")),
+        ),
+        (
+            "the code with a report this reads not and ok true",
+            Box::new(|reply| {
+                reply["ok"] = json!(true);
+                reply["paste"]["printed"] = json!("none");
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        let mut reply = whole();
+        change(&mut reply);
+        let outcome = read(reply);
+        assert!(
+            matches!(outcome, Admission::Uncertain { .. }),
+            "{name}: {outcome:?}"
+        );
+    }
+    // The whole proof is unentered still, and a success that says nothing of it a success.
+    assert!(matches!(read(whole()), Admission::Unentered { .. }));
+    assert!(matches!(
+        read(json!({ "ok": true, "paste": unechoed_report("cap", true) })),
+        Admission::Admitted { .. }
+    ));
+}

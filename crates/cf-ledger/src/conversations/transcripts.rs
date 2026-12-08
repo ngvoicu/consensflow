@@ -17,6 +17,7 @@ use crate::store::Store;
 
 pub(crate) use self::drawn::{HEADER_MAX, NAME_MAX};
 pub(crate) use self::parts::{head_copied, split_copied};
+pub use self::read::TranscriptBoundary;
 pub(crate) use self::read::{
     copied_item_with, copied_items_since, copied_items_with, items_of, require_reader, transcript,
     transcript_boundary, typed_at, typed_since, user_items_after,

@@ -60,6 +60,23 @@ pub fn fail_next_confirm_by_hand(context: &Context) {
     );
 }
 
+/// The ledger's next read of where the copy of a window's conversations stands fails once: whether
+/// it has failed yet.
+pub fn fail_next_transcript_boundary(context: &Context) -> Rc<Cell<bool>> {
+    let failed = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&failed);
+    context.ledger.borrow_mut().watch(Box::new(move |made, _| {
+        if made == "transcript_boundary" && !seen.replace(true) {
+            return Err(LedgerError::refused(
+                "ledger-failed",
+                "the ledger could not be read",
+            ));
+        }
+        Ok(())
+    }));
+    failed
+}
+
 /// The ledger's `call` fails once, the next time it is made, in `words`.
 fn fail_next(context: &Context, call: &'static str, words: &'static str) {
     let failing = Rc::new(Cell::new(true));

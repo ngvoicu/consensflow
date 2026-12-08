@@ -754,18 +754,24 @@ impl InputArbiter {
                 // its Enter is withheld on (nothing printed since its admission, the window
                 // current, its screen as it was) are then true together, or the Enter goes.
                 let mut looked = false;
+                let mut moment = None;
                 if asks && current {
+                    // Its time and its quiet are of that moment too, the screen's lock held: what
+                    // its answer reports is what was decided on (T-2657 finding 2).
                     let mut one_moment = None;
                     writer.try_with_screen(pane, &mut |screen| {
+                        let then = self.clock.now();
                         let (read, _, current) = output.counts().sample();
-                        one_moment = Some((read, current, screen.seen()));
+                        let quiet = output.quiet_ms_held(then, current);
+                        one_moment = Some((read, current, screen.seen(), then, quiet));
                     });
                     seen_enter = None;
-                    if let Some((read_then, current_then, seen)) = one_moment {
+                    if let Some((read_then, current_then, seen, then, quiet)) = one_moment {
                         looked = true;
                         read = read_then;
                         current = current_then;
                         seen_enter = current.then_some(seen);
+                        moment = Some((then, quiet));
                     }
                 }
                 if overdue || current {
@@ -792,10 +798,12 @@ impl InputArbiter {
                     if asks && current && read == read_admitted {
                         match seen_enter {
                             Some(seen) if Some(seen) == seen_admitted => {
+                                let (at, quiet_ms) =
+                                    moment.unwrap_or_else(|| (now, output.quiet_ms(now)));
                                 went = Some(EnterWent {
-                                    at: now,
+                                    at,
                                     read,
-                                    quiet_ms: output.quiet_ms(now),
+                                    quiet_ms,
                                     overdue: false,
                                 });
                                 return Gate::Refuse(ArbiterError::Unechoed);
