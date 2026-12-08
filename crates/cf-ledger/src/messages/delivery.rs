@@ -863,6 +863,22 @@ pub(crate) fn cancel_message(
                     409,
                 )
             })?;
+        // A removal's summary stays while its inheritor is in the project: only that
+        // inheritor's own removal withdraws it (T-2655, 9).
+        let linked = store
+            .db
+            .prepare(
+                "SELECT 1 FROM handover h JOIN participant p ON p.id = h.to_id
+                  WHERE h.note_id = ?1 AND p.left_at IS NULL",
+            )?
+            .exists([message_id])?;
+        if linked {
+            return Err(LedgerError::refused_with(
+                "handover-summary",
+                format!("message {message_id} is a removal's summary: it stays with its inheritor"),
+                409,
+            ));
+        }
         store.db.execute(
             "UPDATE message SET state = 'cancelled', reason = ? WHERE id = ?",
             params![reason, message_id],

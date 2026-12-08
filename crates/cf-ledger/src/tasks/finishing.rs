@@ -716,12 +716,19 @@ pub(crate) fn release_ready(store: &mut Store, project_id: i64) -> Result<(), Le
             continue;
         }
         let body = delivery_body(&task);
+        // An own step another wrote (a removal gave it to its inheritor) is briefed by its
+        // author, so the gate reads it as that author's, as it would have before the removal.
+        let from = if task.assignee_id == Some(task.requester_id) {
+            task.added_by_id.unwrap_or(task.requester_id)
+        } else {
+            task.requester_id
+        };
         let message_id = queue(
             store,
             project_id,
             &Queued {
                 to: assignee.id,
-                from: Some(task.requester_id),
+                from: Some(from),
                 kind: "task",
                 task_id: Some(task.id),
                 body: &body,
@@ -731,6 +738,14 @@ pub(crate) fn release_ready(store: &mut Store, project_id: i64) -> Result<(), Le
         store.move_task(&task, "queued", json!({ "message": message_id }))?;
     }
     Ok(())
+}
+
+/// Who is told for the requester of `task`: the requester while it is in the project; for a
+/// coordinator that was removed, whoever its removal handed the rest to
+/// ([`crate::actor::addressee`]), never a handle of one who left.
+fn requester_now(store: &Store, task: &TaskRow) -> Result<ParticipantRow, LedgerError> {
+    let requester = store.participant_row(task.requester_id)?;
+    crate::actor::addressee(store, &requester)
 }
 
 /// Whether `window` is a member's: a session, or the member's own lane.
@@ -769,7 +784,7 @@ fn cancel_unreachable(
     )?;
     drop_queued(store, task.id)?;
     store.move_task(task, "cancelled", json!({ "reason": why }))?;
-    let requester = store.participant_row(task.requester_id)?;
+    let requester = requester_now(store, task)?;
     let lead = format!(
         "T-{} was cancelled: {why}, so no window can take it.",
         task.number
@@ -779,6 +794,7 @@ fn cancel_unreachable(
         project_id,
         &Sent {
             to: &requester.handle,
+            to_id: Some(requester.id),
             task: Some(task.number),
             kind: "note",
             body: &format!("{lead}{}", dropped.said_to_reader(store, &requester)?),
@@ -986,7 +1002,9 @@ pub(crate) fn cancel_task(
         let held = crate::features::any_brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
-        let requester = store.participant_row(task.requester_id)?;
+        // A requester that was removed is told nothing: whoever its removal handed the rest to
+        // is (a feature the removed chief handed stays the lead's, and the person cancels it).
+        let requester = requester_now(store, task)?;
         let lead = format!("@{by} cancelled T-{number} ({})", task.title);
         // A held brief's title is its author's alone: anyone else is told the number.
         let untitled = if held {
@@ -1008,6 +1026,7 @@ pub(crate) fn cancel_task(
                 project_id,
                 &Sent {
                     to: &requester.handle,
+                    to_id: Some(requester.id),
                     task: Some(number),
                     kind: "note",
                     body: &format!("{first}{stopped}.{dropped}"),
@@ -1290,7 +1309,7 @@ fn tell_other_waiters(
     let number = task.number;
     for waiting in waiters(store, task)? {
         let waiter = store.task_row(task.project_id, waiting)?;
-        let requester = store.participant_row(waiter.requester_id)?;
+        let requester = requester_now(store, &waiter)?;
         if named == Some(requester.handle.as_str()) {
             continue;
         }
@@ -1299,6 +1318,7 @@ fn tell_other_waiters(
             task.project_id,
             &Sent {
                 to: &requester.handle,
+                to_id: Some(requester.id),
                 task: Some(waiting),
                 kind: "note",
                 body: &waits_for_failed(waiting, number),

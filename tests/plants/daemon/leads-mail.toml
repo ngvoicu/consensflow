@@ -84,8 +84,8 @@ meant = "a_fact_meant_for_an_earlier_window_is_cancelled_and_its_asker_told_neve
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_mail"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
-find = "                && message.delivered_at.is_none()));\n"
-replace = "                && message.delivered_at.is_none() && false));\n"
+find = "                && message.delivered_at.is_none())\n"
+replace = "                && message.delivered_at.is_none()\n                && false)\n"
 
 [[plant]]
 name = "leads mail: a coordinator's question read early starts a reminder"
