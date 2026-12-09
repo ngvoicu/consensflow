@@ -355,7 +355,9 @@ fn no_carried_path_is_listed_or_shown_and_the_page_counts_those_left_out() {
     write(&copy, "src/real.rs", "fn real() {}\n");
     let page = world.list(number);
     assert_eq!(paths(&page), ["src/real.rs"]);
-    assert_eq!((page.total, page.carried_hidden), (1, Some(4)));
+    // Five carried paths are left out: the four above and `.claude/settings.local.json`,
+    // carried in unchanged.
+    assert_eq!((page.total, page.carried_hidden), (1, Some(5)));
     for path in [
         ".mcp.json",
         "AGENTS.md",

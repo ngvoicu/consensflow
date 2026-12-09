@@ -91,6 +91,13 @@ pub fn repository(root: &Path, name: &str) -> PathBuf {
     std::fs::create_dir(&folder).expect("the project's folder");
     let folder = cf_base::file::real_path(&folder);
     git(&folder, &["init", "-q", "-b", "main"]);
+    // The machine's own ignore file (`~/.config/git/ignore`) is read by every git the engine
+    // runs, `GIT_CONFIG_GLOBAL` or not: the repository names one that is not there, so what
+    // git lists in it is the same on every machine.
+    git(
+        &folder,
+        &["config", "core.excludesFile", ".git/no-such-ignore"],
+    );
     write(&folder, "README.md", "a project\n");
     commit(&folder, "first");
     folder

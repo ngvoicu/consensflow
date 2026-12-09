@@ -28141,7 +28141,7 @@ test('LEAD-38 a copy Remove would be refused for says each reason in the daemon\
     32: {
       removable: false,
       windows: ['lead-1'],
-      uncommitted: { count: 3, first: ['src/cart.js', `src/${HOSTILE}.js`, 'notes.md'] },
+      uncommitted: { count: 3, first: ['checkout/cart.js', `src/${HOSTILE}.js`, 'notes.md'] },
       because: [
         { kind: 'copy-in-use', words: "T-12 is at work in T-9's copy: remove it once T-12 is finished" },
         {
@@ -28151,7 +28151,7 @@ test('LEAD-38 a copy Remove would be refused for says each reason in the daemon\
         { kind: 'window-open', words: "@lead-1 has a window open in T-9's copy: end its session, then remove it" },
         {
           kind: 'files-not-committed',
-          words: `T-9's copy has work that is not committed (src/cart.js, src/${HOSTILE}.js, notes.md): commit it or delete it in ${COPIES}/T-9, then remove it. Nothing was removed`,
+          words: `T-9's copy has work that is not committed (checkout/cart.js, src/${HOSTILE}.js, notes.md): commit it or delete it in ${COPIES}/T-9, then remove it. Nothing was removed`,
         },
       ],
     },
@@ -28412,10 +28412,10 @@ const commitOf = (digit) => String(digit).repeat(40)
  * where the first ends, in characters.
  */
 const PARSER_DIFF = [
-  'diff --git a/src/parser.js b/src/parser.js\n',
+  'diff --git a/src/parser.mjs b/src/parser.mjs\n',
   'index 1111111..2222222 100644\n',
-  '--- a/src/parser.js\n',
-  '+++ b/src/parser.js\n',
+  '--- a/src/parser.mjs\n',
+  '+++ b/src/parser.mjs\n',
   '@@ -10,4 +10,5 @@ export function parse(text) {\n',
   '   const tokens = lex(text)\n',
   '-  return tokens\n',
@@ -28445,14 +28445,14 @@ function changesModel() {
       page: 2,
       carriedHidden: 2,
       files: [
-        { path: 'src/parser.js', status: 'modified', added: 2, removed: 1 },
+        { path: 'src/parser.mjs', status: 'modified', added: 2, removed: 1 },
         { path: `src/${HOSTILE}.js`, status: 'added', added: 4, removed: 0, uncommitted: true, untracked: true },
         { path: 'assets/logo.png', status: 'modified', binary: true },
         { path: 'tests/parser.test.js', status: 'added', added: 40, removed: 0, uncommitted: true },
         { path: 'old/legacy.js', status: 'deleted', added: 0, removed: 20 },
       ],
       diffs: {
-        'src/parser.js': {
+        'src/parser.mjs': {
           parts: [PARSER_DIFF.slice(0, PARSER_CUT), PARSER_DIFF.slice(PARSER_CUT)],
           cut: { shown: 64_000, total: 250_000 },
         },
@@ -28512,14 +28512,14 @@ test('LEAD-38 Changes opens from the drawer of a task with a copy of its own, sa
   expect(await calls(page, 'changes.list')).toEqual([
     { project: 1, task: 2 },
     { project: 1, task: 2, after: 'old/legacy.js' },
-    { project: 1, task: 2, after: 'src/parser.js' },
+    { project: 1, task: 2, after: 'src/parser.mjs' },
   ])
   // Each file: its status, its path, its counts, and what it is besides.
   await expect(dialog.locator('.changes-path')).toHaveText([
     'assets/logo.png',
     'old/legacy.js',
     `src/${HOSTILE}.js`,
-    'src/parser.js',
+    'src/parser.mjs',
     'tests/parser.test.js',
   ])
   await expect(dialog.locator('.changes-status')).toHaveText(['M', 'D', 'A', 'M', 'A'])
@@ -28545,8 +28545,8 @@ test("LEAD-38 a follow-up that works in an earlier task's copy has Changes in it
   data.tasks['1:7'] = { ...followUp, messages: [] }
   data.changes['1:7'] = {
     against: { kind: 'target', name: 'main', base: commitOf(1), head: commitOf(9) },
-    files: [{ path: 'src/parser.js', status: 'modified', added: 5, removed: 2 }],
-    diffs: { 'src/parser.js': { parts: ['@@ -1 +1 @@\n-a\n+b\n'], cut: { shown: 12, total: 900 } } },
+    files: [{ path: 'src/parser.mjs', status: 'modified', added: 5, removed: 2 }],
+    diffs: { 'src/parser.mjs': { parts: ['@@ -1 +1 @@\n-a\n+b\n'], cut: { shown: 12, total: 900 } } },
   }
   await open(page, data)
   await page.locator('button.card[data-task="7"]').click()
@@ -28556,12 +28556,12 @@ test("LEAD-38 a follow-up that works in an earlier task's copy has Changes in it
   await changes.click()
   const dialog = changesDialog(page)
   await expect(dialog.locator('.changes-task')).toHaveText('T-7Follow the parser up')
-  await expect(dialog.locator('.changes-path')).toHaveText(['src/parser.js'])
+  await expect(dialog.locator('.changes-path')).toHaveText(['src/parser.mjs'])
   expect(await calls(page, 'changes.list')).toEqual([{ project: 1, task: 7 }])
   // Its diff's command runs in the copy it works in: T-2's folder.
   await dialog.locator('.changes-file').first().click()
   await expect(dialog.locator('.changes-command-where')).toHaveText(`Run this in ${COPIES}/T-2:`)
-  expect(await calls(page, 'changes.file')).toEqual([{ project: 1, task: 7, path: 'src/parser.js' }])
+  expect(await calls(page, 'changes.file')).toEqual([{ project: 1, task: 7, path: 'src/parser.mjs' }])
 })
 
 test('LEAD-38 a file of Changes is read a part at a time, the next sent back as given, a cut said with the command that shows all; binary, too large and a refusal each said', async ({
@@ -28574,7 +28574,7 @@ test('LEAD-38 a file of Changes is read a part at a time, the next sent back as 
   await parser.click()
   await expect(parser).toHaveAttribute('aria-current', 'true')
   const diff = dialog.locator('.changes-diff')
-  await expect(diff.locator('.changes-diff-path')).toHaveText('src/parser.js')
+  await expect(diff.locator('.changes-diff-path')).toHaveText('src/parser.mjs')
   await expect(diff.getByRole('button', { name: 'Show the next part' })).toBeVisible()
   // The line the first part cuts is not drawn until the next part ends it.
   await expect(diff.locator('.diff-row').last()).toHaveText('-  return tokens')
@@ -28592,10 +28592,10 @@ test('LEAD-38 a file of Changes is read a part at a time, the next sent back as 
     'The diff is longer than ConsensFlow shows: 64,000 of 250,000 characters are shown.',
   )
   await expect(diff.locator('.changes-command-where')).toHaveText(`Run this in ${COPIES}/T-2:`)
-  await expect(diff.locator('.changes-command-line')).toHaveText(`git diff ${commitOf(1)} -- src/parser.js`)
+  await expect(diff.locator('.changes-command-line')).toHaveText(`git diff ${commitOf(1)} -- src/parser.mjs`)
   expect(await calls(page, 'changes.file')).toEqual([
-    { project: 1, task: 2, path: 'src/parser.js' },
-    { project: 1, task: 2, path: 'src/parser.js', from: PARSER_CUT },
+    { project: 1, task: 2, path: 'src/parser.mjs' },
+    { project: 1, task: 2, path: 'src/parser.mjs', from: PARSER_CUT },
   ])
   // Binary, too large, and refused.
   await dialog.locator('.changes-file').nth(0).click()
@@ -28643,10 +28643,10 @@ test('LEAD-38 a file that changes between its parts, or a list whose branch move
   const diff = dialog.locator('.changes-diff')
   await expect(diff.getByRole('button', { name: 'Show the next part' })).toBeVisible()
   await page.evaluate(() => {
-    const parser = window.__model.changes['1:2'].diffs['src/parser.js']
+    const parser = window.__model.changes['1:2'].diffs['src/parser.mjs']
     parser.stamps = ['b0b0b0b0b0b0b0b0', 'b0b0b0b0b0b0b0b0']
     parser.parts = [
-      'diff --git a/src/parser.js b/src/parser.js\n@@ -1 +1 @@\n-old line\n',
+      'diff --git a/src/parser.mjs b/src/parser.mjs\n@@ -1 +1 @@\n-old line\n',
       '+new line\n',
     ]
     delete parser.cut
@@ -28656,7 +28656,7 @@ test('LEAD-38 a file that changes between its parts, or a list whose branch move
     'The file changed while it was read: it was read again from its start.',
   )
   await expect(diff.locator('.diff-row .diff-text')).toHaveText([
-    'diff --git a/src/parser.js b/src/parser.js',
+    'diff --git a/src/parser.mjs b/src/parser.mjs',
     '@@ -1 +1 @@',
     '-old line',
   ])
@@ -28664,7 +28664,7 @@ test('LEAD-38 a file that changes between its parts, or a list whose branch move
   await expect(diff.locator('.diff-row[data-sign="added"] .diff-text')).toHaveText(['+new line'])
   await expect(diff.locator('.changes-cut')).toHaveCount(0)
   const reads = (await calls(page, 'changes.file')).map((body) => body.from ?? 0)
-  expect(reads).toEqual([0, PARSER_CUT, 0, 'diff --git a/src/parser.js b/src/parser.js\n@@ -1 +1 @@\n-old line\n'.length])
+  expect(reads).toEqual([0, PARSER_CUT, 0, 'diff --git a/src/parser.mjs b/src/parser.mjs\n@@ -1 +1 @@\n-old line\n'.length])
 })
 
 test("LEAD-38 a landed feature's Changes says nothing is new and offers its whole change, which it reads with whole; a task whose copy was removed shows committed work only", async ({
@@ -28891,7 +28891,7 @@ test('LEAD-38 the screens of copies, Remove, build folders, Changes and a delete
     32: {
       removable: false,
       windows: ['lead-1'],
-      uncommitted: { count: 2, first: ['src/cart.js', 'src/cart.test.js'] },
+      uncommitted: { count: 2, first: ['checkout/cart.js', 'checkout/cart.test.js'] },
       because: [
         { kind: 'copy-in-use', words: "T-12 is at work in T-9's copy: remove it once T-12 is finished" },
         { kind: 'window-open', words: "@lead-1 has a window open in T-9's copy: end its session, then remove it" },
@@ -29004,7 +29004,7 @@ test('LEAD-38 the screens of copies, Remove, build folders, Changes and a delete
         diffs: {
           'checkout/cart.js': {
             parts: [
-              'diff --git a/checkout/cart.js b/checkout/cart.js\n--- a/checkout/cart.js\n+++ b/checkout/cart.js\n@@ -4,6 +4,8 @@ import { total } from "./sum.js"\n export function cart(items) {\n-  return items\n+  const lines = items.filter(Boolean)\n+  return { lines, total: total(lines) }\n }\n',
+              'diff --git a/checkout/cart.js b/checkout/cart.js\n--- a/checkout/cart.js\n+++ b/checkout/cart.js\n@@ -4,6 +4,8 @@ export const TAX = 0.2\n export function cart(items) {\n-  return items\n+  const lines = items.filter(Boolean)\n+  return { lines, total: total(lines) }\n }\n',
             ],
           },
         },
