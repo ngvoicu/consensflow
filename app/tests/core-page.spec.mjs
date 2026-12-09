@@ -643,6 +643,170 @@ async function open(page, given = model(), { ready = true } = {}) {
             ? {}
             : { noCopyBecause: data.noCopyBecause[project] },
         ),
+      // Leads step 24's six operations (LEAD-38; the contract's section 1), on the fixture's
+      // `copies[project]`: each a kept copy as `copies.list` answers it, oldest first. A project
+      // that names none has none, as one that never had a copy: an empty list, `total` 0.
+      // `copiesPage` is a page's size (the daemon's is 200); a removed copy is not listed.
+      'copies.list': ({ project, after }) => {
+        const refused = data.copiesRefusal?.[project]
+        if (refused !== undefined) return { ok: false, error: refused }
+        const all = (data.copies?.[project] ?? []).filter((copy) => !copy.removedAt)
+        const from = after == null ? 0 : all.findIndex((copy) => copy.id === after) + 1
+        const size = data.copiesPage ?? 200
+        const copies = all.slice(from, from + size)
+        const more = from + size < all.length
+        return answer({ copies, total: all.length, ...(more ? { next: copies.at(-1).id } : {}) })
+      },
+      // A copy read with git: what `looks[id]` says over a copy on its branch with nothing in it,
+      // or the refusal `lookRefusals[id]` names.
+      'copy.look': ({ project, copy }) => {
+        const refused = data.lookRefusals?.[copy]
+        if (refused !== undefined) return { ok: false, error: refused }
+        const kept = (data.copies?.[project] ?? []).find((one) => one.id === copy)
+        if (kept === undefined) return { ok: false, error: `no copy ${copy}` }
+        return answer({
+          look: {
+            copy: kept,
+            there: true,
+            registered: true,
+            onBranch: true,
+            locked: false,
+            windows: [],
+            target: { name: 'main' },
+            notIn: 0,
+            removable: true,
+            because: [],
+            ...(data.looks?.[copy] ?? {}),
+          },
+        })
+      },
+      // Remove: a body with a `force` field is refused before anything is read, as the daemon
+      // refuses it; else what `removals[id]` says came of it (`{ gone }`, `{ left }`, or the
+      // refusal `{ error }`), the copy marked removed where it was.
+      'copy.remove': (body) => {
+        if ('force' in body) {
+          return {
+            ok: false,
+            error:
+              'copy.remove takes no force: ConsensFlow removes a copy only where git does unforced',
+          }
+        }
+        const { error, ...said } = data.removals?.[body.copy] ?? {}
+        if (error !== undefined) return { ok: false, error }
+        const kept = (data.copies?.[body.project] ?? []).find((one) => one.id === body.copy)
+        if (kept === undefined) return { ok: false, error: `no copy ${body.copy}` }
+        kept.removedAt = new Date().toISOString()
+        return answer({ copy: kept, ...said })
+      },
+      // The build folders, all at once, made normal and checked as the daemon does (some of its
+      // checks, section 5.1), refused whole at the first that fails.
+      'project.build_folders': ({ project, folders }) => {
+        const made = []
+        for (const entry of folders) {
+          const normal = entry.trim().replaceAll('\\', '/').replace(/\/+$/, '')
+          const parts = normal.split('/')
+          const device = parts.find((part) => /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(part))
+          const why =
+            normal === ''
+              ? 'it names nothing'
+              : normal.startsWith('/')
+                ? "it is not relative to the project's folder"
+                : parts.some((part) => ['', '.', '..'].includes(part))
+                  ? "it steps out of, or around, the project's folder"
+                  : parts.some((part) => part.includes(':'))
+                    ? 'a name cannot hold a colon'
+                    : parts.some((part) => part.toLowerCase() === '.git')
+                      ? "git's own folder is never freed"
+                      : device !== undefined
+                        ? `${device} is a device's name on Windows`
+                        : null
+          if (why !== null) {
+            return { ok: false, error: `"${entry}" is not a folder inside the project: ${why}` }
+          }
+          if (!made.includes(normal)) made.push(normal)
+        }
+        const shown = data.boards[project].project
+        shown.copies = { on: shown.copies?.on ?? true, buildFolders: made }
+        return answer({ project: shown })
+      },
+      // Changes, of `changes['project:task']` (`:whole` after it for a feature's whole change):
+      // `{ against, files, page?, carriedHidden?, unlisted?, countsUnread?, diffs }`, its files a
+      // page of `page` (the daemon's is 500) in their paths' order; a file's diff
+      // `{ parts, stamps?, cut? }`, `{ binary }`, `{ tooLarge }` or `{ error }`, a part begun at
+      // the characters of the parts before it, as `next` says.
+      'changes.list': ({ project, task, after, whole }) => {
+        const key = `${project}:${task}${whole ? ':whole' : ''}`
+        const refused = data.changesRefusals?.[key]
+        if (refused !== undefined) return { ok: false, error: refused }
+        const said = data.changes?.[key]
+        if (said === undefined) {
+          return {
+            ok: false,
+            error: `T-${task} has no copy of its own: its changes are in the folder it works in`,
+          }
+        }
+        const files = [...said.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+        const from = after == null ? 0 : files.findIndex((file) => file.path === after) + 1
+        const size = said.page ?? 500
+        const page = files.slice(from, from + size)
+        const more = from + size < files.length
+        const counts = Object.fromEntries(
+          ['carriedHidden', 'unlisted', 'countsUnread'].filter((name) => said[name]).map((name) => [name, said[name]]),
+        )
+        return answer({
+          against: said.against,
+          files: page,
+          total: files.length,
+          ...(more ? { next: page.at(-1).path } : {}),
+          ...counts,
+        })
+      },
+      'changes.file': ({ project, task, path, from = 0, whole }) => {
+        const said = data.changes?.[`${project}:${task}${whole ? ':whole' : ''}`]
+        const diff = said?.diffs?.[path]
+        if (diff === undefined) return { ok: false, error: `${path} is not among T-${task}'s changes` }
+        if (diff.error !== undefined) return { ok: false, error: diff.error }
+        const against = said.against
+        if (diff.binary) return answer({ against, stamp: '0f0f0f0f0f0f0f0f', from: 0, binary: true })
+        if (diff.tooLarge) {
+          return answer({ against, stamp: '0e0e0e0e0e0e0e0e', from: 0, tooLarge: diff.tooLarge })
+        }
+        let begins = 0
+        let index = 0
+        while (index < diff.parts.length - 1 && begins + diff.parts[index].length <= from) {
+          begins += diff.parts[index].length
+          index += 1
+        }
+        const text = diff.parts[index]
+        const last = index === diff.parts.length - 1
+        return answer({
+          against,
+          stamp: diff.stamps?.[index] ?? '5ca1ab1e5ca1ab1e',
+          text,
+          from: begins,
+          ...(last ? {} : { next: begins + text.length }),
+          ...(last && diff.cut ? { cut: diff.cut } : {}),
+        })
+      },
+      // A project deleted: what it left on disk where a test says (`deletedCopies[project]`).
+      'project.delete': ({ project }) => {
+        const left = data.deletedCopies?.[project]
+        if (left === undefined) return answer({})
+        const found = data.projects.find((one) => one.id === project)
+        return answer({
+          project: {
+            id: project,
+            name: found.name,
+            directory: found.directory,
+            createdAt: '2026-12-01T09:00:00.000Z',
+            members: 2,
+            sessions: 0,
+            tasks: 5,
+            messages: 12,
+            copies: left,
+          },
+        })
+      },
       'lead.add': (body) => {
         const refused = data.leadRefusals?.['lead.add']
         if (refused !== undefined) return { ok: false, error: refused }
@@ -27784,4 +27948,1104 @@ test('LEAD-36 a question a newer note pushes out of one frame keeps its typed an
   })
   await expect(forYou.locator('[data-message="61"]')).toHaveCount(1)
   await expect(answer).toHaveValue('Yes, until the new one ships.')
+})
+
+// --- Leads step 24 (LEAD-38): a project's copies in Project settings, Remove, the build
+// folders, Changes, and what a deleted project leaves on disk. ---
+
+const COPIES = '/Users/you/.consensflow/copies/1-a1b2c3'
+const HOSTILE = '<img src=x onerror=window.__pwned=1>'
+
+/** A copy kept on disk, as `copies.list` answers it: made, on its branch, nothing at work in it. */
+const keptCopy = (id, number, title, extra = {}) => ({
+  id,
+  task: number,
+  ...(title === null ? {} : { title }),
+  state: 'accepted',
+  folder: `${COPIES}/T-${number}`,
+  branch: `cf/T-${number}`,
+  base: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+  madeAt: at(120),
+  atWork: [],
+  carried: 0,
+  ...extra,
+})
+
+/**
+ * harbour with five copies: T-4's, done, two files carried in; T-9's, a feature at work, T-12 in
+ * it; T-12's, brought into T-9 on its accept; T-15's, of a deleted task; and T-17's, cancelled,
+ * its title and branch holding markup, its build folders waiting, and being landed.
+ */
+function copiesModel() {
+  const data = model()
+  data.copies = {
+    1: [
+      keptCopy(31, 4, 'Add the tests', { state: 'done', carried: 2 }),
+      keptCopy(32, 9, 'Lead the checkout redesign', { state: 'working', feature: true, atWork: [12] }),
+      keptCopy(33, 12, 'Rebuild the cart page', { into: 9 }),
+      keptCopy(34, 15, null, { state: undefined }),
+      keptCopy(35, 17, HOSTILE, {
+        state: 'cancelled',
+        branch: 'cf/T-17<b>bold</b>',
+        freeBuild: true,
+        busy: 'land',
+      }),
+    ],
+  }
+  data.boards[1].project.copies = { on: true, buildFolders: ['node_modules'] }
+  return data
+}
+
+const copiesSection = (dialog) => dialog.getByRole('group', { name: 'Copies', exact: true })
+const copyRow = (section, id) => section.locator(`.copy-item[data-copy="${id}"]`)
+
+/** Project settings opened on harbour, and its Copies section. */
+async function openCopies(page, data = copiesModel()) {
+  await open(page, data)
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  await expect(dialog).toBeVisible()
+  return { dialog, section: copiesSection(dialog) }
+}
+
+test('LEAD-38 a project that never had a copy and names no build folder has no Copies section, and nothing is read with git', async ({
+  page,
+}) => {
+  const { dialog } = await openCopies(page, model())
+  await expect(dialog.getByRole('group', { name: 'Staff', exact: true })).toBeVisible()
+  await expect(dialog.locator('.copies-section')).toHaveCount(0)
+  expect(await calls(page, 'copies.list')).toEqual([{ project: 1 }])
+  expect(await calls(page, 'copy.look')).toEqual([])
+  // Shut and opened again, it is the same: no section put in, none left behind.
+  await dialog.getByRole('button', { name: 'Close' }).first().click()
+  await page.getByRole('button', { name: 'Project settings' }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.copies-section')).toHaveCount(0)
+})
+
+test('LEAD-38 a project with no copy that names a build folder has the section, its build folders and no list', async ({
+  page,
+}) => {
+  const data = model()
+  data.boards[1].project.copies = { on: true, buildFolders: ['node_modules', 'target'] }
+  const { section } = await openCopies(page, data)
+  await expect(section).toBeVisible()
+  await expect(section.locator('.copies-count')).toHaveText('No copy on disk now.')
+  await expect(section.locator('.copy-item')).toHaveCount(0)
+  await expect(section.locator('.copies-more')).toBeHidden()
+  await expect(section.getByLabel('Folders inside the project, one a line')).toHaveValue(
+    'node_modules\ntarget',
+  )
+})
+
+test('LEAD-38 the Copies section is the last of Project settings, lists the copies a page at a time sending back the next it was given, and says each in text', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.copiesPage = 2
+  const { dialog, section } = await openCopies(page, data)
+  await expect(section).toBeVisible()
+  // Last, just before the dialog's own buttons.
+  await expect(dialog.locator('.copies-section + .dialog-actions')).toHaveCount(1)
+  await expect(section.locator('.copies-count')).toHaveText('5 copies on disk')
+  await expect(section.locator('.copy-item')).toHaveCount(2)
+  const more = section.getByRole('button', { name: 'Show more copies (2 of 5 shown)' })
+  await expect(more).toBeVisible()
+  await more.click()
+  await expect(section.locator('.copy-item')).toHaveCount(4)
+  await section.getByRole('button', { name: 'Show more copies (4 of 5 shown)' }).click()
+  await expect(section.locator('.copy-item')).toHaveCount(5)
+  await expect(section.locator('.copies-more')).toBeHidden()
+  expect(await calls(page, 'copies.list')).toEqual([
+    { project: 1 },
+    { project: 1, after: 32 },
+    { project: 1, after: 34 },
+  ])
+  // Each row: its task, its title, its marks, its branch and its folder.
+  const feature = copyRow(section, 32)
+  await expect(feature.locator('.copy-task')).toHaveText('T-9')
+  await expect(feature.locator('.copy-title')).toHaveText('Lead the checkout redesign')
+  await expect(feature.locator('.copy-mark')).toHaveText(['Working', 'feature', 'T-12 at work in it'])
+  await expect(feature.locator('.copy-branch')).toHaveText('cf/T-9')
+  await expect(feature.locator('.copy-folder')).toHaveText(`${COPIES}/T-9`)
+  await expect(copyRow(section, 33).locator('.copy-mark')).toContainText(['into T-9'])
+  await expect(copyRow(section, 34).locator('.copy-title')).toHaveText('a deleted task')
+  // A title and a branch that hold markup are their text, and run nothing.
+  const hostile = copyRow(section, 35)
+  await expect(hostile.locator('.copy-title')).toHaveText(HOSTILE)
+  await expect(hostile.locator('.copy-branch')).toHaveText('cf/T-17<b>bold</b>')
+  await expect(section.locator('img, b')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+  // A copy being landed has Remove off, and says why.
+  await expect(hostile.locator('.copy-mark')).toContainText(['being landed', 'build folders to free'])
+  const busy = hostile.getByRole('button', { name: "Remove T-17's copy…" })
+  await expect(busy).toBeDisabled()
+  await expect(busy).toHaveAttribute('title', 'It is being landed: try again once the landing ends.')
+  // Nothing was read with git: no row was opened.
+  expect(await calls(page, 'copy.look')).toEqual([])
+})
+
+test('LEAD-38 a copy is read with git only when its row is opened, that one alone, and says what git says, a refusal in its words', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.looks = {
+    33: {
+      target: { name: 'cf/T-9', task: 9 },
+      notIn: 2,
+      ignored: { count: 2, first: ['node_modules/', 'dist/'] },
+    },
+  }
+  data.lookRefusals = { 34: "T-15's copy could not be read: git did not answer. Nothing was removed" }
+  const { section } = await openCopies(page, data)
+  const brought = copyRow(section, 33)
+  const opener = brought.locator('.copy-open')
+  await expect(opener).toHaveAttribute('aria-expanded', 'false')
+  await hold(page, 'copy.look')
+  await opener.click()
+  await expect(opener).toHaveAttribute('aria-expanded', 'true')
+  await expect(brought.locator('.copy-part')).toHaveText('Reading it with git…')
+  await letGo(page, 'copy.look')
+  const facts = brought.locator('.copy-facts')
+  await expect(facts).toBeVisible()
+  await expect(facts).toContainText("T-12: Accepted, brought into T-9 on its accept")
+  await expect(facts).toContainText("On its branch, as git's worktree")
+  await expect(facts).toContainText("2 commits only on its branch, not in T-9's branch cf/T-9: the branch keeps them")
+  await expect(facts.locator('.copy-paths li')).toHaveText(['node_modules/', 'dist/'])
+  expect(await calls(page, 'copy.look')).toEqual([{ project: 1, copy: 33 }])
+  // Shut, and opened again: read again, the one row.
+  await opener.click()
+  await expect(brought.locator('.copy-part')).toHaveCount(0)
+  await opener.click()
+  await expect(facts).toBeVisible()
+  expect(await calls(page, 'copy.look')).toEqual([
+    { project: 1, copy: 33 },
+    { project: 1, copy: 33 },
+  ])
+  // A look refused says the daemon's words, and can be read again.
+  const deleted = copyRow(section, 34)
+  await deleted.locator('.copy-open').click()
+  await expect(deleted.getByRole('alert')).toHaveText(
+    "T-15's copy could not be read: git did not answer. Nothing was removed",
+  )
+  await deleted.getByRole('button', { name: 'Read again' }).click()
+  await expect.poll(async () => (await calls(page, 'copy.look')).length).toBe(4)
+  expect((await calls(page, 'copy.look')).map((body) => body.copy)).toEqual([33, 33, 34, 34])
+})
+
+test('LEAD-38 a copy Remove would be refused for says each reason in the daemon\'s words, in its order, and its Remove is off', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.looks = {
+    32: {
+      removable: false,
+      windows: ['lead-1'],
+      uncommitted: { count: 3, first: ['src/cart.js', `src/${HOSTILE}.js`, 'notes.md'] },
+      because: [
+        { kind: 'copy-in-use', words: "T-12 is at work in T-9's copy: remove it once T-12 is finished" },
+        {
+          kind: 'feature-in-use',
+          words: 'T-9 is a feature that is not accepted or cancelled: its folder is where it is changed and landed from',
+        },
+        { kind: 'window-open', words: "@lead-1 has a window open in T-9's copy: end its session, then remove it" },
+        {
+          kind: 'files-not-committed',
+          words: `T-9's copy has work that is not committed (src/cart.js, src/${HOSTILE}.js, notes.md): commit it or delete it in ${COPIES}/T-9, then remove it. Nothing was removed`,
+        },
+      ],
+    },
+  }
+  const { section } = await openCopies(page, data)
+  const feature = copyRow(section, 32)
+  const remove = feature.getByRole('button', { name: "Remove T-9's copy…" })
+  // Before git is read, Remove may be asked: the dialog reads it again in any case.
+  await expect(remove).toBeEnabled()
+  await feature.locator('.copy-open').click()
+  const because = feature.locator('.copy-because-list li')
+  await expect(because).toHaveText(data.looks[32].because.map((reason) => reason.words))
+  await expect(because.first()).toHaveAttribute('data-kind', 'copy-in-use')
+  await expect(feature.locator('.copy-facts')).toContainText('@lead-1 has a window open in it')
+  await expect(feature.locator('.copy-facts')).toContainText('3 files')
+  await expect(remove).toBeDisabled()
+  await expect(remove).toHaveAttribute('title', "T-12 is at work in T-9's copy: remove it once T-12 is finished")
+  await expect(section.locator('img')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+})
+
+test('LEAD-38 Remove reads the copy again as it opens, says what goes and what stays, then removes it once, with no force, and the list is read again', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.looks = {
+    31: {
+      carriedGoes: 2,
+      ignored: { count: 2, first: ['node_modules/', 'dist/'] },
+      flagged: { count: 1, first: ['config/local.json'] },
+      target: { name: 'main' },
+      notIn: 3,
+    },
+  }
+  const { section } = await openCopies(page, data)
+  const reads = (await calls(page, 'copies.list')).length
+  await hold(page, 'copy.look')
+  await copyRow(section, 31).getByRole('button', { name: "Remove T-4's copy…" }).click()
+  const remove = page.getByRole('dialog', { name: "Remove T-4's copy?" })
+  await expect(remove).toBeVisible()
+  await expect(remove.locator('.copy-remove-where')).toContainText(`cf/T-4${COPIES}/T-4`)
+  await expect(remove.locator('.copy-remove-body')).toHaveText('Reading what is in it now, with git…')
+  const confirm = remove.locator('[name="copy-remove"]')
+  await expect(confirm).toBeDisabled()
+  await letGo(page, 'copy.look')
+  // Read fresh by the dialog: its row was never opened.
+  expect(await calls(page, 'copy.look')).toEqual([{ project: 1, copy: 31 }])
+  const goes = remove.getByRole('list', { name: 'Goes' })
+  await expect(goes.locator(':scope > li')).toHaveCount(5)
+  await expect(goes.locator(':scope > li').nth(0)).toHaveText(`The folder ${COPIES}/T-4, and everything in it.`)
+  await expect(goes).toContainText("2 files ConsensFlow carried in: unchanged copies of the project's own")
+  await expect(goes).toContainText('2 files and folders git ignores, a folder as one line:')
+  await expect(goes.locator('.copy-paths').first().locator('li')).toHaveText(['node_modules/', 'dist/'])
+  await expect(goes).toContainText('1 file flagged assume-unchanged or skip-worktree')
+  await expect(goes).toContainText('Anything saved in the folder after this was read.')
+  const stays = remove.getByRole('list', { name: 'Stays' })
+  await expect(stays.locator(':scope > li')).toHaveText([
+    'The branch cf/T-4, with every commit on it, in the repository.',
+    '3 commits only on this branch, not in main: the branch is the one place they are.',
+  ])
+  await expect(confirm).toBeEnabled()
+  await expect(confirm).toHaveText('Remove copy')
+  // On its way: once, however often it is pressed, and with no field but the project and the copy.
+  await hold(page, 'copy.remove')
+  await confirm.click()
+  await expect(confirm).toBeDisabled()
+  await expect(confirm).toHaveText('Removing…')
+  await expect(remove.locator('.copy-remove-running')).toContainText("Removing T-4's copy…")
+  await expect(remove.locator('.copy-remove-body')).toContainText('you can close this, and it goes on')
+  await page.evaluate(() => document.querySelector('#copy-remove-dialog [name="copy-remove"]').click())
+  await expect(copyRow(section, 31).getByRole('button', { name: "Remove T-4's copy…" })).toHaveText('Removing…')
+  await letGo(page, 'copy.remove')
+  await expect(remove.locator('.copy-outcome')).toHaveText(
+    "T-4's copy is removed. Its branch cf/T-4 stays in the repository.",
+  )
+  expect(await calls(page, 'copy.remove')).toEqual([{ project: 1, copy: 31 }])
+  await expect(page.locator('#status')).toHaveText(
+    "T-4's copy is removed. Its branch cf/T-4 stays in the repository.",
+  )
+  // The list read again: the copy is gone from it, and what came of it is said at its top.
+  await expect.poll(async () => (await calls(page, 'copies.list')).length).toBe(reads + 1)
+  await expect(section.locator('.copies-count')).toHaveText('4 copies on disk')
+  await expect(copyRow(section, 31)).toHaveCount(0)
+  await expect(section.locator('.copies-outcome .copy-outcome')).toHaveAttribute('data-tone', 'removed')
+  await remove.getByRole('button', { name: 'Close' }).click()
+  await expect(remove).toBeHidden()
+  await expect(page.getByRole('dialog', { name: 'Project settings' })).toBeVisible()
+})
+
+test('LEAD-38 Remove of a copy gone already marks it removed; one that left files says what is left and who holds it; a refusal, Windows\' among them, is said in its words', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.looks = {
+    33: { there: false, registered: false, gone: true },
+    31: { carriedGoes: 2 },
+    34: {},
+  }
+  data.removals = {
+    33: { gone: true },
+    31: {
+      left: {
+        count: 3,
+        first: ['logs/', 'node_modules/.bin/esbuild', `node_modules/${HOSTILE}.js`],
+        holders: [4242, 4243],
+      },
+    },
+    34: {
+      error:
+        "a program is working in C:\\Users\\you\\.consensflow\\copies\\1-a1b2c3\\T-15: close it, then remove T-15's copy. Nothing was removed",
+    },
+  }
+  const { section } = await openCopies(page, data)
+  const remove = (number) => page.getByRole('dialog', { name: `Remove T-${number}'s copy?` })
+  // Gone already: nothing on disk, and the button says it only marks it.
+  await copyRow(section, 33).getByRole('button', { name: "Remove T-12's copy…" }).click()
+  await expect(remove(12).getByRole('list', { name: 'Goes' })).toHaveText(
+    'Nothing on disk: the folder is gone already, and git does not list it. Remove only marks the copy removed.',
+  )
+  await remove(12).getByRole('button', { name: 'Mark removed' }).click()
+  await expect(remove(12).locator('.copy-outcome')).toHaveText(
+    "T-12's copy was gone already: it is marked removed, and nothing was deleted. Its branch cf/T-12 stays.",
+  )
+  await remove(12).getByRole('button', { name: 'Close' }).click()
+  // Removed from git, with files left: each path as text, who holds them, and that it is by hand.
+  await copyRow(section, 31).getByRole('button', { name: "Remove T-4's copy…" }).click()
+  await remove(4).getByRole('button', { name: 'Remove copy' }).click()
+  const left = remove(4).locator('.copy-outcome')
+  await expect(left).toHaveAttribute('data-tone', 'left')
+  await expect(left.locator('.copy-outcome-words')).toHaveText(
+    "T-4's copy is removed from git, but its folder still holds 3 files and folders: delete them by hand.",
+  )
+  await expect(left.locator('.copy-left li')).toHaveText([
+    'logs/',
+    'node_modules/.bin/esbuild',
+    `node_modules/${HOSTILE}.js`,
+  ])
+  await expect(left.locator('.copy-holders')).toHaveText(
+    'Held open by the programs with process ids 4242, 4243: close them first.',
+  )
+  await expect(page.locator('img')).toHaveCount(0)
+  await remove(4).getByRole('button', { name: 'Close' }).click()
+  await expect(section.locator('.copies-outcome .copy-outcome')).toHaveAttribute('data-tone', 'left')
+  // Refused: the daemon's words in the dialog and on the status line, and the list read again.
+  const reads = (await calls(page, 'copies.list')).length
+  await copyRow(section, 34).getByRole('button', { name: "Remove T-15's copy…" }).click()
+  await remove(15).getByRole('button', { name: 'Remove copy' }).click()
+  const words = data.removals[34].error
+  await expect(remove(15).getByRole('alert')).toHaveText(words)
+  await expect(page.locator('#status')).toContainText(words)
+  await expect.poll(async () => (await calls(page, 'copies.list')).length).toBe(reads + 1)
+  await expect(copyRow(section, 34)).toHaveCount(1)
+  expect(await calls(page, 'copy.remove')).toEqual([
+    { project: 1, copy: 33 },
+    { project: 1, copy: 31 },
+    { project: 1, copy: 34 },
+  ])
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+})
+
+test('LEAD-38 a Remove shut on its way goes on: the row says it is being removed, and the list says what came of it', async ({
+  page,
+}) => {
+  const { section } = await openCopies(page)
+  await copyRow(section, 31).getByRole('button', { name: "Remove T-4's copy…" }).click()
+  const remove = page.getByRole('dialog', { name: "Remove T-4's copy?" })
+  await hold(page, 'copy.remove')
+  await remove.getByRole('button', { name: 'Remove copy' }).click()
+  await remove.getByRole('button', { name: 'Close' }).click()
+  await expect(remove).toBeHidden()
+  const row = copyRow(section, 31)
+  await expect(row.locator('.copy-mark')).toContainText(['being removed'])
+  await expect(row.getByRole('button', { name: "Remove T-4's copy…" })).toBeDisabled()
+  // Another copy's Remove may be asked meanwhile, and is its own.
+  await copyRow(section, 33).getByRole('button', { name: "Remove T-12's copy…" }).click()
+  const other = page.getByRole('dialog', { name: "Remove T-12's copy?" })
+  await other.getByRole('button', { name: 'Remove copy' }).click()
+  await expect(other.locator('.copy-outcome')).toHaveText(
+    "T-12's copy is removed. Its branch cf/T-12 stays in the repository.",
+  )
+  await other.getByRole('button', { name: 'Close' }).click()
+  await letGo(page, 'copy.remove')
+  await expect(row).toHaveCount(0)
+  await expect(section.locator('.copies-outcome')).toContainText("T-4's copy is removed.")
+  await expect(section.locator('.copies-count')).toHaveText('3 copies on disk')
+  expect(await calls(page, 'copy.remove')).toEqual([
+    { project: 1, copy: 31 },
+    { project: 1, copy: 33 },
+  ])
+})
+
+test('LEAD-38 the build folders are saved all at once as the daemon made them, a refusal said under them in its words, Windows\' device names among them', async ({
+  page,
+}) => {
+  const { section } = await openCopies(page)
+  const folders = section.getByLabel('Folders inside the project, one a line')
+  const save = section.getByRole('button', { name: 'Save build folders' })
+  await expect(folders).toHaveValue('node_modules')
+  await folders.fill('node_modules\n  target/  \n\nbuild\\out\nnode_modules')
+  await save.click()
+  await expect(section.locator('.build-folders-saved')).toHaveText('Saved')
+  await expect(folders).toHaveValue('node_modules\ntarget\nbuild/out')
+  await expect(page.locator('#status')).toHaveText('Build folders saved: node_modules, target, build/out.')
+  // Refused whole, at the entry that fails, and nothing written.
+  await folders.fill('dist\n../outside')
+  await expect(section.locator('.build-folders-saved')).toHaveText('')
+  await save.click()
+  const hint = section.locator('.build-folders-hint')
+  await expect(hint).toHaveText(
+    '"../outside" is not a folder inside the project: it steps out of, or around, the project\'s folder',
+  )
+  await expect(folders).toHaveAttribute('aria-invalid', 'true')
+  await folders.fill('Con.txt')
+  await save.click()
+  await expect(hint).toHaveText('"Con.txt" is not a folder inside the project: Con.txt is a device\'s name on Windows')
+  // None: a cancel frees nothing, and the page says so.
+  await folders.fill('  \n')
+  await save.click()
+  await expect(hint).toBeHidden()
+  await expect(folders).toHaveAttribute('aria-invalid', 'false')
+  await expect(folders).toHaveValue('')
+  await expect(page.locator('#status')).toHaveText('No build folders: a cancel frees none.')
+  expect(await calls(page, 'project.build_folders')).toEqual([
+    { project: 1, folders: ['node_modules', 'target/', 'build\\out', 'node_modules'] },
+    { project: 1, folders: ['dist', '../outside'] },
+    { project: 1, folders: ['Con.txt'] },
+    { project: 1, folders: [] },
+  ])
+})
+
+test('LEAD-38 an answer for Project settings shut and opened for another project draws nothing in it', async ({
+  page,
+}) => {
+  const data = copiesModel()
+  data.copies[2] = [{ ...keptCopy(51, 3, 'Foundry work'), folder: '/x/2/T-3' }]
+  data.boards[2].project.copies = { on: true, buildFolders: [] }
+  const { dialog, section } = await openCopies(page, data)
+  await hold(page, 'copy.look')
+  await copyRow(section, 33).locator('.copy-open').click()
+  await expect(copyRow(section, 33).locator('.copy-part')).toHaveText('Reading it with git…')
+  await dialog.getByRole('button', { name: 'Close' }).first().click()
+  await expect(dialog).toBeHidden()
+  await dialogFrom(page, 2, 'Project settings', 'Project settings')
+  await expect(section.locator('.copy-item')).toHaveCount(1)
+  await expect(copyRow(section, 51).locator('.copy-title')).toHaveText('Foundry work')
+  await letGo(page, 'copy.look')
+  await settled(page)
+  await expect(section.locator('.copy-part')).toHaveCount(0)
+  await expect(section.locator('.copy-item[data-open="true"]')).toHaveCount(0)
+  expect(await calls(page, 'copies.list')).toEqual([{ project: 1 }, { project: 2 }])
+})
+
+/** A 40-hex commit of one digit, for a comparison's ends. */
+const commitOf = (digit) => String(digit).repeat(40)
+
+/**
+ * The parser's diff, as git writes it, in two parts that cut a line in two: the second begins
+ * where the first ends, in characters.
+ */
+const PARSER_DIFF = [
+  'diff --git a/src/parser.js b/src/parser.js\n',
+  'index 1111111..2222222 100644\n',
+  '--- a/src/parser.js\n',
+  '+++ b/src/parser.js\n',
+  '@@ -10,4 +10,5 @@ export function parse(text) {\n',
+  '   const tokens = lex(text)\n',
+  '-  return tokens\n',
+  '+  const tree = build(tokens)\n',
+  '+  return tree // <script>window.__pwned=1</script>\n',
+  '   // the end\n',
+  ' }\n',
+].join('')
+const PARSER_CUT = PARSER_DIFF.indexOf('build(tokens)') + 3
+
+/** harbour's T-2 with a copy of its own, and its changes: five files, two a page. */
+function changesModel() {
+  const data = model()
+  const zeus = data.boards[1].lanes.find((lane) => lane.participant.handle === 'zeus')
+  const done = zeus.tasks.find((each) => each.number === 2)
+  done.copy = {
+    task: 2,
+    folder: `${COPIES}/T-2`,
+    branch: 'cf/T-2',
+    base: commitOf(1),
+    madeAt: at(40),
+  }
+  data.tasks['1:2'] = { ...done, messages: [] }
+  data.changes = {
+    '1:2': {
+      against: { kind: 'target', name: 'main', base: commitOf(1), head: commitOf(2) },
+      page: 2,
+      carriedHidden: 2,
+      files: [
+        { path: 'src/parser.js', status: 'modified', added: 2, removed: 1 },
+        { path: `src/${HOSTILE}.js`, status: 'added', added: 4, removed: 0, uncommitted: true, untracked: true },
+        { path: 'assets/logo.png', status: 'modified', binary: true },
+        { path: 'tests/parser.test.js', status: 'added', added: 40, removed: 0, uncommitted: true },
+        { path: 'old/legacy.js', status: 'deleted', added: 0, removed: 20 },
+      ],
+      diffs: {
+        'src/parser.js': {
+          parts: [PARSER_DIFF.slice(0, PARSER_CUT), PARSER_DIFF.slice(PARSER_CUT)],
+          cut: { shown: 64_000, total: 250_000 },
+        },
+        'assets/logo.png': { binary: true },
+        'old/legacy.js': { tooLarge: { before: 3_400_000 } },
+        'tests/parser.test.js': { error: 'tests/parser.test.js could not be read: git did not answer' },
+      },
+    },
+  }
+  return data
+}
+
+const changesDialog = (page) => page.getByRole('dialog', { name: 'Changes' })
+
+/** Lead 1's feature T-9 in its drawer, from T-12's, the task under it. */
+async function featureDrawer(page) {
+  await page.locator('button.card[data-task="12"]').click()
+  const drawer = page.locator('#task-drawer')
+  await drawer.getByRole('button', { name: 'Open T-9, the feature this task is under' }).click()
+  await expect(drawer).toHaveAttribute('aria-label', 'Task T-9')
+  return drawer
+}
+
+/** The Changes viewer opened from T-2's drawer. */
+async function openChanges(page, data = changesModel()) {
+  await open(page, data)
+  await page.locator('button.card[data-task="2"]').click()
+  const drawer = page.getByRole('complementary', { name: 'Task T-2' })
+  await drawer.getByRole('button', { name: 'Changes: what T-2 changed' }).click()
+  const dialog = changesDialog(page)
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+test('LEAD-38 Changes opens from the drawer of a task with a copy of its own, says what is compared, and lists its files a page at a time, sending back the next it was given', async ({
+  page,
+}) => {
+  const dialog = await openChanges(page)
+  await expect(dialog.locator('.changes-task')).toHaveText('T-2Write the parser')
+  const against = dialog.locator('.changes-against')
+  await expect(against.locator('.changes-against-words')).toHaveText(
+    'T-2 against main, from where they part: what accepting it would bring in now.',
+  )
+  await expect(against.locator('.changes-range')).toHaveText(
+    "from 1111111 to the folder's files, as they are now",
+  )
+  await expect(dialog.locator('.changes-total')).toHaveText('5 files changed')
+  await expect(dialog.locator('.changes-notes li')).toHaveText([
+    "2 carried files left out: ConsensFlow carried them in from the project's own, and they never land.",
+  ])
+  await expect(dialog.locator('.changes-list > li')).toHaveCount(2)
+  await dialog.getByRole('button', { name: 'Show more files (2 of 5 shown)' }).click()
+  await expect(dialog.locator('.changes-list > li')).toHaveCount(4)
+  await dialog.getByRole('button', { name: 'Show more files (4 of 5 shown)' }).click()
+  await expect(dialog.locator('.changes-list > li')).toHaveCount(5)
+  await expect(dialog.locator('.changes-more')).toHaveCount(0)
+  expect(await calls(page, 'changes.list')).toEqual([
+    { project: 1, task: 2 },
+    { project: 1, task: 2, after: 'old/legacy.js' },
+    { project: 1, task: 2, after: 'src/parser.js' },
+  ])
+  // Each file: its status, its path, its counts, and what it is besides.
+  await expect(dialog.locator('.changes-path')).toHaveText([
+    'assets/logo.png',
+    'old/legacy.js',
+    `src/${HOSTILE}.js`,
+    'src/parser.js',
+    'tests/parser.test.js',
+  ])
+  await expect(dialog.locator('.changes-status')).toHaveText(['M', 'D', 'A', 'M', 'A'])
+  await expect(dialog.locator('.changes-counts')).toHaveText(['binary', '+0−20', '+4−0', '+2−1', '+40−0'])
+  const hostile = dialog.locator('.changes-file').nth(2)
+  await expect(hostile.locator('.changes-name')).toHaveText(`${HOSTILE}.js`)
+  await expect(hostile.locator('.changes-mark')).toHaveText(['not committed', 'not in git'])
+  await expect(dialog.locator('img')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+  expect(await calls(page, 'changes.file')).toEqual([])
+})
+
+test("LEAD-38 a follow-up that works in an earlier task's copy has Changes in its drawer, read for itself", async ({
+  page,
+}) => {
+  const data = changesModel()
+  // T-7 follows T-2 up (--of), in T-2's copy: its copy is T-2's, made, and named for T-2.
+  const zeus = data.boards[1].lanes.find((lane) => lane.participant.handle === 'zeus')
+  const followUp = task(7, 'Follow the parser up', 'done', 'chief', 'zeus', 1, {
+    copy: { ...data.tasks['1:2'].copy },
+  })
+  zeus.tasks.push(followUp)
+  data.tasks['1:7'] = { ...followUp, messages: [] }
+  data.changes['1:7'] = {
+    against: { kind: 'target', name: 'main', base: commitOf(1), head: commitOf(9) },
+    files: [{ path: 'src/parser.js', status: 'modified', added: 5, removed: 2 }],
+    diffs: { 'src/parser.js': { parts: ['@@ -1 +1 @@\n-a\n+b\n'], cut: { shown: 12, total: 900 } } },
+  }
+  await open(page, data)
+  await page.locator('button.card[data-task="7"]').click()
+  const drawer = page.getByRole('complementary', { name: 'Task T-7' })
+  const changes = drawer.getByRole('button', { name: 'Changes: what T-7 changed' })
+  await expect(changes).toBeVisible()
+  await changes.click()
+  const dialog = changesDialog(page)
+  await expect(dialog.locator('.changes-task')).toHaveText('T-7Follow the parser up')
+  await expect(dialog.locator('.changes-path')).toHaveText(['src/parser.js'])
+  expect(await calls(page, 'changes.list')).toEqual([{ project: 1, task: 7 }])
+  // Its diff's command runs in the copy it works in: T-2's folder.
+  await dialog.locator('.changes-file').first().click()
+  await expect(dialog.locator('.changes-command-where')).toHaveText(`Run this in ${COPIES}/T-2:`)
+  expect(await calls(page, 'changes.file')).toEqual([{ project: 1, task: 7, path: 'src/parser.js' }])
+})
+
+test('LEAD-38 a file of Changes is read a part at a time, the next sent back as given, a cut said with the command that shows all; binary, too large and a refusal each said', async ({
+  page,
+}) => {
+  const dialog = await openChanges(page)
+  await dialog.getByRole('button', { name: 'Show more files (2 of 5 shown)' }).click()
+  await dialog.getByRole('button', { name: 'Show more files (4 of 5 shown)' }).click()
+  const parser = dialog.locator('.changes-file').nth(3)
+  await parser.click()
+  await expect(parser).toHaveAttribute('aria-current', 'true')
+  const diff = dialog.locator('.changes-diff')
+  await expect(diff.locator('.changes-diff-path')).toHaveText('src/parser.js')
+  await expect(diff.getByRole('button', { name: 'Show the next part' })).toBeVisible()
+  // The line the first part cuts is not drawn until the next part ends it.
+  await expect(diff.locator('.diff-row').last()).toHaveText('-  return tokens')
+  await diff.getByRole('button', { name: 'Show the next part' }).click()
+  await expect(diff.locator('.diff-row[data-sign="added"] .diff-text')).toHaveText([
+    '+  const tree = build(tokens)',
+    '+  return tree // <script>window.__pwned=1</script>',
+  ])
+  await expect(diff.locator('.diff-row[data-sign="hunk"]')).toHaveCount(1)
+  await expect(diff.locator('.diff-row[data-sign="removed"] .diff-number').first()).toHaveAttribute('data-n', '11')
+  await expect(diff.locator('.diff-row[data-sign="added"] .diff-number').nth(1)).toHaveAttribute('data-n', '11')
+  await expect(diff.locator('.diff-row[data-sign="added"] .diff-number').nth(3)).toHaveAttribute('data-n', '12')
+  await expect(diff.locator('script')).toHaveCount(0)
+  await expect(diff.locator('.changes-cut')).toHaveText(
+    'The diff is longer than ConsensFlow shows: 64,000 of 250,000 characters are shown.',
+  )
+  await expect(diff.locator('.changes-command-where')).toHaveText(`Run this in ${COPIES}/T-2:`)
+  await expect(diff.locator('.changes-command-line')).toHaveText(`git diff ${commitOf(1)} -- src/parser.js`)
+  expect(await calls(page, 'changes.file')).toEqual([
+    { project: 1, task: 2, path: 'src/parser.js' },
+    { project: 1, task: 2, path: 'src/parser.js', from: PARSER_CUT },
+  ])
+  // Binary, too large, and refused.
+  await dialog.locator('.changes-file').nth(0).click()
+  await expect(diff.locator('.changes-quiet')).toHaveText('Binary: git shows no text of it.')
+  await dialog.locator('.changes-file').nth(1).click()
+  await expect(diff.locator('.changes-quiet')).toHaveText(
+    'Too large to read here (before, 3.2 MiB): ConsensFlow reads a side of 2 MiB at most.',
+  )
+  await expect(diff.locator('.changes-command-line')).toHaveText(`git diff ${commitOf(1)} -- old/legacy.js`)
+  // The keyboard moves from file to file, and opens each.
+  await dialog.locator('.changes-file').nth(1).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(dialog.locator('.changes-file').nth(2)).toHaveAttribute('aria-current', 'true')
+  await expect(diff.locator('.changes-diff-path')).toHaveText(`src/${HOSTILE}.js`)
+  await dialog.locator('.changes-file').nth(4).click()
+  await expect(diff.getByRole('alert')).toHaveText('tests/parser.test.js could not be read: git did not answer')
+  await expect(diff.getByRole('button', { name: 'Read again' })).toBeVisible()
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+})
+
+test('LEAD-38 a file that changes between its parts, or a list whose branch moves between its pages, is read again from its start, and says so', async ({
+  page,
+}) => {
+  const dialog = await openChanges(page)
+  // The branch moves before the second page: the list is read again from its start.
+  await page.evaluate(() => {
+    window.__model.changes['1:2'].against = {
+      ...window.__model.changes['1:2'].against,
+      head: '3'.repeat(40),
+    }
+  })
+  await dialog.getByRole('button', { name: 'Show more files (2 of 5 shown)' }).click()
+  await expect(dialog.locator('.changes-restarted')).toHaveText(
+    'The branch moved while its files were read: they were read again from the start.',
+  )
+  await expect(dialog.locator('.changes-list > li')).toHaveCount(2)
+  expect(await calls(page, 'changes.list')).toEqual([
+    { project: 1, task: 2 },
+    { project: 1, task: 2, after: 'old/legacy.js' },
+    { project: 1, task: 2 },
+  ])
+  // A file whose diff is another by its second part: read again from 0, the old rows gone.
+  await dialog.getByRole('button', { name: 'Show more files (2 of 5 shown)' }).click()
+  await dialog.locator('.changes-file').nth(3).click()
+  const diff = dialog.locator('.changes-diff')
+  await expect(diff.getByRole('button', { name: 'Show the next part' })).toBeVisible()
+  await page.evaluate(() => {
+    const parser = window.__model.changes['1:2'].diffs['src/parser.js']
+    parser.stamps = ['b0b0b0b0b0b0b0b0', 'b0b0b0b0b0b0b0b0']
+    parser.parts = [
+      'diff --git a/src/parser.js b/src/parser.js\n@@ -1 +1 @@\n-old line\n',
+      '+new line\n',
+    ]
+    delete parser.cut
+  })
+  await diff.getByRole('button', { name: 'Show the next part' }).click()
+  await expect(dialog.locator('.changes-restarted')).toHaveText(
+    'The file changed while it was read: it was read again from its start.',
+  )
+  await expect(diff.locator('.diff-row .diff-text')).toHaveText([
+    'diff --git a/src/parser.js b/src/parser.js',
+    '@@ -1 +1 @@',
+    '-old line',
+  ])
+  await diff.getByRole('button', { name: 'Show the next part' }).click()
+  await expect(diff.locator('.diff-row[data-sign="added"] .diff-text')).toHaveText(['+new line'])
+  await expect(diff.locator('.changes-cut')).toHaveCount(0)
+  const reads = (await calls(page, 'changes.file')).map((body) => body.from ?? 0)
+  expect(reads).toEqual([0, PARSER_CUT, 0, 'diff --git a/src/parser.js b/src/parser.js\n@@ -1 +1 @@\n-old line\n'.length])
+})
+
+test("LEAD-38 a landed feature's Changes says nothing is new and offers its whole change, which it reads with whole; a task whose copy was removed shows committed work only", async ({
+  page,
+}) => {
+  const data = leadsModel()
+  data.tasks['1:9'].feature.copy.madeAt = at(60)
+  data.tasks['1:9'].feature.copy.task = 9
+  data.changes = {
+    '1:9': {
+      against: { kind: 'target', name: 'main', base: commitOf(4), head: commitOf(4) },
+      files: [],
+    },
+    '1:9:whole': {
+      against: { kind: 'before-landing', name: 'main', base: commitOf(5), head: commitOf(6), tree: 'gone' },
+      files: [{ path: 'checkout/cart.js', status: 'modified', added: 30, removed: 8 }],
+      diffs: { 'checkout/cart.js': { parts: ['@@ -1 +1 @@\n-a\n+b\n'], cut: { shown: 10, total: 90_000 } } },
+    },
+  }
+  await open(page, data)
+  const drawer = await featureDrawer(page)
+  await drawer.getByRole('button', { name: 'Changes: what T-9 would land' }).click()
+  const dialog = changesDialog(page)
+  const whole = dialog.getByRole('group', { name: 'Which change of the feature' })
+  await expect(whole).toBeVisible()
+  await expect(whole.getByRole('button', { name: 'Would land now' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.locator('.changes-against-words')).toHaveText(
+    'T-9 against main, from where they part: what landing it would bring in now.',
+  )
+  await expect(dialog.locator('.changes-empty')).toContainText(
+    'T-9 has landed, and its branch holds nothing new since.',
+  )
+  await dialog.getByRole('button', { name: 'Show the whole feature' }).click()
+  await expect(whole.getByRole('button', { name: 'The whole feature' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.locator('.changes-against-words')).toHaveText(
+    'The whole feature: everything since before its first landing on main.',
+  )
+  await expect(dialog.locator('.changes-tree')).toHaveText(
+    "Committed work only: the copy's folder was removed, or is no worktree any more, so what was not committed there is not shown.",
+  )
+  await expect(dialog.locator('.changes-range')).toHaveText('from 5555555 to 6666666')
+  await dialog.locator('.changes-file').first().click()
+  // The whole command runs in the project's folder, between the two commits.
+  await expect(dialog.locator('.changes-command-where')).toHaveText('Run this in /work/harbour:')
+  await expect(dialog.locator('.changes-command-line')).toHaveText(
+    `git diff ${commitOf(5)} ${commitOf(6)} -- checkout/cart.js`,
+  )
+  expect(await calls(page, 'changes.list')).toEqual([
+    { project: 1, task: 9 },
+    { project: 1, task: 9, whole: true },
+  ])
+  expect(await calls(page, 'changes.file')).toEqual([
+    { project: 1, task: 9, path: 'checkout/cart.js', whole: true },
+  ])
+  // Back to what would land now: no whole in what is asked.
+  await whole.getByRole('button', { name: 'Would land now' }).click()
+  await expect(dialog.locator('.changes-empty')).toBeVisible()
+  expect((await calls(page, 'changes.list')).at(-1)).toEqual({ project: 1, task: 9 })
+})
+
+test('LEAD-38 a landing held at the gate opens its feature\'s Changes; a task with no copy, or one never made, has no Changes', async ({
+  page,
+}) => {
+  const data = leadsModel()
+  data.boards[1].project.gate = true
+  data.boards[1].gated = [
+    {
+      id: 70,
+      kind: 'note',
+      reason: 'landing',
+      state: 'gated',
+      sender: 'lead-1',
+      recipient: 'chief',
+      taskNumber: 9,
+      body: 'Land T-9 on main',
+      questions: null,
+      choices: null,
+      createdAt: at(2),
+    },
+  ]
+  data.changes = {
+    '1:9': {
+      against: { kind: 'target', name: 'main', base: commitOf(7), head: commitOf(8) },
+      files: [{ path: 'checkout/pay.js', status: 'added', added: 12, removed: 0 }],
+    },
+  }
+  await open(page, data)
+  const strip = page.getByRole('region', { name: 'For you' }).locator('[data-message="70"]')
+  await strip.getByRole('button', { name: 'Changes: what T-9 would land' }).click()
+  const dialog = changesDialog(page)
+  await expect(dialog.locator('.changes-task')).toHaveText('T-9Lead the checkout redesign')
+  await expect(dialog.locator('.changes-path')).toHaveText(['checkout/pay.js'])
+  // T-9 landed once before: what this landing would bring, or the whole feature, may be read.
+  const which = dialog.getByRole('group', { name: 'Which change of the feature' })
+  await expect(which.getByRole('button', { name: 'Would land now' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await calls(page, 'changes.list')).toEqual([{ project: 1, task: 9 }])
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+  // T-11, never landed, has no whole change to ask for.
+  await changed(page, () => {
+    const board = window.__model.boards[1]
+    board.gated[0] = { ...board.gated[0], id: 71, taskNumber: 11, body: 'Land T-11 on main' }
+    window.__model.changes['1:11'] = { ...window.__model.changes['1:9'] }
+  })
+  const second = page.getByRole('region', { name: 'For you' }).locator('[data-message="71"]')
+  await second.getByRole('button', { name: 'Changes: what T-11 would land' }).click()
+  await expect(dialog.locator('.changes-task')).toHaveText('T-11The docs site, new index')
+  await expect(which).toBeHidden()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  // T-12's view has no copy, and T-9's copy, in its drawer, was never made.
+  await page.locator('button.card[data-task="12"]').click()
+  const drawer = page.locator('#task-drawer')
+  await expect(drawer).toHaveAttribute('aria-label', 'Task T-12')
+  await expect(drawer.getByRole('button', { name: /^Changes/ })).toHaveCount(0)
+  await featureDrawer(page)
+  await expect(drawer.getByRole('button', { name: /^Changes/ })).toHaveCount(0)
+})
+
+test('LEAD-38 a Changes answer that comes after the page was taken to another project is dropped, and the viewer shut', async ({
+  page,
+}) => {
+  await open(page, changesModel())
+  await page.locator('button.card[data-task="2"]').click()
+  await hold(page, 'changes.list')
+  await page
+    .getByRole('complementary', { name: 'Task T-2' })
+    .getByRole('button', { name: 'Changes: what T-2 changed' })
+    .click()
+  const dialog = changesDialog(page)
+  await expect(dialog.locator('.changes-reading')).toHaveText('Reading the changes with git…')
+  await page.evaluate(() =>
+    document.querySelector('li.project[data-project="2"] .project-select').click(),
+  )
+  await expect(page.locator('#project-title')).toHaveText('foundry')
+  await letGo(page, 'changes.list')
+  await expect(dialog).toBeHidden()
+  await expect(dialog.locator('.changes-list')).toHaveCount(0)
+})
+
+test('LEAD-38 deleting a project says what it left on disk: how many folders and branches, where, and each as text', async ({
+  page,
+}) => {
+  const data = model()
+  data.deletedCopies = {
+    2: [
+      { task: 3, folder: '/work/foundry-copies/T-3', branch: 'cf/T-3', base: commitOf(1), madeAt: at(80) },
+      {
+        task: 7,
+        folder: `/work/foundry-copies/${HOSTILE}`,
+        branch: `cf/T-7${HOSTILE}`,
+        base: commitOf(1),
+        madeAt: at(80),
+      },
+      {
+        task: 8,
+        folder: '/work/foundry-copies/T-8',
+        branch: 'cf/T-8',
+        base: commitOf(1),
+        madeAt: at(80),
+        removedAt: at(5),
+      },
+    ],
+  }
+  await open(page, data)
+  await page.getByRole('button', { name: 'Delete foundry' }).click()
+  await page.getByRole('dialog', { name: 'Delete foundry?' }).getByRole('button', { name: 'Delete for good' }).click()
+  await expect(page.locator('#status')).toHaveText('foundry is deleted. Its 2 copy folders and 3 branches stay on disk.')
+  const left = page.getByRole('dialog', { name: 'foundry is deleted' })
+  await expect(left).toBeVisible()
+  await expect(left.locator('.deleted-said')).toHaveText(
+    'Its 2 copy folders and 3 branches stay on disk. The branches are in the repository at /work/foundry.',
+  )
+  await expect(left.locator('.deleted-copy')).toHaveText([
+    'T-3cf/T-3/work/foundry-copies/T-3',
+    `T-7cf/T-7${HOSTILE}/work/foundry-copies/${HOSTILE}`,
+    'T-8cf/T-8its folder was removed already',
+  ])
+  await expect(left.locator('img')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined()
+  await left.getByRole('button', { name: 'OK' }).click()
+  await expect(left).toBeHidden()
+})
+
+/**
+ * The page of `commit` (its `app/ui`, served in place of this tree's), where
+ * `CF_LEADS_24C_BEFORE` names one: each LEAD-38 case then runs on the page before step 24c,
+ * where it fails, and its shots are named `before-`.
+ */
+const BEFORE_24C = process.env.CF_LEADS_24C_BEFORE ?? null
+test.beforeEach(async ({ page }, testInfo) => {
+  if (BEFORE_24C === null || !testInfo.title.startsWith('LEAD-38')) return
+  await page.route(/\/(core\/[\w-]+\.js|[\w-]+\.(js|css|html))$/, (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^\//, '')
+    let body
+    try {
+      body = execFileSync('git', ['show', `${BEFORE_24C}:app/ui/${path}`], { maxBuffer: 1 << 26 })
+    } catch {
+      return route.continue()
+    }
+    const type = path.endsWith('.css') ? 'text/css' : path.endsWith('.html') ? 'text/html' : 'text/javascript'
+    return route.fulfill({ contentType: `${type}; charset=utf-8`, body })
+  })
+})
+
+/**
+ * Step 24c's screens, shot where `CF_LEADS_24C_SHOTS` names a folder, wide and narrow: a project's
+ * copies in Project settings, a row opened and one Remove is off for; Remove asked, and what it
+ * left; the build folders refused; Changes of a task and of a landed feature whole; and what a
+ * deleted project left. With `CF_LEADS_24C_BEFORE`, the same places on the page before them.
+ */
+test('LEAD-38 the screens of copies, Remove, build folders, Changes and a deleted project, shot', async ({
+  page,
+}) => {
+  const folder = process.env.CF_LEADS_24C_SHOTS ?? null
+  test.skip(folder === null, 'shots are taken only where CF_LEADS_24C_SHOTS names a folder')
+  test.setTimeout(180_000)
+  const before = BEFORE_24C !== null
+  const shot = async (target, name) => {
+    mkdirSync(folder, { recursive: true })
+    await page.waitForTimeout(250)
+    await target.screenshot({ path: join(folder, `${before ? 'before' : 'after'}-${name}.png`) })
+  }
+  const looks = {
+    32: {
+      removable: false,
+      windows: ['lead-1'],
+      uncommitted: { count: 2, first: ['src/cart.js', 'src/cart.test.js'] },
+      because: [
+        { kind: 'copy-in-use', words: "T-12 is at work in T-9's copy: remove it once T-12 is finished" },
+        { kind: 'window-open', words: "@lead-1 has a window open in T-9's copy: end its session, then remove it" },
+      ],
+    },
+    31: {
+      carriedGoes: 2,
+      ignored: { count: 3, first: ['node_modules/', 'dist/', '.cache/'] },
+      flagged: { count: 1, first: ['config/local.json'] },
+      target: { name: 'main' },
+      notIn: 3,
+    },
+    33: { target: { name: 'cf/T-9', task: 9 }, notIn: 0 },
+  }
+  for (const [width, height, size] of [
+    [1440, 900, 'wide'],
+    [700, 900, 'narrow'],
+  ]) {
+    // Project settings, at its end: the Copies section, a row opened, and one Remove is off for.
+    await page.setViewportSize({ width, height })
+    const data = copiesModel()
+    data.looks = looks
+    data.removals = {
+      31: { left: { count: 2, first: ['node_modules/.bin/esbuild', 'logs/run.log'], holders: [4242] } },
+    }
+    await open(page, data)
+    await page.getByRole('button', { name: 'Project settings' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Project settings' })
+    await expect(dialog).toBeVisible()
+    const section = copiesSection(dialog)
+    if (before) {
+      await dialog.locator('.dialog-actions').last().scrollIntoViewIfNeeded()
+      await shot(page, `${size}-settings-end`)
+    } else {
+      await copyRow(section, 32).locator('.copy-open').click()
+      await expect(copyRow(section, 32).locator('.copy-because')).toBeVisible()
+      await copyRow(section, 33).locator('.copy-open').click()
+      await expect(copyRow(section, 33).locator('.copy-facts')).toBeVisible()
+      await section.scrollIntoViewIfNeeded()
+      await section.locator('.copies-bar').evaluate((bar) => bar.scrollIntoView({ block: 'start' }))
+      await shot(page, `${size}-settings-copies`)
+      await section.locator('.build-folders').evaluate((block) => block.scrollIntoView({ block: 'end' }))
+      await section.getByLabel('Folders inside the project, one a line').fill('node_modules\ntarget\ncon')
+      await section.getByRole('button', { name: 'Save build folders' }).click()
+      await expect(section.locator('.build-folders-hint')).toBeVisible()
+      await shot(page, `${size}-build-folders-refused`)
+      // Remove: what goes and what stays, then what it left.
+      await copyRow(section, 31).getByRole('button', { name: "Remove T-4's copy…" }).click()
+      const remove = page.getByRole('dialog', { name: "Remove T-4's copy?" })
+      await expect(remove.locator('.copy-goes')).toBeVisible()
+      await shot(page, `${size}-remove-asks`)
+      await hold(page, 'copy.remove')
+      await remove.getByRole('button', { name: 'Remove copy' }).click()
+      await expect(remove.locator('.copy-remove-running')).toBeVisible()
+      await shot(remove, `${size}-remove-running`)
+      await letGo(page, 'copy.remove')
+      await expect(remove.locator('.copy-outcome')).toBeVisible()
+      await shot(page, `${size}-remove-left`)
+      await remove.getByRole('button', { name: 'Close' }).click()
+    }
+    // Changes of T-2, its parser's diff read to its end.
+    await open(page, changesModel())
+    await page.locator('button.card[data-task="2"]').click()
+    const drawer = page.getByRole('complementary', { name: 'Task T-2' })
+    await expect(drawer).toBeVisible()
+    if (before) {
+      await shot(page, `${size}-task-drawer`)
+    } else {
+      await drawer.getByRole('button', { name: 'Changes: what T-2 changed' }).click()
+      const viewer = changesDialog(page)
+      await viewer.getByRole('button', { name: 'Show more files (2 of 5 shown)' }).click()
+      await viewer.getByRole('button', { name: 'Show more files (4 of 5 shown)' }).click()
+      await viewer.locator('.changes-file').nth(3).click()
+      await viewer.getByRole('button', { name: 'Show the next part' }).click()
+      await expect(viewer.locator('.changes-cut')).toBeVisible()
+      await shot(page, `${size}-changes`)
+    }
+    // A landed feature's whole change, its copy removed; and the landing held at the gate.
+    const feature = leadsModel()
+    feature.tasks['1:9'].feature.copy.madeAt = at(60)
+    feature.tasks['1:9'].feature.copy.task = 9
+    feature.boards[1].project.gate = true
+    feature.boards[1].gated = [
+      {
+        id: 70,
+        kind: 'note',
+        reason: 'landing',
+        state: 'gated',
+        sender: 'lead-1',
+        recipient: 'chief',
+        taskNumber: 9,
+        body: 'Land T-9 on main: the cart and the payment page.',
+        questions: null,
+        choices: null,
+        createdAt: at(2),
+      },
+    ]
+    feature.changes = {
+      '1:9': {
+        against: { kind: 'target', name: 'main', base: commitOf(4), head: commitOf(4) },
+        files: [],
+      },
+      '1:9:whole': {
+        against: { kind: 'before-landing', name: 'main', base: commitOf(5), head: commitOf(6), tree: 'gone' },
+        files: [
+          { path: 'checkout/cart.js', status: 'modified', added: 30, removed: 8 },
+          { path: 'checkout/pay.js', status: 'added', added: 112, removed: 0 },
+          { path: 'checkout/legacy-cart.js', status: 'deleted', added: 0, removed: 64 },
+        ],
+        diffs: {
+          'checkout/cart.js': {
+            parts: [
+              'diff --git a/checkout/cart.js b/checkout/cart.js\n--- a/checkout/cart.js\n+++ b/checkout/cart.js\n@@ -4,6 +4,8 @@ import { total } from "./sum.js"\n export function cart(items) {\n-  return items\n+  const lines = items.filter(Boolean)\n+  return { lines, total: total(lines) }\n }\n',
+            ],
+          },
+        },
+      },
+    }
+    await open(page, feature)
+    const strip = page.getByRole('region', { name: 'For you' }).locator('[data-message="70"]')
+    await expect(strip).toBeVisible()
+    if (before) {
+      await shot(strip, `${size}-held-landing`)
+    } else {
+      await shot(strip, `${size}-held-landing`)
+      await strip.getByRole('button', { name: 'Changes: what T-9 would land' }).click()
+      const viewer = changesDialog(page)
+      await expect(viewer.locator('.changes-empty')).toBeVisible()
+      await shot(page, `${size}-feature-nothing-new`)
+      await viewer.getByRole('button', { name: 'Show the whole feature' }).click()
+      await viewer.locator('.changes-file').first().click()
+      await expect(viewer.locator('.diff-row').first()).toBeVisible()
+      await shot(page, `${size}-feature-whole`)
+    }
+    // A deleted project, and what it left on disk.
+    const deleted = model()
+    deleted.deletedCopies = {
+      2: [
+        { task: 3, folder: '/Users/you/.consensflow/copies/2-f00d/T-3', branch: 'cf/T-3', base: commitOf(1), madeAt: at(80) },
+        { task: 7, folder: '/Users/you/.consensflow/copies/2-f00d/T-7', branch: 'cf/T-7', base: commitOf(1), madeAt: at(80) },
+        {
+          task: 8,
+          folder: '/Users/you/.consensflow/copies/2-f00d/T-8',
+          branch: 'cf/T-8',
+          base: commitOf(1),
+          madeAt: at(80),
+          removedAt: at(5),
+        },
+      ],
+    }
+    await open(page, deleted)
+    await page.getByRole('button', { name: 'Delete foundry' }).click()
+    await page.getByRole('dialog', { name: 'Delete foundry?' }).getByRole('button', { name: 'Delete for good' }).click()
+    await expect(page.locator('#status')).toContainText('foundry is deleted')
+    await shot(page, `${size}-project-deleted`)
+  }
 })
