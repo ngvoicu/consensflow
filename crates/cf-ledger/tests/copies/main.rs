@@ -11,6 +11,7 @@ mod migration;
 mod needs;
 mod of;
 mod ops;
+mod remove;
 mod rows;
 mod sessions;
 mod views;

@@ -34,6 +34,7 @@ mod board;
 mod body;
 mod chief;
 mod computer_use;
+mod copies;
 mod engine;
 mod history;
 mod leads;

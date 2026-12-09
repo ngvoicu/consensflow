@@ -489,6 +489,12 @@ impl Ledger {
         &self.store
     }
 
+    /// The store, written by a unit test of the crate's own functions.
+    #[cfg(test)]
+    pub(crate) fn store_for_tests_mut(&mut self) -> &mut crate::store::Store {
+        &mut self.store
+    }
+
     /// The SQLite connection itself: what a test counts the pages and steps a
     /// read takes by, and writes rows by in bulk.
     pub fn sqlite(&self) -> &rusqlite::Connection {

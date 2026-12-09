@@ -25,7 +25,7 @@ const TABLES: [&str; 7] = [
 ];
 
 /// File (from the repository's root), function, statement with its words in single spaces.
-const ALLOWED: [(&str, &str, &str); 21] = [
+const ALLOWED: [(&str, &str, &str); 26] = [
     (
         "crates/cf-ledger/src/copies.rs",
         "copy_made",
@@ -107,6 +107,33 @@ const ALLOWED: [(&str, &str, &str); 21] = [
         "crates/cf-ledger/src/copies/land.rs",
         "looked",
         "UPDATE feature SET looked_head = ?, looked_target = ?, looked_branch = ?, looked_at = ? WHERE task_id = ?",
+    ),
+    // Step 24a: the person's Remove, its mark set by one write and cleared by its every end,
+    // the row marked removed, and a cancelled copy's build folders marked and freed once.
+    (
+        "crates/cf-ledger/src/copies/remove.rs",
+        "begin_remove",
+        "UPDATE copy SET busy = 'remove', busy_task = ?, busy_result = NULL, busy_by = ?, busy_since = ? WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/remove.rs",
+        "build_freed",
+        "UPDATE copy SET free_build = 0 WHERE id = ?",
+    ),
+    (
+        "crates/cf-ledger/src/copies/remove.rs",
+        "clear",
+        "UPDATE copy SET busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'remove'",
+    ),
+    (
+        "crates/cf-ledger/src/copies/remove.rs",
+        "mark_build_to_free",
+        "UPDATE copy SET free_build = 1 WHERE id = ? AND made_at IS NOT NULL AND removed_at IS NULL",
+    ),
+    (
+        "crates/cf-ledger/src/copies/remove.rs",
+        "removed",
+        "UPDATE copy SET removed_at = ?, free_build = 0, busy = NULL, busy_task = NULL, busy_result = NULL, busy_by = NULL, busy_since = NULL WHERE id = ? AND busy = 'remove'",
     ),
     (
         "crates/cf-ledger/src/features.rs",

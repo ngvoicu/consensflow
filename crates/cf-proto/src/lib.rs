@@ -10,6 +10,7 @@ pub mod bridge;
 pub mod carried;
 pub mod cf_word;
 pub mod codex;
+pub mod copies;
 pub mod hold;
 pub mod ledger;
 pub mod models;

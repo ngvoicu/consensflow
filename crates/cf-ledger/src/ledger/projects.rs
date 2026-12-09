@@ -130,6 +130,16 @@ impl Ledger {
         projects::set_prompt_suggestion(&mut self.store, id, on)
     }
 
+    /// The person names the project's build folders, all at once (`project.build_folders`):
+    /// each a path inside the project, freed in a cancelled task's copy.
+    pub fn set_build_folders(
+        &mut self,
+        id: i64,
+        folders: &[String],
+    ) -> Result<ProjectView, LedgerError> {
+        projects::set_build_folders(&mut self.store, id, folders)
+    }
+
     /// The person's choice to have the chief work itself in this project.
     pub fn set_own_hands(&mut self, id: i64, on: bool) -> Result<ProjectView, LedgerError> {
         projects::set_own_hands(&mut self.store, id, on)

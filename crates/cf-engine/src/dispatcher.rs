@@ -475,7 +475,7 @@ impl Dispatcher {
 
     /// Sessions whose windows or operations are still in flight, across all records.
     /// A settling exit may exclude only its own exit guard, never another generation.
-    fn retirement_protected(
+    pub(crate) fn retirement_protected(
         &self,
         settling: Option<&Rc<Record>>,
     ) -> std::collections::HashSet<i64> {
@@ -1118,6 +1118,7 @@ impl Dispatcher {
             self.forget_retired(&retired);
             self.changed();
         }
+        self.free_builds_due().await?;
         let listed = self.seams.ledger.borrow().projects()?;
         let mut projects = Vec::with_capacity(listed.len());
         for project in listed {

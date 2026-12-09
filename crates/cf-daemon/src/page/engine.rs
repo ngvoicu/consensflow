@@ -29,6 +29,7 @@ use cf_ledger::{
     DeletedProject, Handover, MessageView, NewChief, NewLead, NewMember, NewProject,
     ParticipantView, ProjectView, Removed, RemovedMember, TaskReleased,
 };
+use cf_proto::copies::{CopyLook, CopyRemoved};
 use serde_json::{json, Map, Value};
 
 /// The engine, as the page's operations use it.
@@ -278,6 +279,13 @@ pub trait Engine {
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
     /// A lane of the member says it only then, as it says an ignored stop.
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String>;
+
+    /// What git says of a kept copy now, and whether Remove would take it (`copy.look`):
+    /// read, never written, with no turn of the project.
+    fn copy_look(&self, project: i64, copy: i64) -> Work<'_, Result<CopyLook, EngineError>>;
+
+    /// The person removes a kept copy (`copy.remove`): its folder goes, its branch stays.
+    fn copy_remove(&self, project: i64, copy: i64) -> Work<'_, Result<CopyRemoved, EngineError>>;
 }
 
 /// An activity as Node's dispatcher wrote its object: `{state}`, `{state,
@@ -555,6 +563,14 @@ impl Engine for Rc<Dispatcher> {
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {
         Dispatcher::model_busy_until(self, member)
+    }
+
+    fn copy_look(&self, project: i64, copy: i64) -> Work<'_, Result<CopyLook, EngineError>> {
+        Box::pin(Dispatcher::copy_look(self, project, copy))
+    }
+
+    fn copy_remove(&self, project: i64, copy: i64) -> Work<'_, Result<CopyRemoved, EngineError>> {
+        Box::pin(Dispatcher::copy_remove(self, project, copy))
     }
 }
 

@@ -1024,6 +1024,9 @@ pub(crate) fn cancel_task(
         let held = crate::features::any_brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
+        // Its copy's build folders, and a feature's own copy's, are freed once no window of it
+        // is open: marked only where the project names a build folder (D1a decision 44).
+        crate::copies::remove::mark_builds_of(store, project_id, &asked)?;
         // A requester that was removed is told nothing: whoever its removal handed the rest to
         // is (a feature the removed chief handed stays the lead's, and the person cancels it).
         let requester = requester_now(store, task)?;

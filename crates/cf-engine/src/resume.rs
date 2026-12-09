@@ -292,6 +292,12 @@ impl Dispatcher {
                 .log
                 .warn(&format!("a stopped accept could not be told: {failed}"));
         }
+        // A Remove a stop cut short is settled once (leads step 24a, D7).
+        if let Err(failed) = self.settle_stopped_removes().await {
+            self.seams
+                .log
+                .warn(&format!("a stopped removal could not be settled: {failed}"));
+        }
         settled
     }
 

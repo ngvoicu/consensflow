@@ -5,12 +5,15 @@
 //! runs git for a session that has no copy, which opens in the project's folder as before.
 
 mod accept;
+mod build;
 mod carry;
 mod feature;
+mod kept;
 mod land;
 mod make;
 mod paths;
 mod reflog;
+mod remove;
 
 pub use land::LandAnswer;
 
@@ -155,10 +158,12 @@ impl From<cf_ledger::LedgerError> for Unready {
     }
 }
 
-/// The turns the makings of one project take (D1a decision 34).
+/// The turns the makings of one project take (D1a decision 34), and the copies whose build
+/// folders are being freed.
 #[derive(Default)]
 pub(crate) struct CopiesState {
     turns: RefCell<HashMap<i64, Rc<Mutex<()>>>>,
+    freeing: RefCell<std::collections::HashSet<i64>>,
 }
 
 impl CopiesState {

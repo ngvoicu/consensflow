@@ -540,6 +540,22 @@ impl Engine for Standin {
         ));
         Box::pin(async move { Err(refusal) })
     }
+
+    fn copy_look(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> Work<'_, Result<cf_proto::copies::CopyLook, EngineError>> {
+        unreachable!("A kept copy is not part of the recorded page traces")
+    }
+
+    fn copy_remove(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> Work<'_, Result<cf_proto::copies::CopyRemoved, EngineError>> {
+        unreachable!("A kept copy is not part of the recorded page traces")
+    }
 }
 
 impl Standin {

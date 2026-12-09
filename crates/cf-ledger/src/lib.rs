@@ -70,8 +70,9 @@ pub use conversations::{
     HISTORY_SCAN_BYTES, ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
 pub use copies::{
-    AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Landed,
-    LandingAttempt, LandingPlan, Look, Named, Seen, ToLook, LANDING,
+    AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Freed,
+    Kept, Landed, LandingAttempt, LandingPlan, Look, Named, RemovePlan, RemovedCopy, Seen,
+    StoppedRemove, ToLook, KEPT_PAGE, LANDING,
 };
 pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use handover::{SummaryOf, SummaryState};
@@ -94,10 +95,10 @@ pub use messages::{
 pub use model::LedgerError;
 pub use page_reads::PAGE_BYTES;
 pub use projects::{
-    launch_size, parse_advisor_tool, parse_compaction, parse_description, parse_name,
-    parse_own_hands, parse_prompt_suggestion, parse_staff_rules, works_with_own_hands, NewChief,
-    NewMember, NewProject, COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN,
-    STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
+    launch_size, parse_advisor_tool, parse_build_folders, parse_compaction, parse_description,
+    parse_name, parse_own_hands, parse_prompt_suggestion, parse_staff_rules, works_with_own_hands,
+    NewChief, NewMember, NewProject, BUILD_FOLDERS_MOST, COMPACTION_DEFAULT, COMPACTION_MAX,
+    COMPACTION_MIN, STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
 };
 pub use queue::{OVER, SHOWN};
 pub use removal::{Handover, Leaving, Removed};

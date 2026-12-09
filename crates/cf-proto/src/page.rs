@@ -17,6 +17,8 @@ pub fn request_deadline_ms(operation: &str) -> Option<u64> {
         | "backup.add" | "backup.change" | "lead.add" | "chief.add" | "lead.switch" => {
             Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
         }
+        "copy.remove" => Some(crate::copies::COPY_REMOVE_DEADLINE_MS),
+        "copy.look" => Some(crate::copies::COPY_READ_DEADLINE_MS),
         _ => None,
     }
 }
@@ -161,12 +163,21 @@ pub enum PageOperation {
     /// The person runs a lead on another harness, model or effort (leads step 11d): it starts
     /// afresh, keeping its participant, with one note of where its work is.
     LeadSwitch,
+    /// A project's kept copies, for Project settings (leads step 24a): read from the ledger, no
+    /// git, never written.
+    CopiesList,
+    /// What git says of one kept copy, and whether Remove would take it: read and never written.
+    CopyLook,
+    /// The person removes a kept copy: its folder goes, its branch stays.
+    CopyRemove,
+    /// The person names the project's build folders, freed in a cancelled task's copy.
+    ProjectBuildFolders,
 }
 
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 68] = [
+    pub const ALL: [PageOperation; 72] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -235,6 +246,10 @@ impl PageOperation {
         Self::CoordinatorLeaving,
         Self::CoordinatorRemove,
         Self::LeadSwitch,
+        Self::CopiesList,
+        Self::CopyLook,
+        Self::CopyRemove,
+        Self::ProjectBuildFolders,
     ];
 
     /// The name the page, the app and the bridge say it by (`project.open`).
@@ -308,6 +323,10 @@ impl PageOperation {
             Self::CoordinatorLeaving => "coordinator.leaving",
             Self::CoordinatorRemove => "coordinator.remove",
             Self::LeadSwitch => "lead.switch",
+            Self::CopiesList => "copies.list",
+            Self::CopyLook => "copy.look",
+            Self::CopyRemove => "copy.remove",
+            Self::ProjectBuildFolders => "project.build_folders",
         }
     }
 
@@ -345,6 +364,8 @@ impl PageOperation {
                 | Self::ModelsGet
                 | Self::CopiesBecause
                 | Self::CoordinatorLeaving
+                | Self::CopiesList
+                | Self::CopyLook
         )
     }
 }
@@ -407,6 +428,16 @@ mod tests {
     }
 
     #[test]
+    fn a_copys_removal_and_its_reads_have_the_time_git_takes() {
+        // Git's ten minutes for a change and a minute of reads; a read's thirty seconds, four
+        // times over.
+        assert_eq!(request_deadline_ms("copy.remove"), Some(660_000));
+        assert_eq!(request_deadline_ms("copy.look"), Some(120_000));
+        assert_eq!(request_deadline_ms("copies.list"), None);
+        assert_eq!(request_deadline_ms("project.build_folders"), None);
+    }
+
+    #[test]
     fn the_operations_are_the_ones_the_app_forwards() {
         let source = include_str!("../../../app/src-tauri/src/commands.rs");
         let list = source
@@ -416,7 +447,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 68);
+        assert_eq!(named.len(), 72);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -472,7 +503,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 40] = [
+        const ADDED: [&str; 44] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -513,6 +544,10 @@ mod tests {
             "coordinator.leaving",
             "coordinator.remove",
             "lead.switch",
+            "copies.list",
+            "copy.look",
+            "copy.remove",
+            "project.build_folders",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
         assert_eq!(listed[..RECORDED.len()], RECORDED);
@@ -549,6 +584,8 @@ mod tests {
                 "models.get",
                 "copies.because",
                 "coordinator.leaving",
+                "copies.list",
+                "copy.look",
             ]
         );
     }
