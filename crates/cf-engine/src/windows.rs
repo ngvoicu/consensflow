@@ -1127,7 +1127,7 @@ impl Dispatcher {
                     // the kill. Wait only long enough to say whether it was refused.
                     self.seams.credentials.revoke(&token);
                     self.seams.launch_files.forget(&launch_id);
-                    self.end_abandoned_within(record).await?;
+                    self.end_abandoned_within(record, project.id).await?;
                     if self.launch_over(
                         record,
                         participant,
@@ -2387,18 +2387,29 @@ impl Dispatcher {
         Ok(false)
     }
 
-    /// A failed project Resume must not wait forever for a host's kill answer.
-    /// The kill stays in progress after the bound; `abandoned` keeps the next
-    /// window out until the host says this one is gone.
-    async fn end_abandoned_within(self: &Rc<Self>, record: &Rc<Record>) -> Result<(), EngineError> {
+    /// A failed project Resume must not wait forever for a host's kill answer, nor hold
+    /// up the human's Close of `project`: the wait ends at its bound, or as soon as a
+    /// Close of the project is under way, which waits for the participant's hold this
+    /// launch keeps (T-2690). The kill stays in progress after either; `abandoned` keeps
+    /// the next window out until the host says this one is gone, and its answer, however
+    /// late, marks only the window it was asked for (`end_abandoned`).
+    async fn end_abandoned_within(
+        self: &Rc<Self>,
+        record: &Rc<Record>,
+        project: i64,
+    ) -> Result<(), EngineError> {
         let (this, held) = (Rc::clone(self), Rc::clone(record));
         let ending = begin(&*self.seams.spawn, async move {
             this.end_abandoned(&held).await
         })
         .await;
-        match select(ending, self.seams.time.sleep(KILL_ANSWER_WAIT)).await {
+        let bound = select(
+            Box::pin(self.seams.time.sleep(KILL_ANSWER_WAIT)),
+            Box::pin(self.closings.begun(project)),
+        );
+        match select(ending, bound).await {
             Either::Left((ended, _)) => ended.map(|_| ()),
-            Either::Right(((), ending)) => {
+            Either::Right((_, ending)) => {
                 let this = Rc::clone(self);
                 self.seams.spawn.spawn(Box::pin(async move {
                     if let Err(cause) = ending.await {
