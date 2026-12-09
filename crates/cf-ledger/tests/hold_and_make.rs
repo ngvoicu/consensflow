@@ -251,7 +251,7 @@ fn a_first_ledger_is_put_at_its_name_where_the_file_system_makes_no_links() {
 fn two_holds_at_the_same_moment_leave_one_holder() {
     use std::sync::{Arc, Barrier};
     let home = tempfile::tempdir().expect("a home");
-    for round in 0..60 {
+    for round in 0..100 {
         let file = home.path().join(format!("consensflow-{round}.db"));
         make_ledger(&file).expect("made");
         let barrier = Arc::new(Barrier::new(2));

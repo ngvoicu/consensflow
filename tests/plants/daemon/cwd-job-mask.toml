@@ -1,7 +1,8 @@
 # The 3.0.7 high and medium batch of T-2689: a window refuses a folder that is not there
 # (CLN-31), the pane host's Windows read of a command line reads only inside its buffer, and a
 # busy model's reason takes the screen of a program's words before a note or the activity text
-# tells it. Each plant is a bug the test it names was written for.
+# tells it, and two starts that hold one ledger at the same moment leave one holder. Each plant
+# is a bug the test it names was written for.
 #
 # Every name holds `cwd-job-mask`, so `cargo xtask plants daemon cwd-job-mask` runs them all.
 
@@ -64,3 +65,12 @@ runs = ["cwd-job-mask-busy-engine"]
 file = "crates/cf-engine/src/scheduler.rs"
 find = "            \"model busy, tried again at {until}: {}\",\n            crate::shown::busy_reason(because)\n"
 replace = "            \"model busy, tried again at {until}: {}\",\n            because\n"
+
+[[plant]]
+name = "cwd-job-mask: a start that is refused the ledger's lock does not try again"
+meant = "two_holds_at_the_same_moment_leave_one_holder"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "hold_and_make", "two_holds_at_the_same_moment_leave_one_holder"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/ledger.rs"
+find = "    again_while_locked(|| hold_once(file))\n"
+replace = "    hold_once(file)\n"
