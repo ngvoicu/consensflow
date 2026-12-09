@@ -150,8 +150,8 @@ runs = ["page-copies"]
 file = "crates/cf-proto/src/page.rs"
 find = '''                | Self::CopiesList
                 | Self::CopyLook
-        )'''
-replace = "        )"
+                | Self::ChangesList'''
+replace = "                | Self::ChangesList"
 
 [[plant]]
 name = "leads remove: the search for links passes a link or a junction by"
