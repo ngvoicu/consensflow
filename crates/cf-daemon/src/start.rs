@@ -229,7 +229,7 @@ pub async fn start(env: Env, options: Options) -> Result<Daemon, StartError> {
     // The home, and the files in it: every event and every change of a window
     // goes to events.jsonl as it happens, and what is worth knowing afterwards
     // to daemon.log, the start first.
-    let home = config_root(&env).ok_or(StartError::NoHome)?;
+    let (env, home) = whole_home(env)?;
     // The home is judged before anything is written in it: used (a witness is there), unused,
     // or unknown (a look failed, and no witness was found). A used home whose ledger is
     // missing, empty, a link to nothing or no file is not a first use: it is refused in the
@@ -311,6 +311,28 @@ pub async fn start(env: Env, options: Options) -> Result<Daemon, StartError> {
 /// What the start knows of the ledger it is about to open: how it says its first line.
 struct Opening {
     announce: Rc<dyn Fn(bool)>,
+}
+
+/// The home `env` names, made whole once, here, against the daemon's own folder, and `env` with
+/// `CONSENSFLOW_HOME` naming it so where it was relative: everything the daemon gives on
+/// (every adapter, which reads the home from the environment, and every window, which starts
+/// in its project's folder) names the daemon's home and no other place (the issue
+/// `a-relative-consensflow-home-reaches-windows-as-relative-paths`). Nothing is made: a home
+/// that is not there yet is made whole all the same. A home that is whole already leaves `env`
+/// as it was.
+fn whole_home(env: Env) -> Result<(Env, PathBuf), StartError> {
+    let home = config_root(&env).ok_or(StartError::NoHome)?;
+    if home.is_absolute() {
+        return Ok((env, home));
+    }
+    let whole = std::path::absolute(&home).map_err(|failed| {
+        StartError::System(format!(
+            "the home {} could not be made whole: {failed}",
+            home.display()
+        ))
+    })?;
+    let env = env.with_var("CONSENSFLOW_HOME", &whole.to_string_lossy());
+    Ok((env, whole))
 }
 
 /// The rest of the start, in Node's order, from the ledger on.

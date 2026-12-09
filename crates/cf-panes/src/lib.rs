@@ -22,6 +22,8 @@ mod alerts;
 pub mod arbiter;
 mod background;
 #[cfg(any(windows, test))]
+mod counted;
+#[cfg(any(windows, test))]
 mod cygwin;
 pub mod ended;
 pub mod headless;

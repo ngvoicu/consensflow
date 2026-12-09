@@ -1,0 +1,66 @@
+# The 3.0.7 high and medium batch of T-2689: a window refuses a folder that is not there
+# (CLN-31), the pane host's Windows read of a command line reads only inside its buffer, and a
+# busy model's reason takes the screen of a program's words before a note or the activity text
+# tells it. Each plant is a bug the test it names was written for.
+#
+# Every name holds `cwd-job-mask`, so `cargo xtask plants daemon cwd-job-mask` runs them all.
+
+[run]
+cwd-job-mask-folder = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "pty::tests::a_folder_that_is_not_there_is_refused_before_any_program_starts"]
+cwd-job-mask-counted = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "counted::tests::"]
+cwd-job-mask-busy = ["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "shown::quotable::tests::a_busy_reason"]
+cwd-job-mask-busy-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "base_equal::"]
+
+[[plant]]
+name = "cwd-job-mask: a window opens in a folder that is not there"
+meant = "pty::tests::a_folder_that_is_not_there_is_refused_before_any_program_starts"
+runs = ["cwd-job-mask-folder"]
+[[plant.edit]]
+file = "crates/cf-panes/src/pty/spawn.rs"
+find = "        if !cwd.is_dir() {\n"
+replace = "        if !cwd.exists() {\n"
+
+[[plant]]
+name = "cwd-job-mask: a command line's text is read past its buffer's end"
+meant = "counted::tests::a_text_that_is_not_whole_inside_the_buffer_is_none"
+runs = ["cwd-job-mask-counted"]
+[[plant.edit]]
+file = "crates/cf-panes/src/counted.rs"
+find = "    if start < header || !start.is_multiple_of(UNIT) || end > buffer_bytes {\n"
+replace = "    if start < header || !start.is_multiple_of(UNIT) {\n"
+
+[[plant]]
+name = "cwd-job-mask: a command line's text is read from an odd length"
+meant = "counted::tests::a_text_that_is_not_whole_inside_the_buffer_is_none"
+runs = ["cwd-job-mask-counted"]
+[[plant.edit]]
+file = "crates/cf-panes/src/counted.rs"
+find = "    if text == 0 || !length.is_multiple_of(UNIT) {\n"
+replace = "    if text == 0 {\n"
+
+[[plant]]
+name = "cwd-job-mask: a busy reason is only masked"
+meant = "shown::quotable::tests::a_busy_reason_that_may_hold_a_credential_is_withheld"
+runs = ["cwd-job-mask-busy"]
+[[plant.edit]]
+file = "crates/cf-engine/src/shown/quotable.rs"
+find = "    let may_hold = may_hold_a_credential(&lines) || mask(because).count > 0;\n"
+replace = "    let may_hold = mask(because).count > 0;\n"
+
+[[plant]]
+name = "cwd-job-mask: a busy hold's note tells the harness's words unscreened"
+meant = "base_equal::a_busy_hold_tells_none_of_a_credential_in_its_harnesss_words"
+runs = ["cwd-job-mask-busy-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = "                let because = crate::shown::busy_reason(because);\n"
+replace = "                let because = because.to_owned();\n"
+
+[[plant]]
+name = "cwd-job-mask: a busy member's activity tells the harness's words unscreened"
+meant = "base_equal::a_busy_hold_tells_none_of_a_credential_in_its_harnesss_words"
+runs = ["cwd-job-mask-busy-engine"]
+[[plant.edit]]
+file = "crates/cf-engine/src/scheduler.rs"
+find = "            \"model busy, tried again at {until}: {}\",\n            crate::shown::busy_reason(because)\n"
+replace = "            \"model busy, tried again at {until}: {}\",\n            because\n"

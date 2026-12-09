@@ -94,6 +94,16 @@ thread_local! {
         const { DeferredTestFileReleases(std::cell::RefCell::new(Vec::new())) };
 }
 
+/// How long a start waits for the ledger's lock before it is refused as `ledger-locked`.
+/// SQLite's own default waits five seconds; Node waited for none, and neither did this until
+/// two starts at the same moment were both refused (the issue
+/// `two-first-starts-at-once-on-a-new-home-can-both-be-refused`): the look of one at the pages
+/// takes a shared lock for a moment, which refused the other's exclusive one, while the
+/// other's pending lock refused its own. With a wait the one that asked second takes its
+/// turn: it finds the lock held for good by the first, and is refused once the wait is over.
+/// A ledger another daemon holds is refused after it, a second instance never sooner.
+const HOLD_WAIT: Duration = Duration::from_millis(250);
+
 /// Opens the ledger at `file`, made or brought to this build's schema: the
 /// one instance that holds it. Another holder refuses it (`ledger-locked`),
 /// as does a file that is no ledger (`ledger-unreadable`) and one a newer
@@ -150,9 +160,8 @@ pub fn hold_ledger(file: &Path) -> Result<Held, LedgerError> {
     let mut flags = rusqlite::OpenFlags::default();
     flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
     let db = Connection::open_with_flags(file, flags)?;
-    // SQLite's own default waits five seconds for a lock: a second instance
-    // is refused at once instead. Node set both of these when it opened.
-    db.busy_timeout(Duration::ZERO)?;
+    // The lock is taken with a short wait ([`HOLD_WAIT`]), and nothing after it waits.
+    db.busy_timeout(HOLD_WAIT)?;
     let looked = (|| {
         let unreadable = |what: &str| {
             Err(LedgerError::refused_with(
@@ -172,6 +181,7 @@ pub fn hold_ledger(file: &Path) -> Result<Held, LedgerError> {
         // here is what makes this connection the only one. A transaction that changes
         // nothing writes nothing.
         db.execute_batch("BEGIN EXCLUSIVE; COMMIT")?;
+        db.busy_timeout(Duration::ZERO)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version < 1 {
             return unreadable("it has no schema version");
@@ -244,15 +254,15 @@ fn open_ledger_as(file: &Path, options: Options, create: bool) -> Result<Ledger,
         flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
     }
     let db = Connection::open_with_flags(file, flags)?;
-    // SQLite's own default waits five seconds for a lock: a second instance
-    // is refused at once instead. Node set both of these when it opened.
-    db.busy_timeout(Duration::ZERO)?;
+    // The lock is taken with a short wait ([`HOLD_WAIT`]), and nothing after it waits.
+    db.busy_timeout(HOLD_WAIT)?;
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     let held = (|| {
         db.execute_batch("PRAGMA locking_mode = EXCLUSIVE")?;
         // In exclusive mode the first write lock is kept until the connection
         // closes; taking it here is what makes this connection the only one.
-        db.execute_batch("BEGIN EXCLUSIVE; COMMIT")
+        db.execute_batch("BEGIN EXCLUSIVE; COMMIT")?;
+        db.busy_timeout(Duration::ZERO)
     })();
     if let Err(cause) = held {
         drop(db);

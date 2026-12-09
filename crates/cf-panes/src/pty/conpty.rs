@@ -617,7 +617,7 @@ fn spawn(command: &CommandBuilder, console: &Console, job: &JobObject) -> io::Re
     if let Some(asked) = command.get_cwd() {
         whole(asked, "folder")?;
     }
-    let folder = folder_of(command).map(|folder| wide(folder.as_os_str()));
+    let folder = folder_of(command)?.map(|folder| wide(folder.as_os_str()));
 
     let jobs = [job.handle()];
     let mut attributes = Attributes::new(2)?;
@@ -661,7 +661,11 @@ fn spawn(command: &CommandBuilder, console: &Console, job: &JobObject) -> io::Re
             format!(
                 "could not start `{}` in `{}` in its window's job: {error}",
                 Path::new(&program).display(),
-                folder_of(command).unwrap_or_default().display()
+                folder_of(command)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+                    .display()
             ),
         ));
     }
@@ -867,26 +871,34 @@ fn program_of(program: &OsStr, command: &CommandBuilder) -> OsString {
         .map_or_else(|| program.to_owned(), PathBuf::into_os_string)
 }
 
-/// The folder the program starts in: the command's where it is one, else the user's
-/// (`USERPROFILE`) where that is, else the host's own (none named). A relative one is
-/// taken from the host's.
-fn folder_of(command: &CommandBuilder) -> Option<PathBuf> {
-    let folder = command
-        .get_cwd()
-        .map(Path::new)
-        .filter(|folder| folder.is_dir())
-        .or_else(|| {
-            command
-                .get_env("USERPROFILE")
-                .map(Path::new)
-                .filter(|folder| folder.is_dir())
-        })?;
+/// The folder the program starts in: the command's, which must be one, else the user's
+/// (`USERPROFILE`) where that is one, else the host's own (none named). A relative one is taken
+/// from the host's. A folder asked for that is not there, or is no folder, is refused: the
+/// program is never started in the user's in its place (CLN-31).
+fn folder_of(command: &CommandBuilder) -> io::Result<Option<PathBuf>> {
+    let folder = match command.get_cwd().map(Path::new) {
+        Some(asked) if asked.is_dir() => asked,
+        Some(asked) => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the project's folder is not there: {}", asked.display()),
+            ))
+        }
+        None => match command
+            .get_env("USERPROFILE")
+            .map(Path::new)
+            .filter(|folder| folder.is_dir())
+        {
+            Some(user) => user,
+            None => return Ok(None),
+        },
+    };
     if folder.is_relative() {
         if let Ok(host) = std::env::current_dir() {
-            return Some(host.join(folder));
+            return Ok(Some(host.join(folder)));
         }
     }
-    Some(folder.to_path_buf())
+    Ok(Some(folder.to_path_buf()))
 }
 
 /// The command line: the program and each argument quoted as a program's C runtime

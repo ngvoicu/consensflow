@@ -12,6 +12,8 @@ pub enum PaneError {
     Updating,
     UpdateBlocked,
     ProgramNotAbsolute(PathBuf),
+    /// The folder the window was asked to start in is not there, or is no folder.
+    FolderNotThere(PathBuf),
     AlreadyOpen(PaneKey),
     NotFound(PaneKey),
     /// The daemon closed the window before its open reached the table.
@@ -81,6 +83,11 @@ impl fmt::Display for PaneError {
             Self::ProgramNotAbsolute(path) => {
                 write!(formatter, "argv[0] must be absolute: {}", path.display())
             }
+            Self::FolderNotThere(path) => write!(
+                formatter,
+                "the project's folder is not there: {}",
+                path.display()
+            ),
             Self::AlreadyOpen(key) => write!(
                 formatter,
                 "pane {} generation {} is already open",

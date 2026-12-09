@@ -588,3 +588,26 @@ async fn temp_fixture_releases_ledger_for_the_next_owner() {
         })
         .await;
 }
+
+/// A relative `CONSENSFLOW_HOME` is made whole once, at the start, against the daemon's own
+/// folder, and what the daemon gives on names it whole: the adapters read the home from the
+/// environment, and a window starts in its project's folder (the issue
+/// `a-relative-consensflow-home-reaches-windows-as-relative-paths`). A home that is whole, and
+/// one that is not there yet, are left as they are named; nothing is made.
+#[test]
+fn a_relative_home_is_made_whole_once_for_everything_the_daemon_gives_on() {
+    let here = std::env::current_dir().unwrap();
+    let relative = Path::new("not-made").join("cf-home");
+    let env = cf_base::env::Env::from_vars([("CONSENSFLOW_HOME", relative.as_os_str())]);
+    let (env, home) = whole_home(env).unwrap();
+    assert_eq!(home, here.join(&relative));
+    assert!(home.is_absolute(), "{}", home.display());
+    assert_eq!(cf_base::home::config_root(&env), Some(home.clone()));
+    assert!(!here.join("not-made").exists(), "nothing is made");
+
+    let whole = here.join("elsewhere");
+    let env = cf_base::env::Env::from_vars([("CONSENSFLOW_HOME", whole.as_os_str())]);
+    let (env, home) = whole_home(env).unwrap();
+    assert_eq!(home, whole);
+    assert_eq!(env.path("CONSENSFLOW_HOME"), Some(whole.as_path()));
+}

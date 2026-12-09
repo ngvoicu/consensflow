@@ -2073,3 +2073,42 @@ fn a_look_that_must_not_wait_leaves_a_held_pane_table() {
     assert!(!looked && begun.elapsed() < Duration::from_millis(500));
     drop(held);
 }
+
+/// A window asked to start in a folder that is not there (its project's folder moved, renamed or
+/// deleted, a drive not mounted), or in a file, is refused with the folder named, before any
+/// program starts, on every platform: never started in the user's home folder instead, where
+/// Windows took it (CLN-31, `a-windows-window-opens-in-the-home-folder-when-the-projects-folder-is-gone`).
+#[test]
+fn a_folder_that_is_not_there_is_refused_before_any_program_starts() {
+    let root = std::env::temp_dir().join(format!("cf-panes-cwd-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let gone = root.join("gone");
+    let file = root.join("a-file");
+    std::fs::write(&file, b"").unwrap();
+    let argv: Vec<String> = if cfg!(windows) {
+        ["C:\\Windows\\System32\\cmd.exe", "/c", "exit 0"]
+    } else {
+        ["/bin/sh", "-c", "exit 0"]
+    }
+    .iter()
+    .map(|word| (*word).to_owned())
+    .collect();
+    for folder in [&gone, &file] {
+        let table = PaneTable::new();
+        let opened = table.open(folder, &argv, &HashMap::new(), terminal_size(24, 80));
+        let said = match opened {
+            Ok(pane) => {
+                let _ = table.kill(&pane.key);
+                panic!("a window opened in {}", folder.display());
+            }
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            said,
+            format!("the project's folder is not there: {}", folder.display()),
+            "{}",
+            folder.display()
+        );
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

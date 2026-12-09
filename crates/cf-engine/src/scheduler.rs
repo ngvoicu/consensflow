@@ -138,7 +138,10 @@ pub(crate) fn out_words(until: &str, unwell: Option<Unwell<'_>>) -> String {
     match unwell {
         Some(Unwell::Account(because)) => format!("unavailable: {because}"),
         Some(Unwell::Moved(because)) => format!("moved: {because}"),
-        Some(Unwell::Busy(because)) => format!("model busy, tried again at {until}: {because}"),
+        Some(Unwell::Busy(because)) => format!(
+            "model busy, tried again at {until}: {}",
+            crate::shown::busy_reason(because)
+        ),
         None if moved_hold(until) => "model moved on its own".to_owned(),
         None if never(until) => "unavailable".to_owned(),
         None => format!("out of quota until {until}"),
@@ -1560,7 +1563,9 @@ impl Dispatcher {
                 continue;
             }
             if let Some(Unwell::Busy(because)) = unwell {
-                self.hold_busy(project, participant, owner, &task, until, because)?;
+                // The harness's words take the screen before a note or the board tells them.
+                let because = crate::shown::busy_reason(because);
+                self.hold_busy(project, participant, owner, &task, until, &because)?;
                 continue;
             }
             let again = match refused_at {

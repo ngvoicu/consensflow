@@ -125,5 +125,33 @@ fn said(program: &str) -> Option<String> {
     })
 }
 
+/// What stands in place of a busy model's reason that may hold a credential.
+pub(crate) const BUSY_WORDS_WITHHELD: &str =
+    "its harness's words withheld: they may hold a credential";
+
+/// The reason a harness gave of its busy model (`Quota::Busy`'s, T-1112) as the member's
+/// activity text and its requester's note tell it: as it was, or [`BUSY_WORDS_WITHHELD`] where
+/// anything in it may hold a credential. It is a provider's words a harness passed on, which can
+/// echo what the request carried, so it takes the screen of a program's words ([`said`]), whole
+/// and with no cut, and not the masker alone (the issue
+/// `a-busy-note-can-carry-a-short-token-or-a-split-url-password`): a labelled value too short
+/// for the masker (Pi's `issuer_token: …` in a 503's words) and a URL whose password went to
+/// the next line (Claude Code's reader joins an error's text blocks with a newline) are
+/// withheld (the screen looks at the lines joined with nothing too). What the masker finds is
+/// withheld as well, not masked, so that no part of a value is told beside a mask.
+pub fn busy_reason(because: &str) -> String {
+    let lines: Vec<&str> = because
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let may_hold = may_hold_a_credential(&lines) || mask(because).count > 0;
+    if may_hold {
+        BUSY_WORDS_WITHHELD.to_owned()
+    } else {
+        because.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests;
