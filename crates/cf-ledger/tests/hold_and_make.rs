@@ -241,3 +241,40 @@ fn a_first_ledger_is_put_at_its_name_where_the_file_system_makes_no_links() {
     assert!(again.exists());
     fs::remove_dir_all(&home).expect("removed");
 }
+
+/// Two starts that hold one ledger at the same moment (a new home's two first starts): one of
+/// them holds it, and the other is refused as `ledger-locked`, never both (the issue
+/// `two-first-starts-at-once-on-a-new-home-can-both-be-refused`). Each takes its lock with no
+/// wait, and a shared lock of one of them (its look at the pages) refused the other's exclusive
+/// one as the other's pending one refused its own: both were `ledger-locked`.
+#[test]
+fn two_holds_at_the_same_moment_leave_one_holder() {
+    use std::sync::{Arc, Barrier};
+    let home = tempfile::tempdir().expect("a home");
+    for round in 0..100 {
+        let file = home.path().join(format!("consensflow-{round}.db"));
+        make_ledger(&file).expect("made");
+        let barrier = Arc::new(Barrier::new(2));
+        let starts: Vec<_> = (0..2)
+            .map(|_| {
+                let (file, barrier) = (file.clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    hold_ledger(&file).map_err(|failed| failed.code().map(str::to_owned))
+                })
+            })
+            .collect();
+        let results: Vec<_> = starts
+            .into_iter()
+            .map(|start| start.join().expect("a start"))
+            .collect();
+        let held = results.iter().filter(|result| result.is_ok()).count();
+        let refusals: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+        assert_eq!(held, 1, "round {round}: {refusals:?}");
+        assert_eq!(
+            refusals,
+            [&Some("ledger-locked".to_owned())],
+            "round {round}"
+        );
+    }
+}

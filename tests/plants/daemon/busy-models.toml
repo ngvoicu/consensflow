@@ -214,7 +214,10 @@ runs = ["busy-models-engine"]
 [[plant.edit]]
 file = "crates/cf-engine/src/scheduler.rs"
 find = '''
-        Some(Unwell::Busy(because)) => format!("model busy, tried again at {until}: {because}"),
+        Some(Unwell::Busy(because)) => format!(
+            "model busy, tried again at {until}: {}",
+            crate::shown::busy_reason(because)
+        ),
 '''
 replace = '''
         Some(Unwell::Busy(_)) => format!("out of quota until {until}"),

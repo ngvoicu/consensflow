@@ -59,8 +59,8 @@ use cf_ledger::{MessageView, NewNote, ParticipantView, TaskThread, TaskView};
 
 use super::earlier_turns::with_earlier;
 use super::{
-    first_on_its_way, leftovers, lost_in_turn, pending_after_look, watching_of, with_leftovers,
-    with_lost, words_of,
+    first_on_its_way, has_words, leftovers, lost_in_turn, pending_after_look, watching_of,
+    with_leftovers, with_lost, words_of,
 };
 use crate::dispatcher::Dispatcher;
 use crate::image_facts::for_task;
@@ -239,6 +239,17 @@ impl Dispatcher {
         let run = answers_to_the_task(&items[start + 1..], &replacements)
             .and_then(|answers| answers.complete_run)
             .ok_or_else(none)?;
+        // A turn of tool calls alone wrote nothing: its placeholder is no result, and closes no
+        // question of the task (CLN-60). The task and its questions stay as they are.
+        if !has_words(&run) {
+            return Err(refused(
+                "no-words",
+                format!(
+                    "cannot finish T-{number}: @{} ended its last turn without writing anything, so there is no result to take; tell its window what to write (cf tell T-{number} \"…\"), or cancel it",
+                    participant.handle
+                ),
+            ));
+        }
         // Notes to the window about the task that have not reached it yet (told words, or
         // ConsensFlow's own) go in when it is next at rest, and the answer to them is the
         // result: finishing now would take an answer that came before them (Calliope's L1

@@ -16,14 +16,14 @@
 //! a peer such as a system service is many processes' alike, and a socket whose peer closed shows
 //! none).
 //!
-//! The bridge release (`v3.0.0-alpha.81`) is the one exception, and a narrow one ([`BRIDGE`]): it
-//! never made a descriptor close-on-exec, and a shipped release can't be changed. The new app can't
-//! close what it was left either (it can't tell what it was left from what it owns: a library may
-//! have opened a file before `main`, a launcher may hand a job handle that a close would end the
-//! app with), so an update from the bridge is let hold what the bridge is known to hand on, which
-//! is named in one place with why, and listed in the report. Anything else the new app holds that
-//! the bridge held at the same number is a fault, and an update from any later release is let hold
-//! nothing.
+//! The bridge release (`v3.0.0-alpha.81`) and 3.0.5 are the exceptions, and narrow ones
+//! ([`BRIDGE`], [`STABLE_305`]): neither ever made a descriptor close-on-exec, and a shipped
+//! release can't be changed. The new app can't close what it was left either (it can't tell what
+//! it was left from what it owns: a library may have opened a file before `main`, a launcher may
+//! hand a job handle that a close would end the app with), so an update from either is let hold
+//! what that release is known to hand on, which is named in one place with why, and listed in the
+//! report. Anything else the new app holds that the release held at the same number is a fault,
+//! and an update from any later release is let hold nothing.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -78,10 +78,27 @@ pub const BRIDGE: HandsOn = HandsOn {
     files: &["default.metallib", "PixelConverter.metallib"],
 };
 
+/// What 3.0.5 hands on. Measured on this Mac on 2026-12-09 (T-2697): in its update the new app
+/// held what the smoke left the installed app and, at the numbers 3.0.5 held them at (8 and 9),
+/// the two files of the system's Metal renderer the bridge hands on, and nothing else. It predates
+/// `cf_process::close_all_on_exec` (905bf91a6, first in 3.0.6-alpha.3), so it marks no
+/// descriptor, as the bridge marks none.
+pub const STABLE_305: HandsOn = HandsOn {
+    release: Release::Stable305,
+    why: "v3.0.5 predates the app's making every descriptor close-on-exec as it ends (3.0.6-alpha.3), \
+          so Tauri's restart hands the app it starts every descriptor 3.0.5 holds: what the smoke \
+          left it, and the two library files of the system's Metal renderer. A shipped release \
+          can't be changed, and the new app can't tell what it was left from what it owns, so it \
+          closes none",
+    files: &["default.metallib", "PixelConverter.metallib"],
+};
+
 /// What the update from `release` is let hold of the installed app's: none for a release that
 /// marks its descriptors close-on-exec as it ends.
 pub fn hands_on(release: Release) -> Option<&'static HandsOn> {
-    [&BRIDGE].into_iter().find(|each| each.release == release)
+    [&BRIDGE, &STABLE_305]
+        .into_iter()
+        .find(|each| each.release == release)
 }
 
 impl HandsOn {

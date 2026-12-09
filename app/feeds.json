@@ -3,7 +3,7 @@
   "paths": { "alpha": "alpha/latest.json", "stable": "stable/latest.json" },
   "bridge": {
     "alpha": { "version": "3.0.7-alpha.19" },
-    "stable": { "version": "3.0.6", "signed_sums": false }
+    "stable": { "version": "3.0.7" }
   },
   "old": {
     "update-alpha": { "channel": "alpha", "pin": "3.0.0-alpha.81" },

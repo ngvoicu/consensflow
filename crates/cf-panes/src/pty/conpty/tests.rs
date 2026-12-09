@@ -673,3 +673,24 @@ fn a_window_closed_with_its_reader_waiting_lets_the_reader_end_after_its_console
         "{closed:?}"
     );
 }
+
+/// The folder a program is started in is the one asked for, or the start is refused: one that
+/// is not there is never the user's in its place (CLN-31). The user's is taken only where no
+/// folder was asked for.
+#[test]
+fn a_folder_asked_for_that_is_not_there_is_never_the_users() {
+    let user = std::env::temp_dir();
+    let gone = user.join(format!("cf-conpty-gone-{}", std::process::id()));
+    let mut asked = portable_pty::CommandBuilder::new(system("cmd.exe"));
+    asked.env("USERPROFILE", &user);
+    asked.cwd(&gone);
+    let refused = super::folder_of(&asked).expect_err("a folder that is not there");
+    assert_eq!(refused.kind(), std::io::ErrorKind::NotFound);
+    assert!(
+        refused.to_string().contains(&gone.display().to_string()),
+        "{refused}"
+    );
+    let mut none_asked = portable_pty::CommandBuilder::new(system("cmd.exe"));
+    none_asked.env("USERPROFILE", &user);
+    assert_eq!(super::folder_of(&none_asked).unwrap(), Some(user));
+}

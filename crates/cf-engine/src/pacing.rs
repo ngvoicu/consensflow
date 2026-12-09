@@ -18,13 +18,17 @@
 //! - **The fallback.** A harness with no word of its own that its window is at rest
 //!   (`Window::idle_word`) is read at rest only by its record's turn ended, its screen
 //!   quiet and no key of the human's, each for the settle; its lane says so.
-//! - **What goes as before**, at the first look at rest: a launch's prelude (the role it
-//!   says first, and what that displaced: a handoff, a brief, the note that a turn was
-//!   cut) and an urgent row (the chief's `cf tell`). A launch's first message is handed
-//!   over by `hand_first`, which this does not gate.
-//! - **No settle** (0, the kit's) is no pacing: the gate asks the pane host nothing and
-//!   looks no second time, so every case keeps the calls it was written with; only the
-//!   rule that unknown is not rest holds.
+//! - **What is spared the settle**, and goes at the first look at rest: a launch's prelude
+//!   (the role it says first, and what that displaced: a handoff, a brief, the note that a
+//!   turn was cut) and an urgent row (the chief's `cf tell`). Spared the settle, never the
+//!   rest nor the fresh look before the paste: a window whose harness says it is at work
+//!   is given none of them (T-2690). A launch's first message is handed over by
+//!   `hand_first`, which takes a last look of its own (`first_still_at_rest`).
+//! - **No settle** (0, the kit's, and `CONSENSFLOW_SETTLE_MS=0`, which turns the pacing
+//!   off) is no pacing: the gate asks the pane host nothing and looks no second time, so
+//!   every case keeps the calls it was written with; only the rule that unknown is not rest
+//!   holds, and a launch's prelude still takes the fresh look (T-2690). Its
+//!   `delivery.begun` says no look, as no settle let it go.
 //!
 //! Limits. The settle shrinks the time in which a turn the window begins by itself (a
 //! woken agent, a human's Enter the record shows late) can meet a paste; it cannot end
@@ -126,6 +130,9 @@ pub(crate) struct Paced {
     /// clock so a window that prints and shows the same is seen as one (T-1083).
     output_quiet_ms: Option<i64>,
     fallback: bool,
+    /// Whether its `delivery.begun` says the look: not with no settle, which let it go on
+    /// no look of the pacing's own.
+    said: bool,
 }
 
 impl Paced {
@@ -294,22 +301,22 @@ impl Dispatcher {
     /// Whether the window has rested long enough for `message` to be typed into it
     /// now. What a launch put ahead of its queue and an urgent row go at its first
     /// rest; anything else waits for the settle, and for the human's keys to have
-    /// been quiet as long. A wait says why (`Pace::Wait`), which the step tells the
-    /// trace once a reason (T-842's P2).
+    /// been quiet as long. Every message that goes keeps what let it go, for the fresh
+    /// look before its paste ([`Dispatcher::still_at_rest`]). A wait says why
+    /// (`Pace::Wait`), which the step tells the trace once a reason (T-842's P2).
     pub(crate) async fn paced(
         self: &Rc<Self>,
         record: &Rc<Record>,
         message: &MessageView,
     ) -> Result<Pace, EngineError> {
         record.delivery.borrow_mut().paced = None;
-        if self.put_first(record, message) {
-            return Ok(Pace::Go);
-        }
-        let urgent = self.urgent_waits(record)?;
+        // What a launch put ahead of its queue and an urgent row are spared the settle,
+        // never the rest: a window with none (its harness says it is at work, or its record
+        // could not be read) waits, and says why (Calliope's re-check of `a93215905`, T-872;
+        // a launch's prelude since T-2690).
+        let first = self.put_first(record, message);
+        let spared = first || self.urgent_waits(record)?;
         let rest = record.delivery.borrow().rest.clone();
-        // An urgent row is spared the settle, never the rest: a window with none (its
-        // harness says it is at work, or its record could not be read) waits, and says why
-        // (Calliope's re-check of `a93215905`, T-872).
         let Some(rest) = rest else {
             let unrest = record.delivery.borrow().unrest.clone();
             return Ok(Pace::Wait(
@@ -317,13 +324,14 @@ impl Dispatcher {
             ));
         };
         let settle = self.seams.limits.settle_ms;
-        if settle == 0 {
+        if settle == 0 && !first {
             return Ok(Pace::Go);
         }
         let rest_ms = self.now() - rest.since;
         // Spared the settle, not the fresh look: what the look before the paste reads is
-        // this rest (Calliope's re-check of `a0aecd192`, T-854).
-        if urgent {
+        // this rest (Calliope's re-check of `a0aecd192`, T-854). A launch's prelude with no
+        // settle too, though its `delivery.begun` says no look (T-2690).
+        if spared {
             let fallback = record
                 .window
                 .borrow()
@@ -338,6 +346,7 @@ impl Dispatcher {
                 screen_quiet_ms: None,
                 output_quiet_ms: None,
                 fallback,
+                said: settle != 0,
             });
             return Ok(Pace::Go);
         }
@@ -396,6 +405,7 @@ impl Dispatcher {
             screen_quiet_ms,
             output_quiet_ms: ms(&snapshot, "outputQuietMs"),
             fallback,
+            said: true,
         });
         Ok(Pace::Go)
     }
@@ -426,8 +436,8 @@ impl Dispatcher {
         )
     }
 
-    /// What a launch put ahead of the window's queue goes at the window's first rest, as
-    /// it went before the pacing, with no fresh look.
+    /// What a launch put ahead of the window's queue: spared the settle, it goes at the
+    /// window's first rest, with the fresh look before its paste (T-2690).
     fn put_first(&self, record: &Record, message: &MessageView) -> bool {
         let prelude = record.delivery.borrow().prelude.clone();
         prelude.is_some_and(|prelude| {
@@ -488,8 +498,8 @@ impl Dispatcher {
     /// a record that was read, on the last item the look that let it go read, its harness
     /// must not say it is at work, and its input box, where its harness has one it reads,
     /// must hold no words. Where it does not, its rest is over, nothing is handed over,
-    /// and the wait says why. A message the gate did not let go (one that goes at rest,
-    /// or no settle) is not looked at again.
+    /// and the wait says why. Every message the gate let go is looked at so, one spared the
+    /// settle too; with no settle, only a launch's prelude (T-2690).
     pub(crate) async fn still_at_rest(
         self: &Rc<Self>,
         record: &Rc<Record>,
@@ -563,7 +573,7 @@ impl Dispatcher {
             .borrow()
             .paced
             .as_ref()
-            .filter(|paced| paced.message == message)
+            .filter(|paced| paced.message == message && paced.said)
             .map(Paced::look)
     }
 }

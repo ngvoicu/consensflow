@@ -1014,3 +1014,32 @@ fn words_kept_for_a_paused_task_through_its_members_removal_ride_in_no_carrier_i
         "{body}"
     );
 }
+
+/// A task paused before any window had it has no window to keep told words for: the tell is
+/// refused in words that name the task and the way on, never "no participant null", and
+/// nothing is kept or changed.
+#[test]
+fn a_tell_to_a_paused_task_no_window_has_is_refused_with_the_way_on() {
+    let mut w = world();
+    let number = w.open("Parser").task.number;
+    w.pause(number);
+    let paused = w.ledger.task(w.project, number).unwrap().expect("the task");
+    assert_eq!(
+        (paused.task.state.as_str(), paused.task.assignee.as_deref()),
+        ("paused", None)
+    );
+    let refused = w
+        .ledger
+        .tell_queued(w.project, number, "chief", "Use tabs")
+        .unwrap_err();
+    assert_eq!(refused.code(), Some("no-window"), "{refused}");
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "T-{number} is paused and no window has had it yet, so there is none to keep your words for: resume it with them, cf task resume T-{number} \"…\""
+        )
+    );
+    let after = w.ledger.task(w.project, number).unwrap().expect("the task");
+    assert_eq!(after.task.state, "paused");
+    assert_eq!(after.messages.len(), paused.messages.len());
+}

@@ -595,6 +595,99 @@ fn review_1709_close_during_an_unanswered_kill_leaves_the_next_resume_in_charge(
     assert_eq!(failures(), before, "an old kill cannot mark the new window");
 }
 
+/// A Close that comes while a failed Resume's kill goes unanswered answers at once: it does
+/// not wait out the 30-second bound of the kill's answer, and the kill, answered late, still
+/// marks only the window it was asked for (T-2690, issue "a close waits for an unanswered
+/// failed-Resume kill").
+#[test]
+fn a_close_during_an_unanswered_failed_resume_kill_answers_without_its_bound() {
+    let context = Context::new();
+    let tiers = Tiers::new(&context, &["zeus"]);
+    tiers.open();
+    context.pass().unwrap();
+    context.pass().unwrap();
+    let project = tiers.project.id;
+    let session = tiers.assignee(1);
+    context.adapter.with(&session, |agent| agent.settled = true);
+    context.close_project(project).unwrap();
+    let handle = session.clone();
+    let preparing = context
+        .adapter
+        .prepare_holds
+        .hold(move |args| args[0]["participant"]["handle"] == handle);
+    let gates: Rc<RefCell<Vec<Gate>>> = Rc::default();
+    let (host, held, pane_id) = (
+        Rc::clone(&context.host),
+        Rc::clone(&gates),
+        format!("p{project}-{session}"),
+    );
+    context.host.open_holds.hold(move |args| {
+        if args[0]["id"] == pane_id && held.borrow().is_empty() {
+            let pane = Pane {
+                id: pane_id.clone(),
+                generation: args[0]["generation"].as_u64().unwrap(),
+            };
+            held.borrow_mut().extend(host.hold_kills(&pane, &[true]));
+        }
+        false
+    });
+    context.resume_project(project).unwrap();
+    context.settle();
+    context.host.unanswered.set(true);
+    preparing.open();
+    context.settle();
+    let old = context.host.last(&session).unwrap().pane;
+    let gate = gates.borrow()[0].clone();
+    assert!(!gate.is_open(), "the host has not answered the kill");
+
+    let closing = context.begin_close_project(project);
+    context.settle();
+    assert!(
+        closing.ended(),
+        "the Close answers with no timer fired: it waits for no unanswered kill"
+    );
+    assert_eq!(context.project(project).state, "suspended");
+    context.finish(closing).unwrap();
+
+    context.resume_project(project).unwrap();
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    let current = context.host.last(&session).unwrap().pane;
+    assert_ne!(current, old);
+    let kill_failures = || {
+        context
+            .trace
+            .lines
+            .borrow()
+            .iter()
+            .filter(|line| {
+                matches!(
+                    &line.what,
+                    Traced::Window {
+                        event: WindowEvent::KillFailed { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    let before = kill_failures();
+    let killed_before = context.host.killed();
+    gate.open(); // The old kill is refused only now, the new window up.
+    context.settle();
+    assert_eq!(
+        context.dispatcher.pane(tiers.id(&session)),
+        Some(current.clone())
+    );
+    assert_eq!(kill_failures(), before, "a late answer marks no new window");
+    assert!(
+        !context.host.killed()[killed_before.len()..].contains(&current),
+        "nothing kills the new window"
+    );
+    assert_eq!(tiers.task(1).task.state, "working");
+}
+
 #[test]
 fn review_1709_idle_chief_failure_tells_the_human_when_retry_happens() {
     let context = Context::new();

@@ -32,8 +32,10 @@
 mod app_specs;
 mod board;
 mod body;
+mod changes;
 mod chief;
 mod computer_use;
+mod copies;
 mod engine;
 mod history;
 mod leads;

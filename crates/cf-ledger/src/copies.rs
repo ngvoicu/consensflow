@@ -7,14 +7,18 @@
 //! such row every task works in the project's folder, as before.
 
 pub(crate) mod accept;
+pub(crate) mod changes;
 pub(crate) mod land;
+pub(crate) mod remove;
 
 pub(crate) use accept::{
     accept_brought, begin_accept, end_accept, held_by_an_accept, require_no_bring_in,
     require_not_accepting, require_not_held, stopped, tell_stopped,
 };
 pub use accept::{AcceptPlan, Bring, Brought, Seen};
+pub use changes::ChangesBasis;
 pub use land::{ApprovedLanding, Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
+pub use remove::{Freed, Kept, RemovePlan, RemovedCopy, StoppedRemove, KEPT_PAGE};
 
 use rusqlite::{params, OptionalExtension};
 
@@ -205,8 +209,8 @@ pub(crate) fn carried_paths(store: &Store, id: i64) -> Result<Vec<String>, Ledge
     Ok(paths)
 }
 
-/// The copies of `project` whose folder git was asked to make and the person has not removed:
-/// what a project's delete leaves on disk.
+/// The copies of `project` whose folder git was asked to make: what a project's delete leaves
+/// on disk, a removed one with `removedAt` set, for its branch stays (D11).
 pub(crate) fn left_on_disk(
     store: &Store,
     project: i64,
@@ -214,8 +218,8 @@ pub(crate) fn left_on_disk(
     Ok(store
         .db
         .prepare(
-            "SELECT task_number, folder, branch, base, made_at FROM copy
-              WHERE project_id = ? AND folder IS NOT NULL AND removed_at IS NULL ORDER BY id",
+            "SELECT task_number, folder, branch, base, made_at, removed_at FROM copy
+              WHERE project_id = ? AND folder IS NOT NULL ORDER BY id",
         )?
         .query_map([project], |row| {
             Ok(cf_proto::ledger::CopyView {
@@ -224,7 +228,7 @@ pub(crate) fn left_on_disk(
                 branch: row.get(2)?,
                 base: row.get(3)?,
                 made_at: row.get(4)?,
-                removed_at: None,
+                removed_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

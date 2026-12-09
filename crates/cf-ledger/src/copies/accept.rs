@@ -81,8 +81,16 @@ fn busy(task: i64, of: i64) -> LedgerError {
     )
 }
 
-/// The refusal of a move into a copy that `kind` (an accept or a landing) of T-`task` holds.
-fn held(kind: &str, task: i64, of: i64) -> LedgerError {
+/// The refusal of a move into a copy that `kind` (an accept, a landing or a removal) of
+/// T-`task` holds.
+pub(super) fn held(kind: &str, task: i64, of: i64) -> LedgerError {
+    if kind == "remove" {
+        return LedgerError::refused_with(
+            "copy-busy",
+            format!("T-{of}'s copy is being removed: try again once it ends"),
+            409,
+        );
+    }
     if kind == "land" {
         return LedgerError::refused_with(
             "copy-busy",
@@ -127,7 +135,7 @@ pub(crate) fn held_by_an_accept(store: &Store, task: &TaskRow) -> Result<Option<
     Ok(held_by(store, task)?.map(|(_, by)| by))
 }
 
-/// [`held_by_an_accept`], with what holds it: `accept` or `land`.
+/// [`held_by_an_accept`], with what holds it: `accept`, `land` or `remove`.
 fn held_by(store: &Store, task: &TaskRow) -> Result<Option<(String, i64)>, LedgerError> {
     let window = match task.assignee_id {
         Some(window) => store.participant_row(window)?.copy_id,
@@ -147,7 +155,7 @@ fn held_by(store: &Store, task: &TaskRow) -> Result<Option<(String, i64)>, Ledge
             )
             .optional()?;
         if let Some((Some(kind), Some(by))) = held {
-            if kind == "accept" || kind == "land" {
+            if kind == "accept" || kind == "land" || kind == "remove" {
                 return Ok(Some((kind, by)));
             }
         }
@@ -231,8 +239,8 @@ pub(crate) fn begin_accept(
         }
         crate::tasks::require_result_received(store, &task, by)?;
         let into = require_its_own_target(store, &task, &row)?;
-        if let Some(by) = row.busy_task.filter(|_| row.busy.is_some()) {
-            return Err(busy(by, number));
+        if let (Some(kind), Some(by)) = (row.busy.as_deref(), row.busy_task) {
+            return Err(held(kind, by, number));
         }
         if let Some(into) = &into {
             if into.busy.is_some() {

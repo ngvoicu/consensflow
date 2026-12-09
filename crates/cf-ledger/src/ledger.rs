@@ -94,6 +94,41 @@ thread_local! {
         const { DeferredTestFileReleases(std::cell::RefCell::new(Vec::new())) };
 }
 
+/// How long a start tries again for the ledger's lock before it is refused as `ledger-locked`.
+/// Node tried once, and so did this until two starts at the same moment were both refused (the
+/// issue `two-first-starts-at-once-on-a-new-home-can-both-be-refused`): each took the shared
+/// lock on its way to the exclusive one, and in exclusive locking mode a connection whose
+/// exclusive lock is refused keeps its shared one, so each held what refused the other for as
+/// long as it lived, whatever SQLite's own wait. A refused try now lets go of its connection
+/// whole, and the start tries again with a new one after a pause chance picks
+/// ([`again_while_locked`]): one of them is first. A ledger another daemon holds is refused once
+/// the time is over, never sooner.
+const HOLD_WAIT: Duration = Duration::from_millis(500);
+
+/// `attempt`, made again after a pause of 1 to 8 ms that chance picks, while it is refused as
+/// `ledger-locked` and [`HOLD_WAIT`] is not over. Each attempt opens its own connection and lets
+/// go of it when it is refused.
+fn again_while_locked<T>(
+    mut attempt: impl FnMut() -> Result<T, LedgerError>,
+) -> Result<T, LedgerError> {
+    use std::hash::{BuildHasher, Hasher};
+    let deadline = std::time::Instant::now() + HOLD_WAIT;
+    loop {
+        match attempt() {
+            Err(failed)
+                if failed.code() == Some("ledger-locked")
+                    && std::time::Instant::now() < deadline =>
+            {
+                let chance = std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish();
+                std::thread::sleep(Duration::from_millis(1 + chance % 8));
+            }
+            answered => return answered,
+        }
+    }
+}
+
 /// Opens the ledger at `file`, made or brought to this build's schema: the
 /// one instance that holds it. Another holder refuses it (`ledger-locked`),
 /// as does a file that is no ledger (`ledger-unreadable`) and one a newer
@@ -147,11 +182,16 @@ pub struct Held {
 /// migrated; a file another instance holds is `ledger-locked`, and one a newer build wrote
 /// `ledger-newer` (at [`Held::open`]).
 pub fn hold_ledger(file: &Path) -> Result<Held, LedgerError> {
+    again_while_locked(|| hold_once(file))
+}
+
+/// One try of [`hold_ledger`], on a connection of its own.
+fn hold_once(file: &Path) -> Result<Held, LedgerError> {
     let mut flags = rusqlite::OpenFlags::default();
     flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
     let db = Connection::open_with_flags(file, flags)?;
     // SQLite's own default waits five seconds for a lock: a second instance
-    // is refused at once instead. Node set both of these when it opened.
+    // is refused at once instead, after [`again_while_locked`]'s tries.
     db.busy_timeout(Duration::ZERO)?;
     let looked = (|| {
         let unreadable = |what: &str| {
@@ -239,13 +279,19 @@ pub fn make_ledger(staging: &Path) -> Result<(), LedgerError> {
 }
 
 fn open_ledger_as(file: &Path, options: Options, create: bool) -> Result<Ledger, LedgerError> {
+    let db = again_while_locked(|| lock_once(file, create))?;
+    finish(db, file, options)
+}
+
+/// One try of [`open_ledger_as`]'s lock, on a connection of its own: the connection, held.
+fn lock_once(file: &Path, create: bool) -> Result<Connection, LedgerError> {
     let mut flags = rusqlite::OpenFlags::default();
     if !create {
         flags.remove(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
     }
     let db = Connection::open_with_flags(file, flags)?;
     // SQLite's own default waits five seconds for a lock: a second instance
-    // is refused at once instead. Node set both of these when it opened.
+    // is refused at once instead, after [`again_while_locked`]'s tries.
     db.busy_timeout(Duration::ZERO)?;
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     let held = (|| {
@@ -258,7 +304,7 @@ fn open_ledger_as(file: &Path, options: Options, create: bool) -> Result<Ledger,
         drop(db);
         return Err(opening_refusal(file, cause.into()));
     }
-    finish(db, file, options)
+    Ok(db)
 }
 
 /// What `open_ledger` and [`Held::open`] share once the ledger is held.
@@ -441,6 +487,12 @@ impl Ledger {
     #[cfg(test)]
     pub(crate) fn store_for_tests(&self) -> &crate::store::Store {
         &self.store
+    }
+
+    /// The store, written by a unit test of the crate's own functions.
+    #[cfg(test)]
+    pub(crate) fn store_for_tests_mut(&mut self) -> &mut crate::store::Store {
+        &mut self.store
     }
 
     /// The SQLite connection itself: what a test counts the pages and steps a

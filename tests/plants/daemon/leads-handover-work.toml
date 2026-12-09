@@ -184,8 +184,8 @@ meant = "named_mail_cancelled_at_the_gate_stays_unread"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
-find = "            && !withdrawn_at_the_gate(store, message)?);\n"
-replace = "            && !(false && withdrawn_at_the_gate(store, message)?));\n"
+find = "            && (sender == Some(reader.id) || !withdrawn_at_the_gate(store, message)?));\n"
+replace = "            && (sender == Some(reader.id) || !(false && withdrawn_at_the_gate(store, message)?)));\n"
 
 [[plant]]
 name = "leads handover work: the person's cancel tells a removed requester by its handle"
@@ -339,8 +339,8 @@ meant = "cancelled_held_named_mail_is_not_in_the_inbox_list"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
-find = "                      AND json_extract(e.data, '$.gated') = 1))\n             ORDER BY m.id DESC\",\n"
-replace = "                      AND json_extract(e.data, '$.gated') = 2))\n             ORDER BY m.id DESC\",\n"
+find = "                            AND m.sender_id IS NOT m.recipient_id AND {})\n"
+replace = "                            AND m.sender_id IS NOT m.recipient_id AND {} AND 0)\n"
 
 [[plant]]
 name = "leads handover work: a moving feature's result goes to its new owner first"

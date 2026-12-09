@@ -265,10 +265,10 @@ runs = ["waiting-notes-ledger"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/pausing.rs"
 find = '''
-            let carried = transfer(store, &task, &assignee, &delivery_body(&task))?;
+                .with_withdrawn(withdrawn);
             let at = store.at();'''
 replace = '''
-            let carried = transfer(store, &task, &assignee, &delivery_body(&task))?;
+                .with_withdrawn(withdrawn);
             tell_goes_on(store, &task)?;
             let at = store.at();'''
 

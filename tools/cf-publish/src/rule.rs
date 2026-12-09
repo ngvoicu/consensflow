@@ -1,7 +1,7 @@
 //! The rule for offering a release: which new feeds it is offered on, and what must hold first.
-//! Judged by the kind of release and its channel, never by the order a release was cut in:
-//! Stable's bridge (3.0.6) is older in version order than Alpha's, and is cut before, after or
-//! between the alphas.
+//! Judged by the kind of release and its channel, never by the order a release was cut in: a
+//! channel's bridge may be older or newer in version order than the other's (Stable's, 3.0.7, is
+//! newer than Alpha's, 3.0.7-alpha.19), and a stable is cut before, after or between alphas.
 //!
 //! A release serves the channels it belongs to: an alpha serves Alpha, a stable serves Stable and
 //! Alpha. For each channel `c` with bridge `B`:

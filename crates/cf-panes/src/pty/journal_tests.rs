@@ -304,7 +304,10 @@ fn a_window_that_has_not_been_handed_a_byte_has_boundary_zero_and_all_of_it_is_l
     let hub = Arc::new(OutputHub::new());
     let mut window = Window::start(&hub);
     window.print(b"parked before any page");
-    wait_for("the journal", || window.journal.end() == 22);
+    // Parked in the hub, not only in the journal: the consumer appends a read to the journal
+    // before it publishes it, and a page that subscribed between the two was handed the bytes
+    // live after `subscribe` returned, not as parked (a hosted Windows runner, T-2686).
+    wait_for("the hub", || window.journal.published_to() == 22);
     let page = Page::new();
     let (boundary, history) = window.subscribe(&page);
     assert_eq!((boundary, history.len()), (0, 0));

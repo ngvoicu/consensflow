@@ -135,3 +135,46 @@ fn has_the_flip_release_the_newest_tag_after_the_bridges_and_none_where_there_is
         .to_string()
         .contains("name the flip with --flip-ref"));
 }
+
+/// The update a stable app is given is a release, never a pre-release: the checkout's own release
+/// (`3.0.7` of `3.0.7-alpha.29`, the version `release promote` gives the same build) where it is
+/// newer than every installed app, else the patch after the newest.
+#[test]
+fn the_update_a_stable_app_is_given_is_the_checkouts_release() {
+    assert_eq!(
+        release_update_version("3.0.7-alpha.29", &["3.0.5"]).unwrap(),
+        "3.0.7"
+    );
+    assert_eq!(
+        release_update_version("3.0.7", &["3.0.5"]).unwrap(),
+        "3.0.7"
+    );
+    assert_eq!(
+        release_update_version("3.0.5", &["3.0.5"]).unwrap(),
+        "3.0.6"
+    );
+    assert_eq!(
+        release_update_version("3.0.5-alpha.3", &["3.0.5"]).unwrap(),
+        "3.0.6"
+    );
+    assert_eq!(
+        release_update_version("3.0.8-alpha.1", &["3.0.5", "3.0.7"]).unwrap(),
+        "3.0.8"
+    );
+    assert!(release_update_version("3.0.7", &[]).is_err());
+}
+
+/// What the installed app's channel takes, as `Channel::accepts` reads it at `v3.0.5` and since:
+/// an app of a release reads Stable's feed, which takes releases alone; an alpha's reads Alpha's,
+/// which takes alphas and releases.
+#[test]
+fn a_stable_app_takes_only_a_release_and_an_alpha_takes_an_alpha_or_a_release() {
+    assert!(channel_takes("3.0.5", "3.0.7"));
+    assert!(!channel_takes("3.0.5", "3.0.7-alpha.30"));
+    assert!(!channel_takes("3.0.5", "3.0.7-rc.1"));
+    assert!(channel_takes("3.0.7-alpha.29", "3.0.7-alpha.30"));
+    assert!(channel_takes("3.0.0-alpha.81", "3.0.7-alpha.30"));
+    assert!(channel_takes("3.0.0-alpha.81", "3.0.7"));
+    assert!(!channel_takes("3.0.7-alpha.29", "3.0.8-beta.1"));
+    assert!(!channel_takes("3.0.5", "not a version"));
+}

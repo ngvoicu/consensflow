@@ -393,5 +393,11 @@ requires = ["app/src-tauri/target/updater-smoke/bridge/ConsensFlow.app"]
 
 [[plant.edit]]
 file = "tools/xtask/src/updater_smoke/descriptors.rs"
-find = '    files: &["default.metallib", "PixelConverter.metallib"],'
-replace = '    files: &["default.metallib"],'
+find = '''
+          can't tell what it was left from what it owns, so it closes none",
+    files: &["default.metallib", "PixelConverter.metallib"],
+'''
+replace = '''
+          can't tell what it was left from what it owns, so it closes none",
+    files: &["default.metallib"],
+'''

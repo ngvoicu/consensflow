@@ -302,7 +302,7 @@ fn refuses_releases_that_are_none_and_options_that_do_not_go_together_as_a_usage
     let (status, out, err) = smoke_updater(&["--from", "nothing"]);
     assert_eq!(
         status.unwrap_err(),
-        "nothing is no release to install from: bridge or flip"
+        "nothing is no release to install from: bridge or flip or 3.0.5"
     );
     assert_eq!((out.as_str(), err.as_str()), ("", ""));
     let (status, ..) = smoke_updater(&["--from-app", "a.app", "--from", "flip"]);

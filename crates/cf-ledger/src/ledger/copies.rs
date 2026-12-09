@@ -2,10 +2,12 @@
 
 use super::Ledger;
 use crate::copies::{
-    self, AcceptPlan, ApprovedLanding, Brought, Carried, CopyRow, CopyWords, Landed,
-    LandingAttempt, LandingPlan, Look, Named, Seen, ToLook,
+    self, AcceptPlan, ApprovedLanding, Brought, Carried, ChangesBasis, CopyRow, CopyWords, Freed,
+    Kept, Landed, LandingAttempt, LandingPlan, Look, Named, RemovePlan, RemovedCopy, Seen,
+    StoppedRemove, ToLook,
 };
 use crate::model::LedgerError;
+use cf_proto::copies::KeptCopies;
 use cf_proto::ledger::TaskView;
 
 impl Ledger {
@@ -249,5 +251,74 @@ impl Ledger {
         number: i64,
     ) -> Result<Vec<(i64, String)>, LedgerError> {
         copies::land::unaccepted_under(&self.store, project, number)
+    }
+
+    /// The project's kept copies, oldest first, from after copy `after`, 200 a page
+    /// (`copies.list`): read only, no git.
+    pub fn kept_copies(&self, project: i64, after: Option<i64>) -> Result<KeptCopies, LedgerError> {
+        copies::remove::kept_copies(&self.store, project, after)
+    }
+
+    /// A kept copy of `project`, removed ones too.
+    pub fn kept_copy(&self, project: i64, copy: i64) -> Result<Kept, LedgerError> {
+        copies::remove::kept_copy(&self.store, project, copy)
+    }
+
+    /// Every refusal of the ledger's a Remove of `copy` would meet now: read only.
+    pub fn remove_refusals(
+        &self,
+        project: i64,
+        copy: i64,
+    ) -> Result<Vec<LedgerError>, LedgerError> {
+        copies::remove::remove_refusals(&self.store, project, copy)
+    }
+
+    /// Opens the person's Remove of `copy`, marking it: refused at the first rule that holds.
+    pub fn begin_remove(&mut self, project: i64, copy: i64) -> Result<RemovePlan, LedgerError> {
+        copies::remove::begin_remove(&mut self.store, project, copy)
+    }
+
+    /// Ends the Remove that marked `copy`: the row marked removed with `Some`, else the mark
+    /// cleared alone.
+    pub fn copy_removed(
+        &mut self,
+        copy: i64,
+        removed: Option<&RemovedCopy>,
+    ) -> Result<(), LedgerError> {
+        copies::remove::copy_removed(&mut self.store, copy, removed)
+    }
+
+    /// Every participant whose window works in `copy`, departed ones too, with its handle.
+    pub fn copy_windows(&self, copy: i64) -> Result<Vec<(i64, String)>, LedgerError> {
+        copies::remove::copy_windows(&self.store, copy)
+    }
+
+    /// The Removes a stop left marked.
+    pub fn stopped_removes(&self) -> Result<Vec<i64>, LedgerError> {
+        copies::remove::stopped_removes(&self.store)
+    }
+
+    /// Settles, once, the Remove a stop left marked on `copy`, with what the start saw.
+    pub fn tell_stopped_remove(
+        &mut self,
+        copy: i64,
+        seen: StoppedRemove,
+    ) -> Result<(), LedgerError> {
+        copies::remove::tell_stopped_remove(&mut self.store, copy, seen)
+    }
+
+    /// The copies whose build folders wait to be freed.
+    pub fn builds_to_free(&self) -> Result<Vec<CopyRow>, LedgerError> {
+        copies::remove::builds_to_free(&self.store)
+    }
+
+    /// Ends the one freeing of `copy`'s build folders, whatever it came to.
+    pub fn build_freed(&mut self, copy: i64, freed: &Freed) -> Result<(), LedgerError> {
+        copies::remove::build_freed(&mut self.store, copy, freed)
+    }
+
+    /// What task `number`'s Changes compare (leads step 24b): read only.
+    pub fn changes_basis(&self, project: i64, number: i64) -> Result<ChangesBasis, LedgerError> {
+        copies::changes::basis(&self.store, project, number)
     }
 }

@@ -23,8 +23,10 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
-# Git, for the kit's real repositories (`testing::copies`): a process starts only there.
-cf-process = { workspace = true, optional = true }
+# Whether a program holds a copy's folder before its removal (`cf_process::unshared`) and who
+# holds what a removal left (`cf_process::holders`); git, for the kit's real repositories
+# (`testing::copies`): a process starts only there.
+cf-process.workspace = true
 # The kit's temporary ledger, and the copy of it as the version before left it
 # (`Context::reopen_as_before_the_update`).
 tempfile = { workspace = true, optional = true }
@@ -37,7 +39,7 @@ tokio = { workspace = true, features = ["rt"] }
 [features]
 # The kit the engine's tests and the daemon's run it with: what a test does
 # with the engine's executor, and the fakes; and the binary `engine-ask`.
-test-support = ["cf-harness/test-support", "cf-ledger/test-support", "dep:tempfile", "dep:rusqlite", "dep:cf-process"]
+test-support = ["cf-harness/test-support", "cf-ledger/test-support", "dep:tempfile", "dep:rusqlite"]
 
 # What the live tests of `crates/cf-e2e` ask of the engine's texts: the words the
 # engine gives a window that a live test opens itself (`testing::ask`).

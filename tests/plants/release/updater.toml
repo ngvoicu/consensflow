@@ -1404,8 +1404,8 @@ runs = ["smoke-descriptors"]
 
 [[plant.edit]]
 file = "tools/xtask/src/updater_smoke/descriptors.rs"
-find = "[&BRIDGE].into_iter().find(|each| each.release == release)"
-replace = "[&BRIDGE].into_iter().find(|each| each.release == release || release == Release::Flip)"
+find = ".find(|each| each.release == release)"
+replace = ".find(|each| each.release == release || release == Release::Flip)"
 
 [[plant]]
 name = "updater evidence: a file the bridge is not known to hand on is let through"

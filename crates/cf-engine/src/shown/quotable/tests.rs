@@ -478,3 +478,90 @@ fn the_failures_of_the_recorded_setups_are_never_quoted_beside_a_credential() {
         "{quoted} quoted, {left_out} withheld"
     );
 }
+
+/// A busy model's reason takes the screen a program's words take before a note or the activity
+/// text tells it (the issue `a-busy-note-can-carry-a-short-token-or-a-split-url-password`): a
+/// short labelled token in Pi's 503, and a URL's password in the second of Claude Code's text
+/// blocks, which its reader joins with a newline, are told by neither.
+#[test]
+fn a_busy_reason_that_may_hold_a_credential_is_withheld() {
+    for (case, because, secret) in [
+        (
+            "Pi's 503, a short labelled token",
+            "503 upstream connect error; issuer_token: Zq7vN2mLk4Rt",
+            "Zq7vN2mLk4Rt",
+        ),
+        (
+            "a token too short for the masker",
+            "503 Service Unavailable token=ab12cd",
+            "ab12cd",
+        ),
+        (
+            "a password six characters long",
+            "overloaded: password: hunter",
+            "hunter",
+        ),
+        (
+            "Claude Code's URL split across its two text blocks",
+            "503 overloaded https://user:\nZq7vN2mLk4RtX9@host.invalid/path",
+            "Zq7vN2mLk4RtX9",
+        ),
+        (
+            "a URL's user and password split after its user",
+            "API Error: 529 https://deploy\n:Zq7vN2mLk4RtX9@gateway.invalid",
+            "Zq7vN2mLk4RtX9",
+        ),
+    ] {
+        let told = busy_reason(because);
+        assert!(!told.contains(secret), "{case}: {told}");
+        assert_eq!(told, BUSY_WORDS_WITHHELD, "{case}");
+    }
+}
+
+/// A busy model's reason that holds no credential is told as the harness gave it, byte for byte.
+#[test]
+fn a_busy_reason_with_no_credential_is_told_as_it_was() {
+    for because in [
+        "Selected model is at capacity. Please try a different model.",
+        "503 overloaded",
+        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}}",
+        "529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
+        "503 Service Unavailable: no healthy upstream",
+        "Repeated 529 Overloaded errors\nRetrying in 4 seconds",
+    ] {
+        assert_eq!(busy_reason(because), because);
+    }
+}
+
+/// A busy reason that holds only what the masker takes, and no credential by the screen, is told
+/// masked, not withheld (T-2692's probe): Anthropic's routine 529 and 500 bodies carry a request
+/// id of 28 characters, which the masker takes for a token.
+#[test]
+fn a_busy_reason_with_a_request_id_is_told_masked() {
+    let overloaded = "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"},\"request_id\":\"req_011CVwz8kHq3XyTnR5bLp2Ds\"}";
+    let told = busy_reason(overloaded);
+    assert_ne!(told, BUSY_WORDS_WITHHELD, "{told}");
+    assert!(
+        told.contains("overloaded_error") && told.contains("Overloaded"),
+        "{told}"
+    );
+    assert!(!told.contains("req_011CVwz8kHq3XyTnR5bLp2Ds"), "{told}");
+    assert!(told.contains(super::super::mask::MASK), "{told}");
+    assert_eq!(told, mask(overloaded).text);
+}
+
+/// A 529 that names a dated model id is told masked, with no run of a token's characters told.
+#[test]
+fn a_busy_reason_naming_a_dated_model_is_told_masked() {
+    let dated = "529 Overloaded: claude-sonnet-4-5-20250929 is at capacity";
+    let told = busy_reason(dated);
+    assert_ne!(told, BUSY_WORDS_WITHHELD, "{told}");
+    assert_eq!(told, mask(dated).text);
+    assert!(
+        told.contains("Overloaded") && told.contains("is at capacity"),
+        "{told}"
+    );
+    // No run of 24 characters of a token's is told as it was.
+    let runs = told.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    assert!(runs.into_iter().all(|run| run.len() < 24), "{told}");
+}
