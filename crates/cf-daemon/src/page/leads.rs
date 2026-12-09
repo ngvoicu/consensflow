@@ -2,12 +2,14 @@
 //! page operations): `lead.add` takes its harness, model and effort as Switch chief takes a
 //! chief's ([`chief_asked`]), with what it leads and its own hands, and the engine launches its
 //! window with it; `lead.change` changes what it leads and its own hands under its open
-//! window; `lead.switch` runs it afresh on another harness, model or effort (step 11d);
+//! window; `lead.switch` runs it on another harness, model or effort with its hand-over, now or
+//! after its turn, asked first where things stand (steps 11d and 14);
 //! `lead.reopen` opens its window again; `copies.because` says, before one is made, why
 //! its features could have no branch and folder of their own; `coordinator.leaving` and
 //! `coordinator.remove` read and do a coordinator's removal, its handover (step 10c). Each names
 //! the lead or the coordinator by its participant's id.
 
+use cf_engine::SwitchWhen;
 use cf_ledger::{Handover, NewChief, NewLead, ParticipantView};
 use serde_json::{json, Value};
 
@@ -102,7 +104,9 @@ pub(super) async fn change(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
 /// What `lead.switch` takes beside the field that names its lead ([`lead_named`]); any other
 /// field is refused, so a page that sends what this build does not read is told so rather than
 /// ignored.
-const SWITCH_FIELDS: [&str; 5] = ["project", "harness", "model", "effort", "read"];
+const SWITCH_FIELDS: [&str; 7] = [
+    "project", "harness", "model", "effort", "read", "when", "note",
+];
 
 /// Whether `field` is one `lead.switch` reads: a field of its pick or project, or the one
 /// [`lead_named`] reads the lead from (asked of it, so the field's name is said in one place).
@@ -111,11 +115,14 @@ fn switch_reads(field: &str) -> bool {
         || lead_named(Body::new(&serde_json::json!({ field: 1 }))).is_ok()
 }
 
-/// `lead.switch`: `{ project, lead, harness, model, effort?, read? }`. The pick is checked as
+/// `lead.switch`: `{ project, lead, harness, model, effort?, read?, when?, note? }`. `when` is
+/// `now` (the default, as 11d's page sent none) or `turn`, which lets a lead at work finish its
+/// turn; `note`, false unless given, first asks it where things stand. The pick is checked as
 /// Switch chief and Add lead check one ([`chief_asked`]), in their words, before the engine
 /// touches the lead's window; the engine refuses an id that is no lead (`no-lead`), a removed
-/// lead (`lead-removed`) and a window that would not close (`window-kept`). The lead as it runs
-/// now is the answer, with what it leads and its own hands.
+/// lead (`lead-removed`) and a window that would not close now (`window-kept`). The lead as it
+/// runs now is the answer, with what it leads and its own hands: as it was while its switch
+/// waits.
 pub(super) async fn switch(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     if let Some(field) = body
         .json()
@@ -123,13 +130,28 @@ pub(super) async fn switch(page: &Page, body: Body<'_>) -> Result<Fields, Said> 
         .and_then(|fields| fields.keys().find(|field| !switch_reads(field)))
     {
         return Err(Said(format!(
-            "lead.switch takes project, lead, harness, model, effort and read, not {field}"
+            "lead.switch takes project, lead, harness, model, effort, read, when and note, not {field}"
         )));
     }
+    let when = match body.get("when") {
+        None => SwitchWhen::Now,
+        Some(Value::String(when)) if when == "now" => SwitchWhen::Now,
+        Some(Value::String(when)) if when == "turn" => SwitchWhen::Turn,
+        Some(_) => return Err(Said::from("when is now or turn")),
+    };
+    let note = match body.get("note") {
+        None => false,
+        Some(Value::Bool(note)) => *note,
+        Some(_) => return Err(Said::from("note is true or false")),
+    };
     let project = body.whole("project")?;
     let lead = lead_named(body)?;
     let picked = chief_asked(page, body, true).await?;
-    answered(page.engine.switch_lead(project, lead, picked).await?)
+    answered(
+        page.engine
+            .switch_lead(project, lead, picked, when, note)
+            .await?,
+    )
 }
 
 /// `lead.reopen`: `{ project, lead }`; its lane says the rest.

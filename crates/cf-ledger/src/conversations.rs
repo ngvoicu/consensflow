@@ -1,7 +1,7 @@
 //! Conversations: each participant's native conversations, one current at a
 //! time and followed when the human switches its window to another; the copy
-//! ConsensFlow keeps of each, item by item (`transcripts`); the chief's
-//! across a Switch chief, with what a chief that takes over reads (`chief`);
+//! ConsensFlow keeps of each, item by item (`transcripts`); a coordinator's
+//! across a switch, with what a coordinator that takes over reads (`chief`);
 //! and a participant's whole history, for the human's viewer (`history`).
 
 mod chief;
@@ -21,8 +21,9 @@ use crate::views::conversation_view;
 
 pub use chief::ChiefSwitch;
 pub(crate) use chief::{
-    chief_gone, chief_history, chief_launched, chief_open_work, chief_ran_on, history_read,
-    last_switch, switch_chief,
+    chief_gone, chief_history, chief_launched, chief_open_work, chief_ran_on, coordinator_history,
+    coordinator_history_read, coordinator_open_work, history_read, last_switch, last_switch_of,
+    switch_chief, switch_coordinator,
 };
 pub(crate) use history::{live_item, message_parties, read_history, read_history_part};
 pub use history::{HistoryAsk, HISTORY_FIND_MAX, HISTORY_PART, HISTORY_SCAN_BYTES};

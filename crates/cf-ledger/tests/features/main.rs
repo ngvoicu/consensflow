@@ -7,6 +7,7 @@
 mod accept;
 mod add;
 mod board;
+mod coordinator_switch;
 mod decide;
 mod done;
 mod fixture;

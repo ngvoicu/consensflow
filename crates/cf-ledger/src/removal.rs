@@ -634,6 +634,50 @@ fn cancel_coordinator_mail(store: &mut Store, heirs: &Heirs) -> Result<(), Ledge
     Ok(())
 }
 
+/// How each note ConsensFlow writes for a coordinator's seat begins: a hand-over (the chief's,
+/// the chief's from before 2026-10-03, a lead's), the ask before a switch (the chief's, a
+/// lead's), a lead's fresh start of an older build, and the note that a turn was cut.
+const SEAT_NOTES: [&str; 7] = [
+    crate::meeting::HANDOFF_TITLE,
+    crate::meeting::LEAD_HANDOFF_TITLE,
+    crate::lead_switch::LEAD_HANDOVER,
+    crate::meeting::SWITCH_ASKED,
+    crate::lead_switch::LEAD_SWITCH_ASKED,
+    crate::lead_switch::LEAD_AFRESH,
+    crate::meeting::CHIEF_CUT,
+];
+
+/// The seat notes of the one who left that no window saw, cancelled in the words of its
+/// removal: each speaks to its seat in the second person ("You are the chief now", "You are
+/// still @lead-2"), and is no word for who inherits its mail.
+fn cancel_seat_notes(store: &mut Store, heirs: &Heirs) -> Result<(), LedgerError> {
+    let left = heirs.left.id;
+    let why = crate::model::removed_words(&heirs.left);
+    let ids: Vec<i64> = store
+        .db
+        .prepare(
+            "SELECT id, body FROM message
+              WHERE recipient_id = ?1 AND sender_id IS NULL AND kind = 'note'
+                AND task_id IS NULL AND state IN ('queued', 'gated') ORDER BY id",
+        )?
+        .query_map([left], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(_, body)| SEAT_NOTES.iter().any(|opening| body.starts_with(opening)))
+        .map(|(id, _)| id)
+        .collect();
+    for id in ids {
+        if let Some(message) = store.message(id)? {
+            if crate::handover::unseen(store, &message)? {
+                cancel(store, heirs.project_id, id, &why)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A message for the one who left: its id, task, role text, question, and whether it is the
 /// summary of an earlier removal.
 type ForLeft = (i64, Option<i64>, Option<String>, Option<i64>, bool);
@@ -668,6 +712,7 @@ fn readdress_mail(
             }
         }
     }
+    cancel_seat_notes(store, heirs)?;
     let rows: Vec<ForLeft> = store
         .db
         .prepare(

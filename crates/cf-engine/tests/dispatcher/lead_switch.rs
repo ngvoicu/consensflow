@@ -1,7 +1,8 @@
-//! A lead's edit of its harness, model or effort (leads step 11d, `[LEAD-22]`; the page's
-//! `lead.switch`; design `leads` section 6, "Editing a lead"): its window closes as the engine's
-//! own, what was on its way to it is settled, its conversation ends, and a fresh window opens on
-//! the pick with one note of where its work is first, keeping the lead's participant. A refused
+//! A lead's edit of its harness, model or effort (leads step 11d, `[LEAD-22]`, with its hand-over
+//! since step 14; the page's `lead.switch`; design `leads` section 6, "Editing a lead"): its
+//! window closes as the engine's own, what was on its way to it is settled, its conversation
+//! ends, and a fresh window opens on the pick with its hand-over first, keeping the lead's
+//! participant. A refused
 //! pick or seat never touches its window; a window that will not close refuses the switch and
 //! writes nothing; a suspended project is not woken. No other coordinator hears of it. Red on
 //! main: `Dispatcher::switch_lead` did not exist.
@@ -9,7 +10,7 @@
 use cf_engine::testing::Context;
 use cf_engine::SwitchTo;
 use cf_harness::records::Role;
-use cf_ledger::{NewLead, NewQuestion, ParticipantView, LEAD_AFRESH};
+use cf_ledger::{NewLead, NewQuestion, ParticipantView, LEAD_HANDOVER};
 use serde_json::Value;
 
 use crate::chiefs::{to, with_codex};
@@ -208,9 +209,16 @@ fn an_open_lead_switched_to_another_harness_opens_afresh_with_one_note_and_nobod
     assert!(prepared["resume"].is_null(), "a fresh conversation");
     assert_eq!(prepared["agent"]["model"], "gpt-6-astra");
     let message = prepared["message"].as_str().expect("a first message");
-    assert!(message.contains(LEAD_AFRESH), "{message}");
+    assert!(message.contains(LEAD_HANDOVER), "{message}");
     assert!(message.contains("note from ConsensFlow"), "{message}");
-    assert!(!message.contains("tern"), "nothing of the old conversation");
+    assert!(
+        message.contains("The person's last message to you: \"The codeword is tern\""),
+        "its hand-over says the person's last words: {message}"
+    );
+    assert!(
+        !message.contains("Noted: tern"),
+        "nothing of what the old window said"
+    );
     assert!(
         context.dispatcher.pane(added.id).is_some(),
         "its fresh window"
@@ -353,7 +361,7 @@ fn a_delivery_on_its_way_is_kept_if_it_arrived_else_given_once_to_the_fresh_wind
         1,
         "once: {given:?}"
     );
-    let note_at = given.iter().position(|text| text.contains(LEAD_AFRESH));
+    let note_at = given.iter().position(|text| text.contains(LEAD_HANDOVER));
     let two_at = given.iter().position(|text| text.contains("\nTwo"));
     assert!(note_at < two_at, "the note first: {given:?}");
     context.close();
@@ -497,7 +505,7 @@ fn a_lead_of_a_suspended_project_switches_in_the_ledger_and_opens_at_the_resume(
         .inbox(added.id, 10)
         .unwrap()
         .into_iter()
-        .find(|m| m.body.starts_with(LEAD_AFRESH))
+        .find(|m| m.body.starts_with(LEAD_HANDOVER))
         .expect("its note");
     assert_eq!(note.state, "queued");
     context.resume_project(project).unwrap();
@@ -524,7 +532,7 @@ fn a_closed_lane_in_an_open_project_opens_afresh_on_the_pick() {
     passes(&context);
     let fresh = context.codex.prepared().last().cloned().expect("on codex");
     assert_eq!(fresh["participant"]["handle"], "lead-1");
-    assert!(fresh["message"].as_str().unwrap().contains(LEAD_AFRESH));
+    assert!(fresh["message"].as_str().unwrap().contains(LEAD_HANDOVER));
     assert!(context.dispatcher.pane(added.id).is_some());
     context.close();
 }
@@ -555,7 +563,10 @@ fn two_switches_at_once_go_one_after_the_other_and_end_on_the_second() {
         .collect();
     assert_eq!(fresh.len(), 1, "one window on the second pick: {fresh:?}");
     assert_eq!(fresh[0]["agent"]["model"], "claude-sonnet-5");
-    assert!(fresh[0]["message"].as_str().unwrap().contains(LEAD_AFRESH));
+    assert!(fresh[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains(LEAD_HANDOVER));
     let host_last = context.host.last("lead-1").expect("a window");
     assert_eq!(
         context.dispatcher.pane(added.id).map(|pane| pane.id),
@@ -627,7 +638,7 @@ fn a_lead_that_ran_on_another_model_switched_back_to_its_own_opens_afresh_on_it(
     assert!(
         mail_to(&context, project, "lead-1", after)
             .iter()
-            .any(|body| body.starts_with(LEAD_AFRESH)),
+            .any(|body| body.starts_with(LEAD_HANDOVER)),
         "its note"
     );
     assert_eq!(
@@ -672,7 +683,7 @@ fn at_the_resume_after_a_suspended_switch_the_fresh_window_is_given_its_note_fir
         .inbox(added.id, 10)
         .unwrap()
         .into_iter()
-        .find(|m| m.body.starts_with(LEAD_AFRESH))
+        .find(|m| m.body.starts_with(LEAD_HANDOVER))
         .expect("its note");
     context.resume_project(project).unwrap();
     passes(&context);

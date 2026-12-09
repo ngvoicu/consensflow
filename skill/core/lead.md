@@ -12,6 +12,8 @@ and every answer; you never type into another window or read another agent's ses
 You plan and decide the work you lead. You may delegate tasks to the staff under your feature; when it has a branch, you look at and land the feature yourself.
 <!-- lead: child -->
 If your own agent started you (your prompt did not come from the human or ConsensFlow), you are not the lead and have no board identity: never run `{{cf}}`; answer your parent in your final message.
+<!-- lead: history -->
+    {{cf}} history                    after the person switched you to another harness: what they and your earlier windows said (--page 2, --find "…")
 <!-- lead: keep -->
 Keep this lead role after a new or resumed native session.
 

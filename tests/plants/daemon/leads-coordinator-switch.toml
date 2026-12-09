@@ -1,0 +1,172 @@
+# Leads step 14a (T-2681, `[LEAD-25]`): a coordinator's switch with its hand-over, the chief's
+# and a lead's through one core (the engine's `switch_coordinator` and `perform_switch`, the
+# ledger's `switch_coordinator`), and `cf history` read by its caller's own participant id. Each
+# plant is a bug the test it names was written for.
+
+[[plant]]
+name = "leads coordinator switch: the route reads the chief's history for any caller"
+meant = "a_lead_reads_its_own_history_and_the_chief_its_own_and_a_member_none"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history::tests::a_lead_reads_its_own_history_and_the_chief_its_own_and_a_member_none"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/history.rs"
+find = "        .coordinator_history(project, caller.participant.id)?;"
+replace = "        .chief_history(project)?;"
+
+[[plant]]
+name = "leads coordinator switch: the route lets only the chief read a history"
+meant = "a_lead_reads_its_own_history_and_the_chief_its_own_and_a_member_none"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history::tests::a_lead_reads_its_own_history_and_the_chief_its_own_and_a_member_none"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/history.rs"
+find = "    if !caller.participant.seat().coordinates() {\n"
+replace = "    if !caller.participant.seat().is_chief() {\n"
+
+[[plant]]
+name = "leads coordinator switch: the route reads out any message of the project"
+meant = "a_header_naming_another_s_mail_prints_none_of_its_words"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history::tests::a_header_naming_another_s_mail_prints_none_of_its_words"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/history.rs"
+find = "            .filter(|found| may_read(found, reader))"
+replace = "            .filter(|found| found.project_id == reader.project_id || may_read(found, reader))"
+
+[[plant]]
+name = "leads coordinator switch: a reader may read any message of its project"
+meant = "a_header_naming_another_s_mail_prints_none_of_its_words"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history::tests::a_header_naming_another_s_mail_prints_none_of_its_words"],
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_lead_s_hand_over_counts_the_pages_its_history_reads"],
+]
+[[plant.edit]]
+file = "crates/cf-engine/src/handoff.rs"
+find = "    message.project_id == reader.project_id\n        && (message.recipient_id == reader.id\n"
+replace = "    message.project_id == reader.project_id\n        || (message.recipient_id == reader.id\n"
+
+[[plant]]
+name = "leads coordinator switch: the ledger switches the chief's row for any coordinator"
+meant = "two_coordinators_waiting_each_switch_at_their_own_turn_s_end"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::two_coordinators_waiting_each_switch_at_their_own_turn_s_end"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "        let moved = self.seams.ledger.borrow_mut().switch_coordinator(\n            project.id,\n            who.id,\n"
+replace = "        let moved = self.seams.ledger.borrow_mut().switch_coordinator(\n            project.id,\n            project\n                .participants\n                .iter()\n                .find(|p| p.seat().is_chief())\n                .map_or(who.id, |p| p.id),\n"
+
+[[plant]]
+name = "leads coordinator switch: the chief's window is the one launched after any switch"
+meant = "two_coordinators_waiting_each_switch_at_their_own_turn_s_end"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::two_coordinators_waiting_each_switch_at_their_own_turn_s_end"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "            .find(|participant| participant.id == who.id && participant.left_at.is_none())"
+replace = "            .find(|participant| participant.seat().is_chief() && participant.left_at.is_none())"
+
+[[plant]]
+name = "leads coordinator switch: a lead's hand-over is written from the chief's history"
+meant = "an_open_lead_switched_to_another_harness_opens_afresh_with_one_note_and_nobody_else_hears"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::an_open_lead_switched_to_another_harness_opens_afresh_with_one_note_and_nobody_else_hears"],
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::"],
+]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "            .coordinator_history(project.id, who.id)?;\n        let reader = Reader::of(who);"
+replace = "            .chief_history(project.id)?;\n        let reader = Reader::of(who);"
+
+[[plant]]
+name = "leads coordinator switch: what was on its way is given back before the window closed"
+meant = "a_switch_whose_window_will_not_close_keeps_what_was_on_its_way"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_switch_whose_window_will_not_close_keeps_what_was_on_its_way"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "            let delivering = record.delivery.borrow_mut().delivering.take();\n"
+replace = "            let delivering = record.delivery.borrow_mut().delivering.take();\n            if let Some(given) = &delivering {\n                self.give_back(given.message, \"the chief was switched before it arrived\")?;\n            }\n"
+
+[[plant]]
+name = "leads coordinator switch: a window that would not close loses what was on its way"
+meant = "a_switch_whose_window_will_not_close_keeps_what_was_on_its_way"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_switch_whose_window_will_not_close_keeps_what_was_on_its_way"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "                    record.delivery.borrow_mut().delivering = delivering;\n                    *record.pending_switch.borrow_mut() = Some(PendingSwitch {"
+replace = "                    let _ = delivering;\n                    *record.pending_switch.borrow_mut() = Some(PendingSwitch {"
+
+[[plant]]
+name = "leads coordinator switch: a lead's switch refused by its window drops the switch that waited"
+meant = "a_lead_s_switch_refused_by_its_window_keeps_the_switch_that_waited"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_lead_s_switch_refused_by_its_window_keeps_the_switch_that_waited"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/lead_switch.rs"
+find = "                Ok(Switched::Kept) => {\n                    kept(&this);\n"
+replace = "                Ok(Switched::Kept) => {\n                    let _ = &kept;\n"
+
+[[plant]]
+name = "leads coordinator switch: a removal readdresses the seat notes of the one who left"
+meant = "a_removal_cancels_the_seat_notes_of_the_one_who_left_and_readdresses_none"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::a_removal_cancels_the_seat_notes_of_the_one_who_left_and_readdresses_none"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "    cancel_seat_notes(store, heirs)?;\n"
+replace = "    let _ = cancel_seat_notes;\n"
+
+[[plant]]
+name = "leads coordinator switch: an older message is given before a lead's hand-over"
+meant = "a_lead_s_hand_over_heads_its_queue"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::a_lead_s_hand_over_heads_its_queue"],
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::at_the_resume_after_a_suspended_switch_the_fresh_window_is_given_its_note_first"],
+]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/delivery.rs"
+find = "AND (substr(m.body, 1, {}) = '{LEAD_HANDOVER}' \\"
+replace = "AND (substr(m.body, 1, {}) = '{LEAD_HANDOVER}' AND 0 \\"
+
+[[plant]]
+name = "leads coordinator switch: the chief's open work names a brief held from it"
+meant = "the_chief_s_open_work_names_an_inherited_held_brief_by_number_only"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::the_chief_s_open_work_names_an_inherited_held_brief_by_number_only"],
+  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_hand_over_names_an_inherited_held_brief_by_number_only"],
+]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "            if crate::lead_switch::brief_held_from(store, &row, who)? {"
+replace = "            if crate::lead_switch::brief_held_from(store, &row, who)? && false {"
+
+[[plant]]
+name = "leads coordinator switch: the note asking where things stand is pasted unpaced"
+meant = "the_note_that_asks_where_things_stand_waits_for_the_settle"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::the_note_that_asks_where_things_stand_waits_for_the_settle"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "                match self.paced(record, &asked).await? {"
+replace = "                match Pace::Go {"
+
+[[plant]]
+name = "leads coordinator switch: a lead's last switch is read from the chief's row"
+meant = "a_lead_s_switch_is_its_own_last_switch_and_not_the_chief_s"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::a_lead_s_switch_is_its_own_last_switch_and_not_the_chief_s"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "    let row = coordinator(store, project_id, who)?;\n    Ok(row.switched_from_harness.map(|harness| LastSwitch {"
+replace = "    let chief = store.participant_by_handle(project_id, \"chief\")?.id;\n    let row = coordinator(store, project_id, chief.min(who))?;\n    Ok(row.switched_from_harness.map(|harness| LastSwitch {"
+
+[[plant]]
+name = "leads coordinator switch: a lead's read of its history is written down as the chief's"
+meant = "a_read_of_the_history_is_logged_for_its_seat"
+runs = [
+  ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::a_read_of_the_history_is_logged_for_its_seat"],
+  ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::history::tests::each_read_is_written_down_for_its_reader"],
+]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "        if row.seat().is_chief() {\n            return store.log(\n                project_id,\n                \"chief.history.read\","
+replace = "        if row.seat().coordinates() {\n            return store.log(\n                project_id,\n                \"chief.history.read\","
+
+[[plant]]
+name = "leads coordinator switch: the note asking where things stand goes to the chief"
+meant = "a_lead_asked_where_things_stand_switches_once_it_answers"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_switch::a_lead_asked_where_things_stand_switches_once_it_answers"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "            .seat_note(project, who.id, &body)?)"
+replace = "            .note(\n                project,\n                &cf_ledger::NewNote {\n                    from: None,\n                    to: \"chief\".to_owned(),\n                    body,\n                    task: None,\n                },\n            )?)"

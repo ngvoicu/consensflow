@@ -1,5 +1,7 @@
-//! The chief across a Switch chief: the switch itself, what it was switched
-//! from, and what a chief that takes over reads, its history and its open work.
+//! A coordinator across a switch of its harness (Switch chief, and a lead's since leads step
+//! 14): the switch itself, what it was switched from, and what a coordinator that takes over
+//! reads, its history and its open work. Each is read and written by the coordinator's own
+//! participant id; the chief's wrappers find the chief and delegate.
 
 use cf_proto::ledger::{
     ChiefConversation, ChiefOpenWork, LastSwitch, ProjectView, SwitchedFrom, TaskView,
@@ -12,7 +14,10 @@ use crate::messages::{has_standing_answer, hold_said, is_busy_note};
 use crate::model::{self, sql_list, LedgerError, FINISHED_TASK_STATES};
 use crate::projects::known_project;
 use crate::store::Store;
-use crate::views::{conversation_view, message_view, task_view, MESSAGE_SELECT, TASK_SELECT};
+use crate::views::{
+    conversation_view, message_view, task_view, ParticipantRow, MESSAGE_SELECT, PARTICIPANT_SELECT,
+    TASK_SELECT,
+};
 
 /// The human's Switch chief: the harness the chief runs on from now on and the model of it
 /// the human picked (CHF-04), and whether the old chief was stopped mid-turn.
@@ -54,12 +59,23 @@ pub(crate) fn chief_history(
     project_id: i64,
 ) -> Result<Vec<ChiefConversation>, LedgerError> {
     let chief = store.participant_by_handle(project_id, "chief")?;
+    coordinator_history(store, project_id, chief.id)
+}
+
+/// Coordinator `who`'s ended conversations, oldest first, with their items: what its
+/// `cf history` pages. Another's are never in it: a chief added after a removal has a new id.
+pub(crate) fn coordinator_history(
+    store: &Store,
+    project_id: i64,
+    who: i64,
+) -> Result<Vec<ChiefConversation>, LedgerError> {
+    let who = coordinator(store, project_id, who)?;
     let conversations = store
         .db
         .prepare(
             "SELECT * FROM conversation WHERE participant_id = ? AND ended_at IS NOT NULL ORDER BY id",
         )?
-        .query_map([chief.id], conversation_view)?
+        .query_map([who.id], conversation_view)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     conversations
         .into_iter()
@@ -70,6 +86,28 @@ pub(crate) fn chief_history(
             })
         })
         .collect()
+}
+
+/// Participant `who` of `project_id` where it is a coordinator (present or removed), else
+/// `not-a-coordinator`.
+fn coordinator(store: &Store, project_id: i64, who: i64) -> Result<ParticipantRow, LedgerError> {
+    store.project_row(project_id)?;
+    let row: Option<ParticipantRow> = store
+        .db
+        .query_row(
+            &format!("{PARTICIPANT_SELECT} WHERE p.id = ? AND p.project_id = ?"),
+            params![who, project_id],
+            ParticipantRow::read,
+        )
+        .optional()?;
+    match row {
+        Some(row) if row.seat().coordinates() => Ok(row),
+        _ => Err(LedgerError::refused_with(
+            "not-a-coordinator",
+            format!("participant {who} is no coordinator of project {project_id}"),
+            409,
+        )),
+    }
 }
 
 /// What waits on the chief now, for a chief that takes over: members'
@@ -85,6 +123,18 @@ pub(crate) fn chief_open_work(
     project_id: i64,
 ) -> Result<ChiefOpenWork, LedgerError> {
     let chief = store.participant_by_handle(project_id, "chief")?;
+    coordinator_open_work(store, project_id, chief.id)
+}
+
+/// What waits on coordinator `who`, for its hand-over, by [`chief_open_work`]'s rules. A task
+/// whose brief is held from `who` (`brief_held_from`) has its title and brief emptied and its
+/// number in `unread`: the hand-over names it by number only.
+pub(crate) fn coordinator_open_work(
+    store: &Store,
+    project_id: i64,
+    who: i64,
+) -> Result<ChiefOpenWork, LedgerError> {
+    let chief = coordinator(store, project_id, who)?;
     let finished = sql_list(&FINISHED_TASK_STATES);
     let standing_answer = has_standing_answer("m");
     // A tracked question follows the task its window holds. A taskless window
@@ -125,12 +175,38 @@ pub(crate) fn chief_open_work(
         .query_map(params![project_id, chief.id], task_view)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let held = held_tasks(store, project_id, chief.id)?;
+    let mut unread = Vec::new();
     Ok(ChiefOpenWork {
         questions,
-        results,
-        own,
-        held,
+        results: unheld(store, &chief, results, &mut unread)?,
+        own: unheld(store, &chief, own, &mut unread)?,
+        held: unheld(store, &chief, held, &mut unread)?,
+        unread,
     })
+}
+
+/// `tasks` as `who` may read them: one whose brief is held from it keeps its number and state,
+/// and nothing of its words, and its number goes in `unread`.
+fn unheld(
+    store: &Store,
+    who: &ParticipantRow,
+    tasks: Vec<TaskView>,
+    unread: &mut Vec<i64>,
+) -> Result<Vec<TaskView>, LedgerError> {
+    tasks
+        .into_iter()
+        .map(|mut task| {
+            let row = crate::tasks::task_row_by_id(store, task.id)?;
+            if crate::lead_switch::brief_held_from(store, &row, who)? {
+                task.title = String::new();
+                task.body = String::new();
+                if !unread.contains(&task.number) {
+                    unread.push(task.number);
+                }
+            }
+            Ok(task)
+        })
+        .collect()
 }
 
 /// The tasks `chief` gave that are held now by a hold it is told of once (out of quota, an
@@ -202,14 +278,8 @@ fn member_gone(store: &Store, task_id: i64) -> Result<Option<String>, LedgerErro
         .optional()?)
 }
 
-/// The human's Switch chief: the chief runs on the harness and the model picked from now
-/// on, and on no saved agent: one an older chief named is let go. Its conversation ends
-/// here: a conversation belongs to one harness, and every switch starts a fresh one that
-/// reads the history, whose first launch has asked for no model yet. What it was out of
-/// quota for was the old harness's account, so that clears. The window is the caller's to
-/// close before and open after. The chief keeps what it was switched from (the harness and
-/// the model picked for it, or the saved agent an old chief ran on), and whether the old
-/// chief was stopped mid-turn, for the handoff to say.
+/// The human's Switch chief: the chief in the project now, by its seat ([`switch_coordinator`]);
+/// none is refused `no-chief` before anything is written.
 pub(crate) fn switch_chief(
     store: &mut Store,
     project_id: i64,
@@ -219,36 +289,115 @@ pub(crate) fn switch_chief(
     model::require_model_id(&switch.model)?;
     model::parse_model_name(switch.model_name.as_ref().map(|name| json!(name)).as_ref())?;
     store.write(|store| {
-        // The chief in the project now, by its seat: none is refused before anything is written.
-        let chief = crate::actor::chief_of(store, project_id)?.ok_or_else(|| {
-            crate::actor::no_chief(format!("no chief in project {project_id}"))
-        })?;
+        let chief = crate::actor::chief_of(store, project_id)?
+            .ok_or_else(|| crate::actor::no_chief(format!("no chief in project {project_id}")))?;
+        switch_coordinator(store, project_id, chief.id, switch)
+    })
+}
+
+/// The person's switch of coordinator `who`: it runs on the harness and the model picked from
+/// now on, and on no saved agent: one an older chief named is let go. Its conversation ends
+/// here: a conversation belongs to one harness, and every switch starts a fresh one that reads
+/// the history, whose first launch has asked for no model yet. What it was out of quota for was
+/// the old harness's account, so that clears. The window is the caller's to close before and
+/// open after. The coordinator keeps what it was switched from (the harness and the model
+/// picked for it, or the saved agent an old chief ran on), and whether its turn was stopped
+/// midway, for the hand-over to say. `who` is the project's present chief (else `no-chief`) or
+/// a present lead (else `no-lead`, `lead-removed`); anyone else is `not-a-coordinator`. A lead
+/// whose pick is what it runs on now, needing no edit, writes nothing. A lead's queued
+/// fresh-start note of leads step 11d, and its note that a turn was cut, spoke of the
+/// conversation that ended, and are taken back.
+pub(crate) fn switch_coordinator(
+    store: &mut Store,
+    project_id: i64,
+    who: i64,
+    switch: &ChiefSwitch,
+) -> Result<ProjectView, LedgerError> {
+    let harness = model::require_harness(&switch.harness)?;
+    model::require_model_id(&switch.model)?;
+    model::parse_model_name(switch.model_name.as_ref().map(|name| json!(name)).as_ref())?;
+    store.write(|store| {
+        let row = coordinator(store, project_id, who)?;
+        let chief = row.seat().is_chief();
+        if chief {
+            let present = crate::actor::chief_of(store, project_id)?;
+            if present.is_none_or(|present| present.id != who) {
+                return Err(crate::actor::no_chief(format!(
+                    "no chief in project {project_id}"
+                )));
+            }
+        } else {
+            crate::leads::present_lead(store, project_id, who)?;
+            if crate::lead_switch::same_pick(
+                &row,
+                harness,
+                &switch.model,
+                switch.effort.as_deref(),
+            ) {
+                return known_project(store, project_id);
+            }
+        }
         store.db.execute(
             "UPDATE participant SET harness = ?, model = ?, effort = ?, model_name = ?, agent = NULL, launched_model = NULL,
            gone_model = NULL, out_until = NULL, out_kind = NULL, needs_edit = 0, out_form = NULL, switched_from_harness = ?, switched_from_model = ?,
            switched_from_agent = ?, switched_from_cut = ?
          WHERE id = ?",
             params![
-                switch.harness,
+                if chief { switch.harness.as_str() } else { harness },
                 switch.model,
                 switch.effort,
                 switch.model_name,
-                chief.harness,
-                chief.model,
-                chief.agent,
+                row.harness,
+                row.model,
+                row.agent,
                 i64::from(switch.cut),
-                chief.id
+                row.id
             ],
         )?;
         let at = store.at();
         store.db.execute(
             "UPDATE conversation SET ended_at = ? WHERE participant_id = ? AND ended_at IS NULL",
-            params![at, chief.id],
+            params![at, row.id],
         )?;
+        if !chief {
+            for (opening, why) in [
+                (crate::lead_switch::LEAD_AFRESH, "the lead was switched again"),
+                (crate::meeting::CHIEF_CUT, "the lead was started afresh"),
+            ] {
+                let queued: Vec<i64> = store
+                    .db
+                    .prepare(
+                        "SELECT id FROM message
+                          WHERE recipient_id = ?1 AND sender_id IS NULL AND kind = 'note'
+                            AND state = 'queued' AND substr(body, 1, ?2) = ?3
+                          ORDER BY id",
+                    )?
+                    .query_map(
+                        params![row.id, opening.chars().count() as i64, opening],
+                        |found| found.get(0),
+                    )?
+                    .collect::<rusqlite::Result<_>>()?;
+                for id in queued {
+                    crate::messages::cancel_message(store, id, why)?;
+                }
+            }
+            store.log(
+                project_id,
+                "lead.switched",
+                json!({
+                    "participant": row.id,
+                    "handle": row.handle,
+                    "from": { "harness": row.harness, "model": row.model, "effort": row.effort },
+                    "to": { "harness": harness, "model": switch.model, "effort": switch.effort },
+                    "cut": switch.cut,
+                }),
+            )?;
+            return known_project(store, project_id);
+        }
         // A chief from before a chief was a model ran on a saved agent: its switch keeps it,
         // as Node's event and handoff named it (Calliope's P3, T-955).
-        let mut from = json!({ "harness": chief.harness, "model": chief.model });
-        if let Some(agent) = &chief.agent {
+        let mut from = json!({ "harness": row.harness, "model": row.model });
+        if let Some(agent) = &row.agent {
             from["agent"] = json!(agent);
         }
         store.log(
@@ -273,11 +422,41 @@ pub(crate) fn history_read(
     tools: bool,
 ) -> Result<(), LedgerError> {
     store.write(|store| {
-        store.project_row(project_id)?;
+        let chief = crate::actor::chief_of(store, project_id)?
+            .ok_or_else(|| crate::actor::no_chief(format!("no chief in project {project_id}")))?;
+        coordinator_history_read(store, project_id, chief.id, page, find, tools)
+    })
+}
+
+/// Coordinator `who` read its history (`cf history`): `chief.history.read` for the chief, as
+/// ever, and `lead.history.read`, naming the lead, for a lead.
+pub(crate) fn coordinator_history_read(
+    store: &mut Store,
+    project_id: i64,
+    who: i64,
+    page: i64,
+    find: Option<&str>,
+    tools: bool,
+) -> Result<(), LedgerError> {
+    store.write(|store| {
+        let row = coordinator(store, project_id, who)?;
+        if row.seat().is_chief() {
+            return store.log(
+                project_id,
+                "chief.history.read",
+                json!({ "page": page, "find": find, "tools": tools }),
+            );
+        }
         store.log(
             project_id,
-            "chief.history.read",
-            json!({ "page": page, "find": find, "tools": tools }),
+            "lead.history.read",
+            json!({
+                "participant": row.id,
+                "handle": row.handle,
+                "page": page,
+                "find": find,
+                "tools": tools,
+            }),
         )
     })
 }
@@ -290,12 +469,22 @@ pub(crate) fn last_switch(
     project_id: i64,
 ) -> Result<Option<LastSwitch>, LedgerError> {
     let chief = store.participant_by_handle(project_id, "chief")?;
-    Ok(chief.switched_from_harness.map(|harness| LastSwitch {
+    last_switch_of(store, project_id, chief.id)
+}
+
+/// Coordinator `who`'s latest switch, by [`last_switch`]'s rules; none before any.
+pub(crate) fn last_switch_of(
+    store: &Store,
+    project_id: i64,
+    who: i64,
+) -> Result<Option<LastSwitch>, LedgerError> {
+    let row = coordinator(store, project_id, who)?;
+    Ok(row.switched_from_harness.map(|harness| LastSwitch {
         from: SwitchedFrom {
             harness,
-            model: chief.switched_from_model.or(chief.switched_from_agent),
+            model: row.switched_from_model.or(row.switched_from_agent),
         },
-        cut: chief.switched_from_cut == 1,
+        cut: row.switched_from_cut == 1,
     }))
 }
 

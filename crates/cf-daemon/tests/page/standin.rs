@@ -293,6 +293,8 @@ impl Engine for Standin {
         _: i64,
         _: i64,
         _: SwitchTo,
+        _: SwitchWhen,
+        _: bool,
     ) -> Work<'_, Result<ParticipantView, EngineError>> {
         unreachable!("A lead's switch is not part of the recorded page traces")
     }
