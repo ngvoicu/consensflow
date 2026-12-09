@@ -65,8 +65,8 @@ meant = "a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_on
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/giving.rs"
-find = "        crate::messages::close_untracked_on_move(store, &task)?;\n"
-replace = ""
+find = "        let withdrawn = crate::messages::close_untracked_on_move(store, &task)?;\n"
+replace = "        let withdrawn = Vec::new();\n"
 
 [[plant]]
 name = "finish and gate: a resume into a fresh window leaves a question from before tracking answerable"
@@ -74,8 +74,8 @@ meant = "a_resume_into_a_fresh_window_closes_a_question_from_before_tracking"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_resume_into_a_fresh_window_closes_a_question_from_before_tracking"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/pausing.rs"
-find = "            crate::messages::close_untracked_on_move(store, &task)?;\n"
-replace = ""
+find = "            let withdrawn = crate::messages::close_untracked_on_move(store, &task)?;\n"
+replace = "            let withdrawn = Vec::new();\n"
 
 [[plant]]
 name = "finish and gate: a moved question from before tracking is refused as withdrawn, not as moved"
@@ -112,3 +112,39 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = "            let earlier = crate::messages::untracked_open_questions(store, task.id, Some(window))?;\n"
 replace = "            let earlier: Vec<i64> = Vec::new();\n            let _ = window;\n"
+
+[[plant]]
+name = "finish and gate: a declined landing is no longer its owner's to read"
+meant = "a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "land::a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "            && (sender == Some(reader.id) || !withdrawn_at_the_gate(store, message)?));\n"
+replace = "            && (sender == Some(-1) || !withdrawn_at_the_gate(store, message)?));\n"
+
+[[plant]]
+name = "finish and gate: a declined landing is out of its owner's inbox list"
+meant = "a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "land::a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                            AND m.sender_id IS NOT m.recipient_id AND {})\n"
+replace = "                            AND m.sender_id IS NOT -1 AND {})\n"
+
+[[plant]]
+name = "finish and gate: a take-back's note leaves out the held answer its move withdrew"
+meant = "a_take_back_names_the_held_answer_it_withdrew_with_a_question_from_before_tracking"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_take_back_names_the_held_answer_it_withdrew_with_a_question_from_before_tracking"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "                transfer(store, &task, member, &delivery_body(&task))?.with_withdrawn(withdrawn),\n"
+replace = "                transfer(store, &task, member, &delivery_body(&task))?.with_withdrawn(Vec::new()),\n"
+
+[[plant]]
+name = "finish and gate: a fresh-window resume tells nothing of the held answer its move withdrew"
+meant = "a_resume_into_a_fresh_window_names_the_held_answer_it_withdrew"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_resume_into_a_fresh_window_names_the_held_answer_it_withdrew"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/pausing.rs"
+find = "                .with_withdrawn(withdrawn);\n"
+replace = "                .with_withdrawn(Vec::new());\n"

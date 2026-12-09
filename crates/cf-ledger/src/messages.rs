@@ -831,7 +831,7 @@ pub(crate) fn close_by_the_result(
     task: &TaskRow,
     ids: &[i64],
 ) -> Result<(), LedgerError> {
-    close_questions(store, task, ids, &gave_result_reason(task.number))
+    close_questions(store, task, ids, &gave_result_reason(task.number)).map(|_| ())
 }
 
 /// The questions of `task` from before questions were tracked (no binding of theirs) that a
@@ -862,23 +862,26 @@ pub(crate) fn untracked_open_questions(
 }
 
 /// A move of `task` to another window closes its questions from before tracking as it closes
-/// a tracked one ([`MOVED_QUESTION`]): nobody answers the window that left.
+/// a tracked one ([`MOVED_QUESTION`]): nobody answers the window that left. The answers to them
+/// it withdrew from the gate, for the move's note to name.
 pub(crate) fn close_untracked_on_move(
     store: &mut Store,
     task: &TaskRow,
-) -> Result<(), LedgerError> {
+) -> Result<Vec<i64>, LedgerError> {
     let ids = untracked_open_questions(store, task.id, None)?;
     close_questions(store, task, &ids, MOVED_QUESTION)
 }
 
 /// Withdraws the questions `ids` of `task` for `reason`, their doors shut and their holding
-/// closed, and each answer to them still held at the gate with them (its event says so).
+/// closed, and each answer to them still held at the gate with them (its event says so). The
+/// answers withdrawn.
 fn close_questions(
     store: &mut Store,
     task: &TaskRow,
     ids: &[i64],
     reason: &str,
-) -> Result<(), LedgerError> {
+) -> Result<Vec<i64>, LedgerError> {
+    let mut withdrawn = Vec::new();
     for id in ids {
         let held: Vec<i64> = store
             .db
@@ -898,6 +901,7 @@ fn close_questions(
                 "message.cancelled",
                 json!({ "message": answer, "reason": reason, "gated": true }),
             )?;
+            withdrawn.push(answer);
         }
         store.db.execute(
             "UPDATE message SET state = 'cancelled', reason = ?1,
@@ -910,7 +914,7 @@ fn close_questions(
             [id],
         )?;
     }
-    Ok(())
+    Ok(withdrawn)
 }
 
 /// A question recorded before holding tracking keeps the earlier refusal.
@@ -990,18 +994,19 @@ pub(crate) fn may_read(
     if message.project_id != reader.project_id {
         return Ok(false);
     }
-    if message.recipient_id == reader.id && !passed_on(store, reader, message)? {
-        return Ok(message.state != "gated"
-            && !(message.is_fact()
-                && message.state == "cancelled"
-                && message.delivered_at.is_none())
-            && !withdrawn_at_the_gate(store, message)?);
-    }
     let sender: Option<i64> = store.db.query_row(
         "SELECT sender_id FROM message WHERE id = ?",
         [message.id],
         |row| row.get(0),
     )?;
+    if message.recipient_id == reader.id && !passed_on(store, reader, message)? {
+        // What it sent itself (a held landing) is its own still once withdrawn or declined.
+        return Ok(message.state != "gated"
+            && !(message.is_fact()
+                && message.state == "cancelled"
+                && message.delivered_at.is_none())
+            && (sender == Some(reader.id) || !withdrawn_at_the_gate(store, message)?));
+    }
     if sender == Some(reader.id) {
         return Ok(true);
     }
@@ -1198,10 +1203,12 @@ pub(crate) fn readable_inbox(
         .db
         .prepare(
             // Nor one withdrawn or declined while it waited at the gate: its recipient never
-            // reads it ([`withdrawn_at_the_gate`]), in the list as in full (T-2655, 3).
+            // reads it ([`withdrawn_at_the_gate`]), in the list as in full (T-2655, 3), unless
+            // it sent it to itself.
             &format!(
                 "SELECT id FROM message m WHERE m.recipient_id = ? AND m.state != 'gated'
-                   AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND {})
+                   AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL
+                            AND m.sender_id IS NOT m.recipient_id AND {})
                  ORDER BY m.id DESC",
                 withdrawn_at_the_gate_sql("m")
             ),

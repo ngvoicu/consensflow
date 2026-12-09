@@ -1341,8 +1341,9 @@ pub(crate) fn resume_task(
                 ));
             }
             crate::holding::close_task(store, &task, Some(&format!("T-{} is open for a fresh window.", task.number)))?;
-            crate::messages::close_untracked_on_move(store, &task)?;
-            let carried = transfer(store, &task, &assignee, &delivery_body(&task))?;
+            let withdrawn = crate::messages::close_untracked_on_move(store, &task)?;
+            let carried = transfer(store, &task, &assignee, &delivery_body(&task))?
+                .with_withdrawn(withdrawn);
             let at = store.at();
             // Taken from its session: no Resume of its project is to resume it, and the hold
             // it had with that session holds no more.

@@ -562,3 +562,83 @@ fn a_result_closes_and_names_an_earlier_windows_question_from_before_tracking() 
     assert_ne!(w.message(own).state, "cancelled");
     assert!(!result.contains(&format!("m-{own}")), "{result}");
 }
+
+/// In a project with a gate: T-1 opened for the tier, given to a session of zeus, its brief
+/// passed on and received, a question of the session's from before tracking, and the chief's
+/// answer held at the gate. The task and the answer.
+fn untracked_answer_held(w: &mut World) -> (i64, i64) {
+    let task = w.open("Parser").task.number;
+    let given = w.assign(task, "zeus");
+    let (brief, session) = (
+        given.message.expect("a brief").id,
+        given.task.assignee.expect("its session"),
+    );
+    w.ledger.approve_message(brief, "human").expect("passed on");
+    w.deliver(brief);
+    let question = w.ask(&session, task, "Which format?").id;
+    if w.message(question).state == "gated" {
+        w.ledger
+            .approve_message(question, "human")
+            .expect("passed on");
+    }
+    w.deliver(question);
+    w.edit(|db| {
+        db.execute(
+            "DELETE FROM question_binding WHERE question_id = ?",
+            [question],
+        )
+        .unwrap();
+    });
+    let answer = w.answer(question, "JSON").id;
+    assert_eq!(w.message(answer).state, "gated");
+    (task, answer)
+}
+
+/// The chief's note of T-`task` that names what was withdrawn with it.
+fn withdrawn_note(w: &World, task: i64) -> Option<cf_ledger::MessageView> {
+    w.ledger
+        .task(w.project, task)
+        .unwrap()
+        .expect("the task")
+        .messages
+        .into_iter()
+        .find(|m| {
+            m.kind == "note"
+                && m.recipient == "chief"
+                && m.body
+                    .contains("Withdrawn with it, still waiting for the human")
+        })
+}
+
+#[test]
+fn a_take_back_names_the_held_answer_it_withdrew_with_a_question_from_before_tracking() {
+    let mut w = gated_world();
+    let (task, answer) = untracked_answer_held(&mut w);
+    w.ledger
+        .release_task(w.project, task, "zeus is busy")
+        .expect("taken back");
+    assert_eq!(w.message(answer).state, "cancelled");
+    let note = withdrawn_note(&w, task).expect("the chief is told what went with it");
+    assert!(note.body.contains(&format!("m-{answer}")), "{}", note.body);
+    assert_eq!(note.state, "queued", "a decision for the chief: typed");
+}
+
+#[test]
+fn a_resume_into_a_fresh_window_names_the_held_answer_it_withdrew() {
+    let mut w = gated_world();
+    let (task, answer) = untracked_answer_held(&mut w);
+    w.pause(task);
+    w.edit(|db| {
+        db.execute(
+            "UPDATE participant SET left_at = '2026-09-19T12:00:00.000Z'
+              WHERE id = (SELECT assignee_id FROM task WHERE number = ?)",
+            [task],
+        )
+        .unwrap();
+    });
+    w.resume(task, "Go on");
+    assert_eq!(w.state(task), "open");
+    assert_eq!(w.message(answer).state, "cancelled");
+    let note = withdrawn_note(&w, task).expect("the chief is told what went with it");
+    assert!(note.body.contains(&format!("m-{answer}")), "{}", note.body);
+}
