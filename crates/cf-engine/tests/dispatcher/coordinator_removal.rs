@@ -516,3 +516,58 @@ fn a_launch_asked_for_before_the_removal_opens_no_window_of_the_one_who_left_and
         two.c.close();
     }
 }
+
+/// Leads step 13b: the person's meeting is with the chief, so the chief's removal ends it in the
+/// removal's write, and a chief added after has its mail typed in; a lead's removal keeps it.
+#[test]
+fn a_chief_removed_in_a_meeting_ends_it_and_the_chief_added_after_has_its_mail() {
+    let two = two();
+    two.c
+        .ledger
+        .borrow_mut()
+        .set_meeting(two.project, true)
+        .unwrap();
+    let removed = two
+        .c
+        .remove_coordinator(two.project, two.chief, Handover::default())
+        .expect("removed");
+    assert_eq!(removed.who.handle, "chief-1");
+    assert_eq!(two.c.project(two.project).meeting, None, "ended with it");
+    two.settle();
+    two.c
+        .add_chief(
+            two.project,
+            cf_ledger::NewChief {
+                harness: "claude-code".to_owned(),
+                model: Some("claude-opus-5".to_owned()),
+                effort: None,
+                model_name: None,
+            },
+            None,
+        )
+        .expect("a chief");
+    two.settle();
+    let note = two.c.note(two.project, "human", "chief", "Welcome aboard.");
+    two.settle();
+    assert_eq!(two.c.message(note.id).state, "delivered", "not held");
+    assert_eq!(typed(&two.c, "chief", note.id), 1, "typed in once");
+    two.c.close();
+}
+
+#[test]
+fn a_lead_removed_in_the_chief_s_meeting_leaves_the_meeting_on() {
+    let two = two();
+    two.c
+        .ledger
+        .borrow_mut()
+        .set_meeting(two.project, true)
+        .unwrap();
+    two.c
+        .remove_coordinator(two.project, two.lead, Handover::default())
+        .expect("removed");
+    assert!(two.c.project(two.project).meeting.is_some(), "kept");
+    let note = two.c.note(two.project, "human", "chief", "Still here?");
+    two.settle();
+    assert_eq!(typed(&two.c, "chief", note.id), 0, "held by the meeting");
+    two.c.close();
+}

@@ -1,22 +1,31 @@
-//! A lead's edit of its harness, model or effort (leads step 11d, `[LEAD-22]`; design `leads`
-//! section 6, "Editing a lead"): the lead starts afresh. Its conversation ends, it runs on what
-//! was picked, keeping its participant (id and handle) and everything that is its participant's
-//! (features, tasks, queue), and one note of ConsensFlow's own waits as its first message: that
-//! the person started it afresh, and where its work is. The window is the engine's to close
-//! before and open after; this is the one write between.
+//! A lead's hand-over (leads step 14, `[LEAD-25]`; design `leads` section 6, "Editing a lead"):
+//! a lead the person switched to another harness, model or effort goes on in a fresh
+//! conversation, keeping its participant (id and handle) and everything that is its
+//! participant's (features, tasks, queue), and one note of ConsensFlow's own waits as its first
+//! message: the engine's opening of the hand-over, then where its work is, by number. The
+//! switch itself is the ledger's `switch_coordinator`, one write for either seat.
 
 use cf_base::text::utf16_len;
-use cf_proto::ledger::{MessageView, ParticipantView};
+use cf_proto::ledger::MessageView;
 use rusqlite::params;
-use serde_json::json;
 
-use crate::meeting::CHIEF_CUT;
 use crate::model::{self, LedgerError, FINISHED_TASK_STATES};
 use crate::store::Store;
-use crate::views::{participant_view, ParticipantRow, TaskRow};
+use crate::views::{ParticipantRow, TaskRow};
 
-/// How every fresh-start note begins: what [`switch_lead`] knows an earlier, unread one by.
+/// How the fresh-start note of leads step 11d began. None is written any more: a ledger from
+/// that build may still hold one queued, which goes first and which a switch takes back.
 pub const LEAD_AFRESH: &str = "The person started you afresh";
+
+/// How every lead's hand-over begins: what a switch, a removal and the queue know one by.
+pub const LEAD_HANDOVER: &str = "The person switched you to";
+
+/// How the note that asks a lead where things stand, before its switch, begins.
+pub const LEAD_SWITCH_ASKED: &str = "The person is switching you to";
+
+/// The hand-over's last line, which a cut never takes.
+const LEAD_HANDOVER_LAST: &str =
+    "Then tell the person, in one line, that you have taken over and what you see as next.";
 
 /// The longest a title or a folder is quoted in the note before it is cut.
 const QUOTE_MOST: usize = 400;
@@ -27,97 +36,22 @@ const CUT: &str = "…";
 /// What a note too long even with numbers alone ends with.
 const NOTE_CUT: &str = "\n… (cut: the rest is on the board, cf task list)";
 
-/// What a lead is switched to: a harness, the model of it the person picked, and its effort.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeadSwitch {
-    pub harness: String,
-    pub model: String,
-    /// The effort it runs its model at; none for its harness's own.
-    pub effort: Option<String>,
-    /// What the harness's list calls the model; none where the list was never read.
-    pub model_name: Option<String>,
-}
-
-/// A lead's switch as it was written: the lead as it is now, and the note that waits as its
-/// first message; none where the pick was what the lead already runs on, and nothing was written.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LeadSwitched {
-    pub lead: ParticipantView,
-    pub note: Option<MessageView>,
-}
-
-/// Switches lead `lead` of `project` to `to` in one write: its harness, model and effort, its
-/// conversation ended, its quota marks and model faults cleared (they were the old pick's), an
-/// earlier fresh-start note it never read cancelled, one new note queued, and a `lead.switched`
-/// event. A pick that is what it runs on now, of a lead that needs no edit, writes nothing.
-/// An id that is no lead of the project is refused `no-lead`, a removed lead `lead-removed`.
-pub(crate) fn switch_lead(
+/// Lead `lead`'s hand-over, queued as its first message, from no one, on no task, and never
+/// held for approval: `head`, the engine's opening (it begins with [`LEAD_HANDOVER`]), then where
+/// the lead's work is, then [`LEAD_HANDOVER_LAST`]. Within a message's bound: titles and folders
+/// cut to [`QUOTE_MOST`]; where that is still too long, numbers alone; where even those are, the
+/// work cut, saying so, the last line always kept.
+pub(crate) fn lead_handover(
     store: &mut Store,
     project: i64,
     lead: i64,
-    to: &LeadSwitch,
-) -> Result<LeadSwitched, LedgerError> {
-    let harness = model::require_harness(&to.harness)?;
-    model::require_model_id(&to.model)?;
-    model::parse_model_name(to.model_name.as_ref().map(|name| json!(name)).as_ref())?;
+    head: &str,
+) -> Result<MessageView, LedgerError> {
     store.write(|store| {
         store.project_row(project)?;
         crate::leads::present_lead(store, project, lead)?;
-        let was = store.participant_row(lead)?;
-        if same_pick(&was, harness, to) {
-            return Ok(LeadSwitched {
-                lead: participant_view(&was)?,
-                note: None,
-            });
-        }
-        store.db.execute(
-            "UPDATE participant SET harness = ?, model = ?, effort = ?, model_name = ?, agent = NULL,
-               launched_model = NULL, gone_model = NULL, out_until = NULL, out_kind = NULL,
-               out_form = NULL, needs_edit = 0
-             WHERE id = ?",
-            params![harness, to.model, to.effort, to.model_name, lead],
-        )?;
-        let at = store.at();
-        store.db.execute(
-            "UPDATE conversation SET ended_at = ? WHERE participant_id = ? AND ended_at IS NULL",
-            params![at, lead],
-        )?;
-        let earlier: Vec<i64> = store
-            .db
-            .prepare(
-                "SELECT id FROM message
-                  WHERE recipient_id = ?1 AND sender_id IS NULL AND kind = 'note'
-                    AND task_id IS NULL AND state = 'queued' AND substr(body, 1, ?2) = ?3
-                  ORDER BY id",
-            )?
-            .query_map(
-                params![lead, LEAD_AFRESH.chars().count() as i64, LEAD_AFRESH],
-                |row| row.get(0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in earlier {
-            crate::messages::cancel_message(store, id, "the lead was switched again")?;
-        }
-        // A note that its turn was cut speaks of the conversation that ended: the fresh window
-        // had no such turn.
-        let cut: Vec<i64> = store
-            .db
-            .prepare(
-                "SELECT id FROM message
-                  WHERE recipient_id = ?1 AND sender_id IS NULL AND kind = 'note'
-                    AND state = 'queued' AND substr(body, 1, ?2) = ?3
-                  ORDER BY id",
-            )?
-            .query_map(
-                params![lead, CHIEF_CUT.chars().count() as i64, CHIEF_CUT],
-                |row| row.get(0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in cut {
-            crate::messages::cancel_message(store, id, "the lead was started afresh")?;
-        }
-        let now = store.participant_row(lead)?;
-        let body = note_that_fits(store, &now, to)?;
+        let row = store.participant_row(lead)?;
+        let body = handover_that_fits(store, &row, head)?;
         let note = crate::queue::queue(
             store,
             project,
@@ -128,59 +62,54 @@ pub(crate) fn switch_lead(
                 ..crate::queue::Queued::default()
             },
         )?;
-        store.log(
-            project,
-            "lead.switched",
-            json!({
-                "participant": lead,
-                "handle": was.handle,
-                "from": { "harness": was.harness, "model": was.model, "effort": was.effort },
-                "to": { "harness": harness, "model": to.model, "effort": to.effort },
-                "note": note,
-            }),
-        )?;
-        Ok(LeadSwitched {
-            lead: participant_view(&now)?,
-            note: store.message(note)?,
+        store.message(note)?.ok_or_else(|| {
+            LedgerError::refused_with("unknown-message", format!("no message {note}"), 404)
         })
     })
 }
 
+/// The hand-over's body within a message's bound ([`lead_handover`]).
+fn handover_that_fits(
+    store: &Store,
+    lead: &ParticipantRow,
+    head: &str,
+) -> Result<String, LedgerError> {
+    let max = model::MAX_BODY;
+    let whole = |work: &str| format!("{head}\n\n{work}\n\n{LEAD_HANDOVER_LAST}");
+    let body = whole(&work(store, lead, false)?);
+    if utf16_len(&body) <= max {
+        return Ok(body);
+    }
+    let bare = work(store, lead, true)?;
+    let body = whole(&bare);
+    if utf16_len(&body) <= max {
+        return Ok(body);
+    }
+    let room = max.saturating_sub(utf16_len(&whole("")) + utf16_len(NOTE_CUT));
+    let mut cut = clip(&bare, room + utf16_len(CUT));
+    cut.truncate(cut.len() - CUT.len());
+    cut.push_str(NOTE_CUT);
+    Ok(whole(&cut))
+}
+
 /// Whether `to` is what lead `was` runs on now, and it needs no edit: its harness, model and
 /// effort alike, and its window last ran on its own model (no `ran_on` on its card: a window kept
-/// on another model is switched back to its own afresh).
-fn same_pick(was: &ParticipantRow, harness: &str, to: &LeadSwitch) -> bool {
+/// on another model is switched back to its own in a fresh conversation).
+pub(crate) fn same_pick(
+    was: &ParticipantRow,
+    harness: &str,
+    model: &str,
+    effort: Option<&str>,
+) -> bool {
     was.harness.as_deref() == Some(harness)
-        && was.model.as_deref() == Some(to.model.as_str())
+        && was.model.as_deref() == Some(model)
         && was
             .launched_model
             .as_ref()
             .is_none_or(|launched| Some(launched) == was.model.as_ref())
-        && was.effort == to.effort
+        && was.effort.as_deref() == effort
         && was.needs_edit == 0
         && was.gone_model.is_none()
-}
-
-/// The note within a message's bound: titles and folders cut to [`QUOTE_MOST`]; where that is
-/// still too long, numbers alone; where even those are, cut, saying so.
-fn note_that_fits(
-    store: &Store,
-    lead: &ParticipantRow,
-    to: &LeadSwitch,
-) -> Result<String, LedgerError> {
-    let max = model::MAX_BODY;
-    let body = note(store, lead, to, false)?;
-    if utf16_len(&body) <= max {
-        return Ok(body);
-    }
-    let bare = note(store, lead, to, true)?;
-    if utf16_len(&bare) <= max {
-        return Ok(bare);
-    }
-    let mut cut = clip(&bare, max - utf16_len(NOTE_CUT) + utf16_len(CUT));
-    cut.truncate(cut.len() - CUT.len());
-    cut.push_str(NOTE_CUT);
-    Ok(cut)
 }
 
 /// `text` within `most` UTF-16 units, ending in [`CUT`] where it was cut.
@@ -202,6 +131,18 @@ fn clip(text: &str, most: usize) -> String {
     kept
 }
 
+/// Whether `task`'s brief is still held for another author (at the gate, or for the Resume: one
+/// inherited from a removed coordinator) and `who` may not read it: a hand-over names such a
+/// task by its number only.
+pub(crate) fn brief_held_from(
+    store: &Store,
+    task: &TaskRow,
+    who: &ParticipantRow,
+) -> Result<bool, LedgerError> {
+    Ok(crate::features::any_brief_held(store, task)?
+        && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(who))?)
+}
+
 /// How a task is named to the lead: its number, and its title where the lead may read its
 /// brief. A brief still held for another author (at the gate, or for the Resume: one it
 /// inherited from a removed coordinator) is named by number only, and so is every task of a
@@ -215,8 +156,7 @@ fn named(
     if bare {
         return Ok(format!("T-{}", task.number));
     }
-    let held = crate::features::any_brief_held(store, task)?;
-    if held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(lead))? {
+    if brief_held_from(store, task, lead)? {
         return Ok(format!("T-{}", task.number));
     }
     Ok(format!(
@@ -245,26 +185,13 @@ fn tasks(
 
 const FEATURE: &str = "EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)";
 
-/// The fresh-start note: that the person started the lead afresh on what was picked, that its
-/// conversation before is in its History, and where its work is, by number: its features with
-/// their folder and branch, the tasks it gave by state, its own steps, the tasks given to it, the
-/// questions to answer, and the results that wait for its decision. No word of a brief held for
-/// another, and nothing of the conversation that ended. `bare`: numbers alone.
-fn note(
-    store: &Store,
-    lead: &ParticipantRow,
-    to: &LeadSwitch,
-    bare: bool,
-) -> Result<String, LedgerError> {
-    let on = match &to.effort {
-        Some(effort) => format!("{} ({}, {effort} effort)", to.harness, to.model),
-        None => format!("{} ({})", to.harness, to.model),
-    };
-    let mut lines = vec![format!(
-        "{LEAD_AFRESH} on {on}: your conversation before has ended, and the person reads it in your History. You are still @{}: your features, tasks and queue are as they were. The board has them (cf task list, cf task get T-n), and what waits for you is in cf inbox.",
-        lead.handle
-    )];
-    let mut work = Vec::new();
+/// Where a lead's work is, by number: its features with their folder and branch, the tasks it
+/// gave by state, its own steps, the tasks given to it, the questions to answer, and the results
+/// that wait for its decision; or that nothing is open. No word of a brief held for another.
+/// `bare`: numbers alone.
+fn work(store: &Store, lead: &ParticipantRow, bare: bool) -> Result<String, LedgerError> {
+    let mut lines = Vec::new();
+    let mut open = Vec::new();
     let mut features = Vec::new();
     for task in tasks(store, lead, &format!("t.assignee_id = ?2 AND {FEATURE}"))? {
         let copy: Option<(Option<String>, Option<String>)> =
@@ -290,7 +217,7 @@ fn note(
         ));
     }
     if !features.is_empty() {
-        work.push(format!(
+        open.push(format!(
             "Your features: {}. Work on each in its own folder.",
             features.join("; ")
         ));
@@ -303,7 +230,7 @@ fn note(
         ),
     )?;
     if !gave.is_empty() {
-        work.push(format!(
+        open.push(format!(
             "Tasks you gave, at work: {}.",
             by_state(store, &gave, lead, bare)?
         ));
@@ -318,7 +245,7 @@ fn note(
     )?;
     steps.retain(undecided);
     if !steps.is_empty() {
-        work.push(format!(
+        open.push(format!(
             "Your own steps: {}.",
             by_state(store, &steps, lead, bare)?
         ));
@@ -330,7 +257,7 @@ fn note(
     )?;
     given.retain(undecided);
     if !given.is_empty() {
-        work.push(format!(
+        open.push(format!(
             "Tasks given to you: {}.",
             by_state(store, &given, lead, bare)?
         ));
@@ -344,7 +271,7 @@ fn note(
                 None => format!("m-{id}"),
             })
             .collect();
-        work.push(format!(
+        open.push(format!(
             "Questions to answer (each: cf inbox read m-N, then cf answer m-N \"…\"): {}.",
             listed.join(", ")
         ));
@@ -354,16 +281,16 @@ fn note(
             .iter()
             .map(|task| named(store, task, lead, bare))
             .collect::<Result<Vec<_>, _>>()?;
-        work.push(format!(
+        open.push(format!(
             "Results that wait for your decision (cf task get, then accept or reopen): {}.",
             listed.join(", ")
         ));
     }
-    if work.is_empty() {
+    if open.is_empty() {
         lines.push("Nothing is open for you on the board.".to_owned());
     } else {
         lines.push("Where your work is:".to_owned());
-        lines.extend(work);
+        lines.extend(open);
     }
     Ok(lines.join("\n"))
 }

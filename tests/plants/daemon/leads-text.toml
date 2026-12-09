@@ -34,8 +34,8 @@ meant = "a_lead_is_given_less_than_the_chief_and_nothing_the_chief_alone_says"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "lead::"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles/chief.rs"
-find = "\"history\" => Ok(Some(String::new())),"
-replace = "\"history\" => Ok(None),"
+find = "\"description\" | \"duty\" | \"child\" | \"history\" | \"keep\""
+replace = "\"description\" | \"duty\" | \"child\" | \"keep\""
 
 [[plant]]
 name = "leads text: a lead is named among the leads beside it"

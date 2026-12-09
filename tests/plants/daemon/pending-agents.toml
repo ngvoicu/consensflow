@@ -266,9 +266,9 @@ find = '''
         if observed.agents_pending() {
             return Ok(());
         }
-        self.perform_switch(project, chief, record, pending.to)'''
+        self.perform_switch(project, who, record, pending.to)'''
 replace = '''
-        self.perform_switch(project, chief, record, pending.to)'''
+        self.perform_switch(project, who, record, pending.to)'''
 
 [[plant]]
 name = "pending agents: the note that asks the chief where things stand waits for its agents"
@@ -294,9 +294,9 @@ meant = "a_switch_now_goes_at_once_whatever_the_chief_left_running"
 runs = ["engine-dispatcher-switching-agents"]
 
 [[plant.edit]]
-file = "crates/cf-engine/src/dispatcher.rs"
-find = '        if open && !this.is_out(&chief) && (when == SwitchWhen::Turn || note) {'
-replace = '        if open && !this.is_out(&chief) {'
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "            && !self.is_out(who)\n            && (when == SwitchWhen::Turn || note)\n"
+replace = "            && !self.is_out(who)\n"
 
 # The same rules end to end, through the real daemon and pane host: each of these
 # runs only the case of the rig that holds the rule, most of them with the edit of a
@@ -363,6 +363,6 @@ find = '''
         if observed.agents_pending() {
             return Ok(());
         }
-        self.perform_switch(project, chief, record, pending.to)'''
+        self.perform_switch(project, who, record, pending.to)'''
 replace = '''
-        self.perform_switch(project, chief, record, pending.to)'''
+        self.perform_switch(project, who, record, pending.to)'''

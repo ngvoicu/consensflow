@@ -46,8 +46,11 @@ export function featuresSaid(noCopyBecause = null) {
  *   lead, and its terminal opens beside the chief's place. A fourth is never asked for.
  * - **Edit** (the lead's card, Project settings): what it leads and its own hands change under
  *   its open window (`lead.change`), and it is told at its next rest; another harness, model or
- *   effort starts it afresh (`lead.switch`), which the dialog says before Save, and its Save
- *   says so too. Remove is here (`page.onRemove`, the handover).
+ *   effort switches it (`lead.switch`), which the dialog says before Save, and its Save says so
+ *   too. With its window open, Switch chief's two controls go with it: whether it finishes its
+ *   turn first and whether it is asked first where things stand. A lead with no turn to wait
+ *   for (its project closed, its window closed, out of quota) is switched at once, and is
+ *   offered neither. Remove is here (`page.onRemove`, the handover).
  * - **A new project's** (New project's Leads section): nothing is saved; the dialog hands the
  *   lead to the section's draft, which the project starts with.
  * - **A chief** (`chief`, a project of leads): the same pick and own hands, without what it
@@ -68,7 +71,10 @@ export class LeadDialog {
   #scope
   #ownHands
   #afresh
-  /** What it runs on: picked to make one; in an edit, only where a lead may start afresh. */
+  /** Switch chief's two controls, for an edit's new pick: when it switches, and asked first. */
+  #when
+  #askFirst
+  /** What it runs on: picked to make one; in an edit, only where a lead may be switched. */
   #pick
   #refusal
   #submit
@@ -79,7 +85,7 @@ export class LeadDialog {
    * draft's.
    */
   #opened = null
-  /** The pick the dialog opened on, for an edit: another is a fresh start. */
+  /** The pick the dialog opened on, for an edit: another is a switch. */
   #initial = null
   /** Whether a save is on its way: a second press waits for its answer. */
   #saving = false
@@ -101,6 +107,8 @@ export class LeadDialog {
     this.#pick = dialog.querySelector('.lead-pick')
     this.#ownHands = dialog.querySelector('.lead-own-hands')
     this.#afresh = dialog.querySelector('.lead-afresh')
+    this.#when = dialog.querySelector('.lead-when')
+    this.#askFirst = dialog.querySelector('.lead-note')
     this.#refusal = dialog.querySelector('.dialog-refusal')
     this.#submit = dialog.querySelector('[type="submit"]')
     this.#remove = this.#form.elements.leadRemove
@@ -112,7 +120,7 @@ export class LeadDialog {
       switchHelp: false,
     })
     for (const name of ['leadHarness', 'leadModel', 'leadEffort']) {
-      this.#form.elements[name].addEventListener('change', () => this.#sayAfresh())
+      this.#form.elements[name].addEventListener('change', () => this.#saySwitch())
     }
     this.#form.addEventListener('submit', (event) => {
       event.preventDefault()
@@ -200,8 +208,8 @@ export class LeadDialog {
           : 'Add lead'
     // Remove is the handover, step 10c's (`lead-steps.js`).
     this.#remove.hidden = kind !== 'edit' || !LATER.removal
-    // Another harness, model or effort starts a lead afresh, step 11d's (`lead-steps.js`): until
-    // then an edit changes what it leads and its own hands alone.
+    // Another harness, model or effort switches a lead, step 11d's (`lead-steps.js`): until then
+    // an edit changes what it leads and its own hands alone.
     const picks = kind !== 'edit' || LATER.leadSwitch
     this.#pick.hidden = !picks
     this.#pick.disabled = !picks
@@ -215,13 +223,16 @@ export class LeadDialog {
     form.elements.leadOwnHands.checked = editing
       ? (lead.ownHands ?? ownHandsOf(lead)) === true
       : false
+    // Each switch starts from the gentle one, as Switch chief's: it finishes its turn, unasked.
+    form.elements.leadWhen.value = 'turn'
+    form.elements.leadNote.checked = false
     // Each harness's models are read only where there is a pick to make from them.
     if (picks) {
       readEveryHarness(this.#lists, missing)
       this.#picker.fill(missing)
     }
     this.#initial = null
-    this.#sayAfresh()
+    this.#saySwitch()
     this.#dialog.showModal()
     if (chief) form.elements.leadHarness.focus()
     else form.elements.leadScope.focus()
@@ -235,7 +246,7 @@ export class LeadDialog {
       // What the dialog opened on is what the person compares a new pick with.
       if (this.#opened === opened) {
         this.#initial = this.#runs()
-        this.#sayAfresh()
+        this.#saySwitch()
       }
     }
   }
@@ -256,19 +267,42 @@ export class LeadDialog {
     return { harness, model, effort }
   }
 
-  /** Whether an edit's pick differs from what the lead runs on: Save starts it afresh. */
-  #afreshNow() {
+  /** Whether an edit's pick differs from what the lead runs on: Save switches it. */
+  #switchingNow() {
     if (!LATER.leadSwitch || this.#opened?.kind !== 'edit' || this.#initial === null) return false
     const now = this.#runs()
     return ['harness', 'model', 'effort'].some((part) => now[part] !== this.#initial[part])
   }
 
-  /** Before Save: another harness, model or effort starts the lead afresh, and Save says so. */
-  #sayAfresh() {
-    const afresh = this.#afreshNow()
-    this.#afresh.hidden = !afresh
+  /**
+   * Whether the lead edited has a turn to wait for, as the daemon decides a switch waits
+   * (contract section 3.2.1): its project open, its window open, not out of quota. Read from
+   * the board shown now.
+   */
+  #hasTurn() {
+    const { kind, project, lead } = this.#opened ?? {}
+    if (kind !== 'edit') return false
+    const board = this.#page.board()
+    if (board?.project.id !== project || board.project.state !== 'open') return false
+    const lane = board.lanes.find((one) => one.participant.id === lead.id)
+    if (!lane || lane.pane == null || lane.activity?.state === 'closed') return false
+    const { outUntil = null } = lane.participant
+    return outUntil === null || !(Date.parse(outUntil) > Date.now())
+  }
+
+  /**
+   * Before Save: another harness, model or effort switches the lead, which is said, with
+   * Switch chief's two controls where it has a turn to wait for; and Save says so.
+   */
+  #saySwitch() {
+    const switching = this.#switchingNow()
+    const controls = switching && this.#hasTurn()
+    this.#afresh.hidden = !switching
+    this.#when.hidden = !controls
+    this.#when.disabled = !controls
+    this.#askFirst.hidden = !controls
     if (this.#opened?.kind === 'edit') {
-      this.#submit.textContent = afresh ? 'Save and start afresh' : 'Save'
+      this.#submit.textContent = switching ? 'Save and switch' : 'Save'
     }
   }
 
@@ -291,7 +325,7 @@ export class LeadDialog {
     const picks = opened.kind !== 'edit' || LATER.leadSwitch
     // An edit that keeps what the lead runs on needs no model picked: its own words and hands
     // are saved though its harness's list is refused, empty or lacks its model.
-    const needsPick = opened.kind !== 'edit' || this.#afreshNow()
+    const needsPick = opened.kind !== 'edit' || this.#switchingNow()
     if (picks && needsPick && !this.#picker.picked()) return
     const ownHands = form.elements.leadOwnHands.checked
     const picked = picks ? this.#picker.values() : null
@@ -345,21 +379,32 @@ export class LeadDialog {
 
   /**
    * A lead changed: what it leads and its own hands under its open window, which hears of them
-   * at rest; another harness, model or effort starts it afresh. Each only where it changed.
+   * at rest; another harness, model or effort switches it, now or after its turn and asked
+   * first or not, as picked. Each only where it changed.
    */
   async #changed({ project, lead }, picked, scope, ownHands) {
     const name = leadName(lead)
     const change = {}
     if (scope !== scopeOf(lead)) change.scope = scope
     if (ownHands !== ownHandsOf(lead)) change.ownHands = ownHands
-    const afresh = this.#afreshNow()
+    const switching = this.#switchingNow()
+    // Read before anything is sent: what the person saw is what is asked. With no turn to wait
+    // for, the daemon switches at once whatever is sent, and the page says so.
+    const waits = this.#hasTurn()
+    const when = waits ? this.#form.elements.leadWhen.value : 'now'
+    const note = waits && this.#form.elements.leadNote.checked
     if (Object.keys(change).length > 0) {
       await this.#page.daemon('lead.change', { project, lead: lead.id, ...change })
     }
-    if (afresh) await this.#page.daemon('lead.switch', { project, lead: lead.id, ...picked })
-    if (afresh) {
+    if (switching) {
+      await this.#page.daemon('lead.switch', { project, lead: lead.id, ...picked, when, note })
+      const runs = runsSaid(picked)
       this.#page.note(
-        `${name} starts afresh on ${runsSaid(picked)}: its features and tasks are still its own, and its first message says where they are.`,
+        note
+          ? `${name} writes down where things stand, then is switched to ${runs}.`
+          : when === 'turn'
+            ? `${name} is switched to ${runs} after its turn.`
+            : `${name} is switched to ${runs}: its first message hands its work over.`,
       )
     } else if (change.ownHands !== undefined) {
       this.#page.note(`${name} is told at its next rest.`)

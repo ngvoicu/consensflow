@@ -365,17 +365,30 @@ impl Context {
     }
 
     /// The person switches a lead to another harness, model or effort (the page's
-    /// `lead.switch`).
+    /// `lead.switch`), now and with no note first: what 11d's page sent.
     pub fn switch_lead(
         &self,
         project: i64,
         lead: i64,
         to: SwitchTo,
     ) -> Result<ParticipantView, EngineError> {
-        self.run(self.switching_lead(project, lead, to))
+        self.switch_lead_when(project, lead, to, SwitchWhen::Now, false)
     }
 
-    /// The person's `lead.switch`, begun where it is called.
+    /// The person switches a lead, now or after its turn, asking it first where things stand
+    /// when `note` is set.
+    pub fn switch_lead_when(
+        &self,
+        project: i64,
+        lead: i64,
+        to: SwitchTo,
+        when: SwitchWhen,
+        note: bool,
+    ) -> Result<ParticipantView, EngineError> {
+        self.run(self.switching_lead(project, lead, to, when, note))
+    }
+
+    /// The person's `lead.switch`, now, begun where it is called.
     pub fn begin_switch_lead(
         &self,
         project: i64,
@@ -383,7 +396,7 @@ impl Context {
         to: SwitchTo,
     ) -> Answer<Result<ParticipantView, EngineError>> {
         self.executor
-            .start_now(self.switching_lead(project, lead, to))
+            .start_now(self.switching_lead(project, lead, to, SwitchWhen::Now, false))
     }
 
     fn switching_lead(
@@ -391,11 +404,13 @@ impl Context {
         project: i64,
         lead: i64,
         to: SwitchTo,
+        when: SwitchWhen,
+        note: bool,
     ) -> impl Future<Output = Result<ParticipantView, EngineError>> + 'static {
         let dispatcher = Rc::clone(&self.dispatcher);
         let asked = json!([project, lead, to.harness, to.model, to.effort]);
         self.operation("switchLead", asked, answer, async move {
-            dispatcher.switch_lead(project, lead, to).await
+            dispatcher.switch_lead(project, lead, to, when, note).await
         })
     }
 

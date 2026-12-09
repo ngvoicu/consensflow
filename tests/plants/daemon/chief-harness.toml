@@ -382,7 +382,7 @@ runs = ["chm-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/chief.rs"
-find = '''                chief.model,
+find = '''                row.model,
 '''
 replace = '''                None::<String>,
 '''
@@ -394,8 +394,8 @@ runs = ["chm-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/chief.rs"
-find = '        let mut from = json!({ "harness": chief.harness, "model": chief.model });'
-replace = '        let mut from = json!({ "harness": chief.harness, "agent": chief.model });'
+find = '        let mut from = json!({ "harness": row.harness, "model": row.model });'
+replace = '        let mut from = json!({ "harness": row.harness, "agent": row.model });'
 
 [[plant]]
 name = 'chief: a switch keeps what the last launch asked for'
@@ -694,8 +694,8 @@ runs = ["chm-text"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/handoff.rs"
-find = '    let to = who(handoff.to.harness.as_deref(), handoff.to.model.as_deref());'
-replace = '    let to = who(handoff.to.harness.as_deref(), handoff.to.agent.as_deref());'
+find = "pub fn handoff_text(handoff: &Handoff<'_>) -> String {\n    let from = who(Some(&handoff.from.harness), handoff.from.model.as_deref());\n    let to = who(handoff.to.harness.as_deref(), handoff.to.model.as_deref());"
+replace = "pub fn handoff_text(handoff: &Handoff<'_>) -> String {\n    let from = who(Some(&handoff.from.harness), handoff.from.model.as_deref());\n    let to = who(handoff.to.harness.as_deref(), handoff.to.agent.as_deref());"
 
 [[plant]]
 name = 'chief: a model the harness does not list is taken'
@@ -878,8 +878,8 @@ runs = ["chm-ledger-chief"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/chief.rs"
-find = '            model: chief.switched_from_model.or(chief.switched_from_agent),'
-replace = '            model: chief.switched_from_model,'
+find = '            model: row.switched_from_model.or(row.switched_from_agent),'
+replace = '            model: row.switched_from_model,'
 
 [[plant]]
 name = "chief: an old chief's switch names no agent"

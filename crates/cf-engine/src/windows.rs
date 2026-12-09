@@ -791,8 +791,9 @@ impl Dispatcher {
         };
         if participant.seat().coordinates() {
             conversation = self.conversation_to_go_on_with(participant).await?;
-            // The hand-over a chief that starts afresh is given is the chief's alone: a lead
-            // whose conversation its harness holds nothing of opens afresh with none.
+            // A chief that starts afresh is given a hand-over here (`chief_first`). A lead's is
+            // written with its switch and launched as its first message (`perform_switch`); a
+            // lead whose conversation its harness holds nothing of otherwise opens with none.
             let first = if participant.seat().is_chief() {
                 self.chief_first(project, participant, conversation.as_ref(), compared.first)?
             } else {

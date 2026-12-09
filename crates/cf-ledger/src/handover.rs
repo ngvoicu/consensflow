@@ -625,6 +625,9 @@ pub(crate) fn retire(store: &mut Store, heirs: &Heirs) -> Result<(), LedgerError
             "UPDATE participant SET left_at = ?2, handle = ?3 WHERE id = ?1",
             params![left.id, at, handle],
         )?;
+        // The person's meeting was with this chief: it ends with it, so that a chief added
+        // after has its mail (`meeting.rs`).
+        crate::meeting::end_meeting(store, heirs.project_id, crate::meeting::Ended::Removed)?;
     } else {
         store.db.execute(
             "UPDATE participant SET left_at = ?2 WHERE id = ?1",

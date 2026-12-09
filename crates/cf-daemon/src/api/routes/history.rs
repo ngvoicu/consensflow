@@ -1,10 +1,11 @@
-//! `GET /api/history`: a page of the chief's history, which only a chief reads
-//! (a chief the human switched in reads what the human and the chiefs before it
-//! said), and which writes down that it was read.
+//! `GET /api/history`: a page of the calling coordinator's own history (a coordinator the
+//! person switched to another harness reads what the person and its earlier windows said), and
+//! which writes down that it was read. Whose history is read is the caller's, by its token's
+//! participant id, and nothing in the request names another.
 
 use cf_base::js;
 use cf_base::refusal::Refusal;
-use cf_engine::handoff::history_page;
+use cf_engine::handoff::{history_page_for, may_read, Reader};
 use cf_ledger::{LedgerError, MessageView};
 use cf_proto::cf_word::CfWord;
 
@@ -21,9 +22,9 @@ pub(super) async fn handle(
     caller: &Caller,
     request: Request,
 ) -> Result<Answer, Failure> {
-    // The chief's alone: a lead's own history is a later step's (leads step 14), and the chief's
-    // earlier conversations hold the person's words to the chief.
-    if !caller.participant.seat().is_chief() {
+    // A coordinator's own: a member has none, and is refused in the words a project with a
+    // chief and no lead has always given it, before anything is read or written down.
+    if !caller.participant.seat().coordinates() {
         return Err(Failure::refuse(
             403,
             "not-the-chief",
@@ -42,21 +43,36 @@ pub(super) async fn handle(
         .and_then(CfWord::of_word)
         .unwrap_or_else(CfWord::bare);
     let project = caller.project.id;
-    let history = context.ledger.borrow().chief_history(project)?;
-    // A line may name any number: only this project's messages are read out, and
+    let reader = &caller.participant;
+    let history = context
+        .ledger
+        .borrow()
+        .coordinator_history(project, caller.participant.id)?;
+    // A line may name any number: only a message the reader sent or received is read out, and
     // of one that waits for the Resume, none of its text ([`Waits`]).
     let waits = Waits::now(context, caller)?;
     let message = |id: i64| -> Result<Option<MessageView>, Refusal> {
         let found = context.ledger.borrow().message(id).map_err(refused)?;
         Ok(found
-            .filter(|found| found.project_id == project)
+            .filter(|found| may_read(found, reader))
             .map(|found| waits.shown(found)))
     };
-    let shown = history_page(&history, &message, page, find, tools, &cf)?;
-    context
-        .ledger
-        .borrow_mut()
-        .history_read(project, written_page(page), find, tools)?;
+    let shown = history_page_for(
+        Reader::of(reader),
+        &history,
+        &message,
+        page,
+        find,
+        tools,
+        &cf,
+    )?;
+    context.ledger.borrow_mut().coordinator_history_read(
+        project,
+        caller.participant.id,
+        written_page(page),
+        find,
+        tools,
+    )?;
     Ok(Answer::ok(value(&shown)?))
 }
 

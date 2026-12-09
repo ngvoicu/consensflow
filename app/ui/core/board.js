@@ -12,6 +12,7 @@ import {
   leadName,
   ownerOf,
   ownersShown,
+  removedName,
   scopeOf,
   tasksUnder,
   underOf,
@@ -898,7 +899,7 @@ export function outWords({ participant, activity, busy }, now) {
 
 /**
  * What a row, or the chief's card in the dock, says its participant is
- * doing, and the state that colours it: a chief being switched or a member out of
+ * doing, and the state that colours it: a coordinator being switched or a member out of
  * quota say so before anything its window does. A member with no terminal open says nothing (null): its row has no
  * status line.
  */
@@ -910,7 +911,7 @@ export function laneStatus(lane, board, now) {
     return [
       'switching',
       isLead(participant)
-        ? `Starting afresh on ${on}`
+        ? `Switching ${leadName(participant)} to ${on} after this turn`
         : `Switching the chief to ${on} after this turn`,
     ]
   }
@@ -2486,13 +2487,13 @@ function ownerLine({ name, hue, scope, doneBy, removed, feature, overseer, under
     )
     line.append(way)
   }
-  // A removed coordinator's History is step 13b's (`lead-steps.js`): `history.get` refuses one.
+  // A removed coordinator's History (step 13b, `lead-steps.js`), read by the handle it has now.
   if (removed && LATER.removedHistory) {
     const history = button(
       'History',
       'quiet-button drawer-owner-history',
       () => actions.onHistory(removed),
-      `Read everything kept of ${leadName({ handle: removed.handle })}'s conversations`,
+      `Read everything kept of ${removedName(removed.handle)}'s conversations`,
     )
     line.append(history)
   }

@@ -1075,6 +1075,10 @@ pub struct ChiefOpenWork {
     /// Absent where none is held, as a ledger before RS-25 wrote it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<TaskView>,
+    /// The numbers of the tasks above whose brief is held from the coordinator it was read
+    /// for: their title and brief are empty, and its hand-over names them by number only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<i64>,
 }
 
 #[cfg(test)]

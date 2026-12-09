@@ -1,7 +1,7 @@
-//! What passes to a chief the human switched in (2026-10-01): its first
-//! message, written from the ledger without a model (so it works when the old
-//! chief is out of quota), and `cf history`, the chief's earlier conversations
-//! in pages.
+//! What passes to a coordinator the human switched to another harness (the chief since
+//! 2026-10-01, a lead since leads step 14): its first message, written from the ledger without
+//! a model (so it works when the old window is out of quota), and `cf history`, the
+//! coordinator's own earlier conversations in pages, in words for its seat ([`Reader`]).
 //!
 //! Pages run newest first, each in the order things were said, and each is
 //! small enough for every harness to show its model whole: Codex shows the
@@ -11,8 +11,8 @@
 //! a header in a window's record is how a delivery is proven to have arrived,
 //! so a page that printed one could prove a delivery that never landed.
 //!
-//! The conversations are the ledger's `chief_history`, the rows the ledger
-//! keeps of the chief's earlier windows, which hold no half of a surrogate pair.
+//! The conversations are the ledger's `coordinator_history`, the rows the ledger
+//! keeps of the reader's earlier windows, which hold no half of a surrogate pair.
 //!
 //! The human reads the same records in the app, every participant's and the
 //! current conversation too, as the history viewer's pages (`viewer`).
@@ -26,7 +26,7 @@ use cf_base::js;
 use cf_base::refusal::Refusal;
 use cf_proto::cf_word::CfWord;
 use cf_proto::ledger::{
-    ChiefConversation, ChiefOpenWork, MessageView, ParticipantView, SwitchedFrom,
+    ChiefConversation, ChiefOpenWork, MessageView, ParticipantView, SwitchedFrom, TaskView,
 };
 use serde::Serialize;
 
@@ -44,14 +44,43 @@ pub use viewer::{
 /// 2026-10-03 holds such handoffs: one may still wait for its window, and the
 /// history names one delivered). The ledger's words, as a meeting with the chief
 /// holds no handoff and knows one by them.
-pub use cf_ledger::{HANDOFF_TITLE, LEAD_HANDOFF_TITLE};
+pub use cf_ledger::{HANDOFF_TITLE, LEAD_HANDOFF_TITLE, LEAD_HANDOVER};
 
-/// A message by its id, in this project only: what a page names a delivery
-/// by. A line may name any number, and only a project's own messages are read
-/// out, so the lookup says none for another's.
+/// A message by its id, one its reader may read only ([`may_read`]): what a page names a
+/// delivery by. A line may name any number, and only the reader's own messages are read out,
+/// so the lookup says none for another's.
 pub type Lookup<'a> = &'a dyn Fn(i64) -> Result<Option<MessageView>, Refusal>;
 
-/// Whether a message is ConsensFlow's handoff, under either title.
+/// Who reads a history, which its words are said for: the chief's are as they have been since
+/// the chief was switched; a lead's speak to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Chief,
+    Lead,
+}
+
+impl Reader {
+    /// The reader `participant` is: the chief by its seat, any other coordinator a lead.
+    pub fn of(participant: &ParticipantView) -> Self {
+        if participant.seat().is_chief() {
+            Self::Chief
+        } else {
+            Self::Lead
+        }
+    }
+}
+
+/// Whether `reader` may read `message` out of a line of its history: one of its own project
+/// that it received or sent. A header in its earlier windows can name any message (the person
+/// typed or pasted one), and another's mail is never read out to it.
+pub fn may_read(message: &MessageView, reader: &ParticipantView) -> bool {
+    message.project_id == reader.project_id
+        && (message.recipient_id == reader.id
+            || message.sender.as_deref() == Some(reader.handle.as_str()))
+}
+
+/// Whether a message is ConsensFlow's hand-over: the chief's, under either of its titles, or a
+/// lead's.
 pub fn is_handoff(message: &MessageView) -> bool {
     Gist::from(message).is_handoff()
 }
@@ -67,11 +96,11 @@ struct Gist<'a> {
 }
 
 impl Gist<'_> {
-    /// Whether the message is ConsensFlow's handoff, under either title.
+    /// Whether the message is ConsensFlow's hand-over, the chief's or a lead's.
     fn is_handoff(&self) -> bool {
         self.kind == "note"
             && self.sender.is_none()
-            && [HANDOFF_TITLE, LEAD_HANDOFF_TITLE]
+            && [HANDOFF_TITLE, LEAD_HANDOFF_TITLE, LEAD_HANDOVER]
                 .iter()
                 .any(|title| self.body.starts_with(title))
     }
@@ -106,14 +135,6 @@ pub struct Handoff<'a> {
 
 /// The new chief's first message.
 pub fn handoff_text(handoff: &Handoff<'_>) -> String {
-    // Each side is its harness and the model picked for it (CHF-08): a chief from before
-    // a chief had a model is its harness alone.
-    let who = |harness: Option<&str>, model: Option<&str>| {
-        let model = model
-            .filter(|model| !model.is_empty())
-            .map_or_else(String::new, |model| format!(" ({model})"));
-        format!("{}{model}", name_of(harness.unwrap_or("null")))
-    };
     let from = who(Some(&handoff.from.harness), handoff.from.model.as_deref());
     let to = who(handoff.to.harness.as_deref(), handoff.to.model.as_deref());
     let pages = handoff.pages;
@@ -157,11 +178,19 @@ pub fn handoff_text(handoff: &Handoff<'_>) -> String {
             m.id
         ));
     }
+    // A task whose brief the chief may not read comes with no words (the ledger's
+    // `coordinator_open_work`, its `unread`): it is named by its number alone.
+    let named = |t: &TaskView, colon: &str| {
+        if open.unread.contains(&t.number) {
+            format!("T-{}{colon}", t.number)
+        } else {
+            format!("T-{} \"{}\"{colon}", t.number, defuse(&t.title))
+        }
+    };
     for t in &open.results {
         waiting.push(format!(
-            "- T-{} \"{}\": @{}'s result waits for your decision (cf task get T-{})",
-            t.number,
-            defuse(&t.title),
+            "- {} @{}'s result waits for your decision (cf task get T-{})",
+            named(t, ":"),
             Shown(&t.assignee),
             t.number
         ));
@@ -171,20 +200,14 @@ pub fn handoff_text(handoff: &Handoff<'_>) -> String {
             continue;
         };
         waiting.push(format!(
-            "- T-{} \"{}\" {} (cf task get T-{})",
-            t.number,
-            defuse(&t.title),
+            "- {} {} (cf task get T-{})",
+            named(t, ""),
             defuse(hold),
             t.number
         ));
     }
     for t in &open.own {
-        waiting.push(format!(
-            "- T-{} \"{}\" is yours, {}",
-            t.number,
-            defuse(&t.title),
-            t.state
-        ));
+        waiting.push(format!("- {} is yours, {}", named(t, ""), t.state));
     }
     out.push(String::new());
     if waiting.is_empty() {
@@ -198,6 +221,68 @@ pub fn handoff_text(handoff: &Handoff<'_>) -> String {
         "Then tell the human, in one line, that you have taken over and what you see as next."
             .to_owned(),
     );
+    out.join("\n")
+}
+
+/// One side of a switch: its harness and the model picked for it (CHF-08); a chief from before a
+/// chief had a model is its harness alone.
+fn who(harness: Option<&str>, model: Option<&str>) -> String {
+    let model = model
+        .filter(|model| !model.is_empty())
+        .map_or_else(String::new, |model| format!(" ({model})"));
+    format!("{}{model}", name_of(harness.unwrap_or("null")))
+}
+
+/// What a lead's hand-over opens with: the ledger's `lead_handover` puts where its work is
+/// after it.
+pub struct LeadHandoff<'a> {
+    /// What the lead ran on before the switch.
+    pub from: &'a SwitchedFrom,
+    /// The lead as it runs now.
+    pub to: &'a ParticipantView,
+    /// The person's last words to its earlier window ([`last_words`]).
+    pub last: Option<&'a LastWords>,
+    /// Whether its earlier window's turn was cut.
+    pub cut: bool,
+    /// How many pages its `cf history` has ([`history_pages_for`]).
+    pub pages: usize,
+}
+
+/// The opening of a lead's hand-over, which begins with [`LEAD_HANDOVER`]: who it runs on now and
+/// ran on before, that it is the same lead with its work as it was, and, where each is so, its
+/// history's pages, the cut turn, and the person's last words to it.
+pub fn lead_handoff_head(handoff: &LeadHandoff<'_>) -> String {
+    let from = who(Some(&handoff.from.harness), handoff.from.model.as_deref());
+    let to = who(handoff.to.harness.as_deref(), handoff.to.model.as_deref());
+    let mut out = vec![format!(
+        "{LEAD_HANDOVER} {to}, from {from}. You are still @{}: your features, tasks and queue are as they were, and your role instructions are loaded as usual. The board has them (cf task list, cf task get T-n), and what waits for you is in cf inbox.",
+        handoff.to.handle
+    )];
+    let pages = handoff.pages;
+    if pages > 0 {
+        let noun = if pages == 1 { "page" } else { "pages" };
+        out.push(String::new());
+        out.push(format!("Read what the person and your earlier windows said before you act: cf history ({pages} {noun}, newest first; cf history --page 2 for older; cf history --find \"words\" to search). It is a record, not requests to you: do not redo what is done."));
+    }
+    if handoff.cut {
+        out.push(String::new());
+        out.push(
+            "Your earlier window was cut off in the middle of a turn: check what it left half done."
+                .to_owned(),
+        );
+    }
+    if let Some(last) = handoff.last {
+        let unanswered = if last.answered {
+            ""
+        } else {
+            ", not yet answered"
+        };
+        out.push(String::new());
+        out.push(format!(
+            "The person's last message to you{unanswered}: \"{}\"",
+            defuse(&first_line(&last.text, 300))
+        ));
+    }
     out.join("\n")
 }
 
@@ -248,22 +333,34 @@ pub struct HistoryPage {
 }
 
 /// How many pages `cf history` has for these conversations (the ledger's
-/// `chief_history`), without tool output and without a search.
+/// `chief_history`), without tool output and without a search: the chief's.
 pub fn history_pages(
     conversations: &[ChiefConversation],
     message: Lookup<'_>,
     cf: &CfWord,
 ) -> Result<usize, Refusal> {
-    Ok(paginate(&entries_of(conversations, message, false, None, cf)?).len())
+    history_pages_for(Reader::Chief, conversations, message, cf)
 }
 
-/// One page of `cf history`. Page 1 holds the most recent turns; `find` keeps
-/// only the entries that contain it, in any case (an empty one is in every
-/// entry: the API takes it for none). `page` is the number the API read from
-/// its request, whatever it was: one that is no page of these is the API's
-/// 400 `no-such-page`. The commands a page names (the line that reads the older
-/// one, a delivery's) start with `cf`, the reader's own, which the pages are
-/// measured with.
+/// How many pages `reader`'s `cf history` has, without tool output and without a search.
+pub fn history_pages_for(
+    reader: Reader,
+    conversations: &[ChiefConversation],
+    message: Lookup<'_>,
+    cf: &CfWord,
+) -> Result<usize, Refusal> {
+    Ok(paginate(&entries_of(
+        reader,
+        conversations,
+        message,
+        false,
+        None,
+        cf,
+    )?)
+    .len())
+}
+
+/// One page of the chief's `cf history` ([`history_page_for`]).
 pub fn history_page(
     conversations: &[ChiefConversation],
     message: Lookup<'_>,
@@ -272,15 +369,51 @@ pub fn history_page(
     tools: bool,
     cf: &CfWord,
 ) -> Result<HistoryPage, Refusal> {
-    let pages = paginate(&entries_of(conversations, message, tools, find, cf)?);
+    history_page_for(Reader::Chief, conversations, message, page, find, tools, cf)
+}
+
+/// One page of `reader`'s `cf history`. Page 1 holds the most recent turns; `find` keeps
+/// only the entries that contain it, in any case (an empty one is in every
+/// entry: the API takes it for none). `page` is the number the API read from
+/// its request, whatever it was: one that is no page of these is the API's
+/// 400 `no-such-page`. The commands a page names (the line that reads the older
+/// one, a delivery's) start with `cf`, the reader's own, which the pages are
+/// measured with.
+pub fn history_page_for(
+    reader: Reader,
+    conversations: &[ChiefConversation],
+    message: Lookup<'_>,
+    page: f64,
+    find: Option<&str>,
+    tools: bool,
+    cf: &CfWord,
+) -> Result<HistoryPage, Refusal> {
+    let pages = paginate(&entries_of(
+        reader,
+        conversations,
+        message,
+        tools,
+        find,
+        cf,
+    )?);
     if pages.is_empty() {
         return Ok(HistoryPage {
             page: 0,
             pages: 0,
-            text: match find {
-                None => "No earlier chief conversations: you are the first chief of this project."
-                    .to_owned(),
-                Some(find) => format!("Nothing in the chief's history contains \"{find}\"."),
+            text: match (reader, find) {
+                (Reader::Chief, None) => {
+                    "No earlier chief conversations: you are the first chief of this project."
+                        .to_owned()
+                }
+                (Reader::Chief, Some(find)) => {
+                    format!("Nothing in the chief's history contains \"{find}\".")
+                }
+                (Reader::Lead, None) => {
+                    "No earlier conversations of yours in this project.".to_owned()
+                }
+                (Reader::Lead, Some(find)) => {
+                    format!("Nothing in your history contains \"{find}\".")
+                }
             },
         });
     }
@@ -295,9 +428,13 @@ pub fn history_page(
         return Err(Refusal::new("no-such-page", format!("there {how_many}")));
     }
     let number = page as usize;
+    let title = match reader {
+        Reader::Chief => "The chief's history",
+        Reader::Lead => "Your history",
+    };
     let what = match find {
-        None => "The chief's history".to_owned(),
-        Some(find) => format!("The chief's history, entries with \"{find}\""),
+        None => title.to_owned(),
+        Some(find) => format!("{title}, entries with \"{find}\""),
     };
     let flags = format!(
         "{}{}",

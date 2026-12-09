@@ -55,9 +55,10 @@ pub(super) const NEWEST_ITEM: &str =
 /// Whether there is project `?1`, by its row's id alone, none of its row read.
 pub(super) const PROJECT_THERE: &str = "SELECT 1 FROM project WHERE id = ?";
 
-/// Participant `?2` of project `?1`: its id and whether it left, from the index
-/// that holds them, never from its row, which holds the roles it was given.
-pub(super) const WHOSE: &str = "SELECT id, left_at IS NULL FROM participant
+/// Participant `?2` of project `?1`: its id, whether it left and its seat's role,
+/// from the index that holds them, never from its row, which holds the roles it
+/// was given.
+pub(super) const WHOSE: &str = "SELECT id, left_at IS NULL, role FROM participant
        INDEXED BY participant_history_index WHERE project_id = ?1 AND handle = ?2";
 
 /// The head of the item at row `?3` of conversation `?2` of participant `?1`:

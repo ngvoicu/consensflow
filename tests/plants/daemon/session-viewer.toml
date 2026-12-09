@@ -1344,8 +1344,8 @@ runs = ["viewer-ledger-history"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/history/queries.rs"
-find = '''"SELECT id, left_at IS NULL FROM participant'''
-replace = '''"SELECT id, left_at IS NULL, roles FROM participant'''
+find = '''"SELECT id, left_at IS NULL, role FROM participant'''
+replace = '''"SELECT id, left_at IS NULL, role, roles FROM participant'''
 
 [[plant]]
 name = "session viewer: a part's size is looked up uncharged"

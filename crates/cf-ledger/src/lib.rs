@@ -76,7 +76,7 @@ pub use copies::{
 pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use handover::{SummaryOf, SummaryState};
 pub use holding::{QuestionStamp, WindowHolding};
-pub use lead_switch::{LeadSwitch, LeadSwitched, LEAD_AFRESH};
+pub use lead_switch::{LEAD_AFRESH, LEAD_HANDOVER, LEAD_SWITCH_ASKED};
 pub use leads::{NewLead, MOST_LEADS};
 #[cfg(feature = "test-support")]
 pub use ledger::Watcher;

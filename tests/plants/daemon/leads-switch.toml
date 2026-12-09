@@ -1,6 +1,8 @@
 # Leads step 11d (T-2662, `[LEAD-22]`): a lead's edit of its harness, model or effort, which
-# starts it afresh (`lead.switch`): the ledger's `switch_lead`, the engine's `switch_lead` and the
-# page's `lead.switch`. Each plant is a bug the test it names was written for.
+# starts it afresh with its hand-over (`lead.switch`): since step 14 the ledger's
+# `switch_coordinator` and `lead_handover`, the engine's `switch_lead` and the core it shares
+# with Switch chief, and the page's `lead.switch`. Each plant is a bug the test it names was
+# written for.
 
 [[plant]]
 name = "leads switch: the ledger switches a seat that is no present lead"
@@ -30,15 +32,15 @@ meant = "a_window_that_will_not_close_refuses_the_switch_and_nothing_is_written"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::a_window_that_will_not_close_refuses_the_switch_and_nothing_is_written"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/lead_switch.rs"
-find = "                if !matches!(closed, Ok(true)) {"
-replace = "                if !matches!(closed, Ok(true)) && false {"
+find = "                Ok(Switched::Kept) => {\n                    kept(&this);\n                    return Err(EngineError::said(\n                        \"window-kept\",\n                        format!(\"@{handle}'s window would not close: close it and switch it again\"),\n                    ));\n                }\n"
+replace = "                Ok(Switched::Kept) => {}\n"
 
 [[plant]]
 name = "leads switch: the old conversation goes on"
 meant = "a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_note"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_note"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/lead_switch.rs"
+file = "crates/cf-ledger/src/conversations/chief.rs"
 find = "            \"UPDATE conversation SET ended_at = ? WHERE participant_id = ? AND ended_at IS NULL\","
 replace = "            \"UPDATE conversation SET ended_at = ? WHERE participant_id = ? AND ended_at IS NULL AND 0\","
 
@@ -57,35 +59,35 @@ meant = "a_held_brief_it_inherited_is_named_by_number_only"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_held_brief_it_inherited_is_named_by_number_only"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/lead_switch.rs"
-find = "    if held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(lead))? {"
-replace = "    if held && crate::actor::sees_brief(store, task, crate::actor::Actor::Window(lead))? && false {"
+find = "    if brief_held_from(store, task, lead)? {\n        return Ok(format!(\"T-{}\", task.number));"
+replace = "    if brief_held_from(store, task, lead)? && false {\n        return Ok(format!(\"T-{}\", task.number));"
 
 [[plant]]
 name = "leads switch: the switch is not logged"
 meant = "a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_note"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_note"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/lead_switch.rs"
-find = "            \"lead.switched\",\n            json!({\n                \"participant\": lead,"
-replace = "            \"lead.changed\",\n            json!({\n                \"participant\": lead,"
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "                \"lead.switched\",\n                json!({\n                    \"participant\": row.id,"
+replace = "                \"lead.changed\",\n                json!({\n                    \"participant\": row.id,"
 
 [[plant]]
 name = "leads switch: a second switch leaves the first note waiting"
-meant = "a_second_switch_takes_back_the_note_the_first_left_unread"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_second_switch_takes_back_the_note_the_first_left_unread"]]
+meant = "a_switch_takes_back_an_older_build_s_fresh_start_note_left_unread"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_switch_takes_back_an_older_build_s_fresh_start_note_left_unread"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/lead_switch.rs"
-find = "                    AND task_id IS NULL AND state = 'queued' AND substr(body, 1, ?2) = ?3"
-replace = "                    AND task_id IS NULL AND state = 'nothing' AND substr(body, 1, ?2) = ?3"
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "                (crate::lead_switch::LEAD_AFRESH, \"the lead was switched again\"),\n"
+replace = ""
 
 [[plant]]
 name = "leads switch: a delivery that had not landed is lost with the old window"
 meant = "a_delivery_on_its_way_is_kept_if_it_arrived_else_given_once_to_the_fresh_window"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::a_delivery_on_its_way_is_kept_if_it_arrived_else_given_once_to_the_fresh_window"]]
 [[plant.edit]]
-file = "crates/cf-engine/src/lead_switch.rs"
-find = "                if let Some(delivering) = delivering {\n                    this.give_back("
-replace = "                if let Some(delivering) = delivering.filter(|_| false) {\n                    this.give_back("
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "                    if let Some(delivering) = delivering {\n                        self.give_back("
+replace = "                    if let Some(delivering) = delivering.filter(|_| false) {\n                        self.give_back("
 
 [[plant]]
 name = "leads switch: the fresh window opens without its note"
@@ -114,9 +116,9 @@ file = "crates/cf-engine/src/lead_switch.rs"
 find = "        if current.id != project || current.state != \"open\" {"
 replace = "        if current.id != project {"
 [[plant.edit]]
-file = "crates/cf-engine/src/lead_switch.rs"
-find = "            if current.state != \"open\" {\n                return Ok(switched.lead);\n            }"
-replace = "            if current.state == \"never\" {\n                return Ok(switched.lead);\n            }"
+file = "crates/cf-engine/src/chief_switch.rs"
+find = "        let current = self.known_project(project.id)?;\n        if current.state != \"open\" {\n            return Ok(());\n        }"
+replace = "        let current = self.known_project(project.id)?;\n        if current.state == \"never\" {\n            return Ok(());\n        }"
 
 [[plant]]
 name = "leads switch: the page takes a field it does not read"
@@ -133,29 +135,26 @@ meant = "a_refused_pick_is_said_as_switch_chief_says_it_and_leaves_the_window"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::lead_switch::a_refused_pick_is_said_as_switch_chief_says_it_and_leaves_the_window"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = "    let lead = lead_named(body)?;\n    let picked = chief_asked(page, body, true).await?;\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
-replace = "    let lead = lead_named(body)?;\n    let picked = cf_engine::SwitchTo {\n        harness: body.text(\"harness\").into_owned(),\n        model: body.text(\"model\").into_owned(),\n        effort: body.get(\"effort\").and_then(Value::as_str).map(str::to_owned),\n        model_name: None,\n    };\n    answered(page.engine.switch_lead(project, lead, picked).await?)"
+find = "    let lead = lead_named(body)?;\n    let picked = chief_asked(page, body, true).await?;\n"
+replace = "    let lead = lead_named(body)?;\n    let picked = cf_engine::SwitchTo {\n        harness: body.text(\"harness\").into_owned(),\n        model: body.text(\"model\").into_owned(),\n        effort: body.get(\"effort\").and_then(Value::as_str).map(str::to_owned),\n        model_name: None,\n    };\n"
 
 [[plant]]
-name = "leads switch: an older message is given before the fresh-start note"
-meant = "a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"
-runs = [
-  ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"],
-  ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "lead_switch::at_the_resume_after_a_suspended_switch_the_fresh_window_is_given_its_note_first"],
-]
+name = "leads switch: an older message is given before an older build's fresh-start note"
+meant = "a_lead_s_hand_over_heads_its_queue"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "coordinator_switch::a_lead_s_hand_over_heads_its_queue"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages/delivery.rs"
-find = "AND substr(m.body, 1, {}) = '{LEAD_AFRESH}'), \\"
-replace = "AND substr(m.body, 1, {}) = '{LEAD_AFRESH}' AND 0), \\"
+find = "OR substr(m.body, 1, {}) = '{LEAD_AFRESH}')), \\"
+replace = "OR substr(m.body, 1, {}) = '{LEAD_AFRESH}' AND 0)), \\"
 
 [[plant]]
 name = "leads switch: a note that the ended conversation's turn was cut stays queued"
 meant = "a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "lead_switch::a_suspended_switch_s_note_is_given_first_and_a_cut_note_is_taken_back"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/lead_switch.rs"
-find = "            crate::messages::cancel_message(store, id, \"the lead was started afresh\")?;\n"
-replace = "            let _ = id;\n"
+file = "crates/cf-ledger/src/conversations/chief.rs"
+find = "                (crate::meeting::CHIEF_CUT, \"the lead was started afresh\"),\n"
+replace = ""
 
 [[plant]]
 name = "leads switch: the engine takes a window kept on another model for one on its own"

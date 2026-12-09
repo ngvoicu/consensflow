@@ -7,6 +7,7 @@
 mod accept;
 mod add;
 mod board;
+mod coordinator_switch;
 mod decide;
 mod done;
 mod fixture;
@@ -18,4 +19,5 @@ mod oversight;
 mod removal;
 mod removal_guards;
 mod removal_leftovers;
+mod removed_history;
 mod review;

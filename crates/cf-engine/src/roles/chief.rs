@@ -61,7 +61,7 @@ const PARTS: [(&str, &str, &str); 10] = [
         "<!-- own_hands: end_never -->\n",
     ),
     // What a lead's text says another way (`lead.md`): the line for a window its agent
-    // started, the chief's `cf history` line, what is kept after a resume and of the model's
+    // started, its `cf history` line, what is kept after a resume and of the model's
     // switch, who is asked on the board, whose tasks arrive as messages, and whom to ask for
     // a member nobody is. With `never` above. The chief's text and the guide keep them as
     // `chief.md` has them.
@@ -103,12 +103,12 @@ pub(super) fn text(own_hands: bool) -> Result<String, RoleError> {
 }
 
 /// A lead's text, with its slots still in it, `{{scope}}` and `{{others}}` too: the chief's,
-/// from the same `chief.md`, with the parts a lead says another way taken from `lead.md`
-/// and the chief's `cf history` line left out. `others` is whether the project has other
+/// from the same `chief.md`, with the parts a lead says another way taken from `lead.md`,
+/// its own `cf history` line among them. `others` is whether the project has other
 /// leads, whose line the text then has.
 pub(super) fn lead(others: bool) -> Result<String, RoleError> {
     let text = assembled(|name| match name {
-        "description" | "duty" | "child" | "keep" | "asked" | "own_tasks" | "never"
+        "description" | "duty" | "child" | "history" | "keep" | "asked" | "own_tasks" | "never"
         | "shortage" => lead_part(name).map(|part| Some(part.to_owned())),
         "opening" => {
             let mut opening = lead_part("opening")?.to_owned();
@@ -118,7 +118,6 @@ pub(super) fn lead(others: bool) -> Result<String, RoleError> {
             }
             Ok(Some(opening))
         }
-        "history" => Ok(Some(String::new())),
         _ => Ok(None),
     })?;
     // Its own name and heading, in place of the Chief of Staff's.

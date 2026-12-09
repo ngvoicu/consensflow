@@ -31,7 +31,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("crates/cf/src/board/mod.rs", "if let Some(lead) = participant.and_then(|it| it.get(\"lead\")) {", 1, "answer: whoami's field for a lead, no role"),
     ("crates/cf/src/board/mod.rs", "said[\"chief\"] = chief;", 1, "answer: cf staff's JSON field for the chief"),
     ("crates/cf/src/board/mod.rs", "let chiefless = !leads.is_empty() && answer.value().get(\"chief\").is_none_or(Value::is_null);", 1, "answer: whether cf staff's field for the chief is there"),
-    ("crates/cf-engine/src/chief_switch.rs", "to: \"chief\".to_owned(),", 2, "address: the chief as a note or question's recipient"),
     ("crates/cf-engine/src/roles/chief.rs", "marked_part(LEAD, \"lead\", slot)", 1, "argument: the marker's role word handed to a text helper"),
     ("crates/cf-engine/src/roles/news.rs", "with_staff_rules(String::new(), \"chief\", Some(now))", 1, "argument: the role word handed to a text helper"),
     ("crates/cf-engine/src/roles.rs", "Ok(with_staff_rules(guide + &specs, \"chief\", rules))", 1, "argument: the role word handed to a text helper"),

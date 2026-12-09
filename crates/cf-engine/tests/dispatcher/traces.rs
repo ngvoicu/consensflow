@@ -274,7 +274,26 @@ const EXIT_LOOKS: &str = "a window that exits with its task working is looked at
 
 const LOOKS_BEFORE_HAND_OVER: &str = "a delivery takes one look at the window's screen (`pane.snapshot` with `bottom`) before its paste and is licensed by it (N17): the hand-over takes the turns the host's answer takes, so the effects of other work fall before or after the delivery's begun line, where Node's trace has them the other way";
 
+/// Switch chief gives back what was on its way into the old window only once that window went
+/// (leads step 14, the open issue "Switch chief gives back a delivery before its window closes"):
+/// a window that would not close keeps it on its way, where Node gave it back before the kill.
+const GIVEN_BACK_AFTER_THE_CLOSE: &str = "a switch gives back what was on its way into the old window once the window closed (`delivery.retried` after the host's kill), so a window that would not close keeps it, where Node gave it back before the kill";
+
+/// [`CHIEF_FIRST_READ`] in the test that also departs in [`GIVEN_BACK_AFTER_THE_CLOSE`].
+const CHIEF_FIRST_READ_AND_GIVEN_BACK_AFTER_THE_CLOSE: &str = concat!(
+    "the chief's window goes with its first message on its way, which its record does not show: the record is read first (`record`), where Node gave the message back to its queue unread; and ",
+    "a switch gives back what was on its way into the old window once the window closed (`delivery.retried` after the host's kill), so a window that would not close keeps it, where Node gave it back before the kill"
+);
+
 const DEPARTED: &[(&str, &str)] = &[
+    (
+        "gives a delivery that had not landed back to the queue with its attempt, and keeps one that had",
+        GIVEN_BACK_AFTER_THE_CLOSE,
+    ),
+    (
+        "takes a handoff titled for the lead, as a ledger from before 2026-10-03 holds it, as the handoff: it goes first, no other is written, and a switch replaces it",
+        GIVEN_BACK_AFTER_THE_CLOSE,
+    ),
     ("closes a window the human never opened as its task ends, though its agent is at work, and one they hid only after its turn", LOOKS_BEFORE_HAND_OVER),
     ("a note written 3 turns after a pass whose delivery the harness refuses", LOOKS_BEFORE_HAND_OVER),
     ("a note written 4 turns after a pass whose delivery the harness refuses", LOOKS_BEFORE_HAND_OVER),
@@ -503,7 +522,7 @@ const DEPARTED: &[(&str, &str)] = &[
     ),
     (
         "replaces a handoff still on its way, and Resume of a closed project brings the chief back with the handoff it had not shown",
-        CHIEF_FIRST_READ,
+        CHIEF_FIRST_READ_AND_GIVEN_BACK_AFTER_THE_CLOSE,
     ),
     (
         "answers New project, Switch chief, Resume and a session’s Open once the ledger has the change; the window opens after",
