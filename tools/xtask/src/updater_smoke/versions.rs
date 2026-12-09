@@ -205,13 +205,13 @@ pub fn update_version(checkout: &str, installed: &[&str]) -> Result<String> {
 /// the version `release promote` gives the same build) where it is newer than every installed
 /// app's, else the patch after the newest.
 pub fn release_update_version(checkout: &str, installed: &[&str]) -> Result<String> {
-    let latest = newest(installed)?;
+    let newest_installed = newest(installed)?;
     let Version { core, .. } = parse_version(checkout)?;
     let release = format!("{}.{}.{}", core[0], core[1], core[2]);
-    if compare_versions(&release, latest)? == Ordering::Greater {
+    if compare_versions(&release, newest_installed)? == Ordering::Greater {
         return Ok(release);
     }
-    let Version { core, .. } = parse_version(latest)?;
+    let Version { core, .. } = parse_version(newest_installed)?;
     Ok(format!("{}.{}.{}", core[0], core[1], core[2] + 1))
 }
 
