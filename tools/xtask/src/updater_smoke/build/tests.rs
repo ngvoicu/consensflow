@@ -8,21 +8,36 @@ fn checkout() -> PathBuf {
 }
 
 #[test]
-fn the_releases_the_update_goes_to_are_the_bridge_whose_daemon_and_setup_are_nodes_and_the_flip_whose_are_the_native_cfs(
+fn the_releases_the_update_goes_to_are_the_bridge_whose_daemon_and_setup_are_nodes_and_the_flip_and_3_0_5_whose_are_the_native_cfs(
 ) {
-    assert_eq!(Release::ALL, [Release::Bridge, Release::Flip]);
+    assert_eq!(
+        Release::ALL,
+        [Release::Bridge, Release::Flip, Release::Stable305]
+    );
     assert_eq!(
         Release::ALL.map(|release| (release.name(), release.daemon(), release.setup())),
         [
             ("bridge", Kind::Node, Kind::Node),
-            ("flip", Kind::Native, Kind::Native)
+            ("flip", Kind::Native, Kind::Native),
+            ("3.0.5", Kind::Native, Kind::Native)
         ]
     );
     assert_eq!(Release::from_name("bridge"), Some(Release::Bridge));
     assert_eq!(Release::from_name("flip"), Some(Release::Flip));
+    assert_eq!(Release::from_name("3.0.5"), Some(Release::Stable305));
+    assert_eq!(Release::from_name("v3.0.5"), None);
     assert_eq!(Release::from_name("Flip"), None);
     assert_eq!(Release::from_name(""), None);
     assert_eq!(BRIDGE_TAG, "v3.0.0-alpha.81");
+    assert_eq!(STABLE_305_TAG, "v3.0.5");
+}
+
+/// 3.0.5 is the one stable among them: its app reads Stable's feed, whose channel takes no
+/// pre-release, so the update it is given is a release's version; the bridge's and the flip's
+/// are alphas, on Alpha's.
+#[test]
+fn the_stable_release_among_them_is_3_0_5_alone() {
+    assert_eq!(Release::ALL.map(Release::stable), [false, false, true]);
 }
 
 #[test]

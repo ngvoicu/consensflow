@@ -24,7 +24,7 @@ use super::processes::{alive, gone, process_table, Waits};
 use super::sandbox::{Sandbox, SelfTest};
 use super::say::Say;
 use super::signing::Key;
-use super::versions::compare_versions;
+use super::versions::{channel_takes, compare_versions};
 use super::{files, Error, Result};
 
 use std::cmp::Ordering;
@@ -110,6 +110,15 @@ impl Inputs {
             "the update ({}) must be newer than the installed app ({})",
             to.version,
             from.version
+        );
+        // A stable's app (3.0.5) is on Stable's channel, which takes no pre-release: an update
+        // it would not take is said here, not found by a case that waits for an offer.
+        ensure!(
+            channel_takes(&from.version, &to.version),
+            "the installed app ({}) is on a channel that takes no update of {}: a release's app \
+             takes a release (build the update as one, or name one with --to-app)",
+            from.version,
+            to.version
         );
         for info in [&from, &to] {
             // The check reads the plist's version; a CLI manifest, where the bundle has one, says the same.

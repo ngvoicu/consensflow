@@ -109,6 +109,16 @@ fn names_the_releases_asked_for_in_the_order_given() {
         releases("--from-app a.app --from-release bridge").unwrap(),
         [Release::Bridge]
     );
+    // 3.0.5, Stable's last before its bridge, alone or beside the others.
+    assert_eq!(releases("--from 3.0.5").unwrap(), [Release::Stable305]);
+    assert_eq!(
+        releases("--from flip,bridge,3.0.5").unwrap(),
+        [Release::Flip, Release::Bridge, Release::Stable305]
+    );
+    assert_eq!(
+        releases("--from-app a.app --from-release 3.0.5").unwrap(),
+        [Release::Stable305]
+    );
 }
 
 #[test]
@@ -116,11 +126,11 @@ fn refuses_releases_that_are_none_and_options_that_do_not_go_together() {
     let releases = |line: &str| read(line).unwrap().releases().unwrap_err();
     assert_eq!(
         releases("--from flip,nothing"),
-        "nothing is no release to install from: bridge or flip"
+        "nothing is no release to install from: bridge or flip or 3.0.5"
     );
     assert_eq!(
         releases("--from-app a.app --from-release nothing"),
-        "nothing is no release to install from: bridge or flip"
+        "nothing is no release to install from: bridge or flip or 3.0.5"
     );
     assert_eq!(
         releases("--from-app a.app --from flip"),

@@ -8,7 +8,12 @@
 //!   from a home that took its way back to Node (a `use-node` file), whose
 //!   daemon is Node's;
 //! - the bridge (`v3.0.0-alpha.81`), for a user who skips the flip: its daemon is
-//!   Node's and its terminal command names Node.
+//!   Node's and its terminal command names Node;
+//! - 3.0.5 (`v3.0.5`), the last stable before Stable's bridge (3.0.7), for a Stable
+//!   user: its daemon is the native `cf`, as its terminal command's is, and its app
+//!   is on Stable's channel, which takes no pre-release. It is given an update of its
+//!   own, the same checkout built as the release it is (`3.0.7` of `3.0.7-alpha.29`)
+//!   and kept apart (`update-stable`); it runs when it is asked for (`--from 3.0.5`).
 //!
 //! Every case of [`cases`] runs for each: the update itself, the two updates that
 //! are refused, and an app replaced by hand. (The flip is the newest release tagged
@@ -19,6 +24,7 @@
 //! ```text
 //! cargo xtask smoke-updater                     # builds the apps, runs every case for both releases
 //! cargo xtask smoke-updater --from flip         # the flip release alone
+//! cargo xtask smoke-updater --from flip,bridge,3.0.5   # with 3.0.5, Stable's, beside them
 //! cargo xtask smoke-updater --from-app A --from-release flip --to-app B   # takes built apps
 //! cargo xtask smoke-updater --only refused      # the cases whose names hold a word
 //! ```
@@ -36,10 +42,12 @@
 //!
 //! Options (a relative path is from the checkout's root):
 //!
-//! - `--from <releases>`: the installed releases to run, `bridge` and `flip` (comma apart; both)
+//! - `--from <releases>`: the installed releases to run, `bridge`, `flip` and `3.0.5` (comma apart;
+//!   the flip and the bridge where none is named)
 //! - `--from-app <path>`: the installed app, a built ConsensFlow.app (one release: `--from-release`)
 //! - `--from-release <name>`: which release `--from-app` is (flip)
-//! - `--to-app <path>`: the update, a built ConsensFlow.app
+//! - `--to-app <path>`: the update, a built ConsensFlow.app, for every release run (3.0.5's app
+//!   takes it only where it is a release's version, not an alpha's)
 //! - `--bridge <dir>`: a checkout of the bridge to build from (else its tag is exported)
 //! - `--flip <dir>`: a checkout of the flip release to build from (else its tag is exported)
 //! - `--flip-ref <ref>`: the tag or commit of the flip release to export (else the newest after the bridge)
@@ -126,7 +134,7 @@ use crate::context::Context;
 use crate::dispatch::{Console, Failure};
 use crate::process;
 use crate::screen;
-use build::{build_app, export_release, flip_release, Build, Release, BRIDGE_TAG};
+use build::{build_app, export_release, flip_release, Build, Release, BRIDGE_TAG, STABLE_305_TAG};
 use bundle::{copy_bundle, plist_value, remove_all};
 use case::{Given, Inputs};
 use options::Options;
@@ -134,7 +142,7 @@ pub use options::USAGE;
 use processes::Waits;
 use say::{Line, Say};
 use signing::{generate_key, Key};
-use versions::update_version;
+use versions::{release_update_version, update_version};
 
 /// How long each wait of a case is given, unless `--timeout` says.
 const WAIT: Duration = Duration::from_millis(180_000);
@@ -322,6 +330,7 @@ impl Run<'_> {
         let named = match release {
             Release::Bridge => &options.bridge,
             Release::Flip => &options.flip,
+            Release::Stable305 => &None,
         };
         if let Some(named) = named {
             return Ok(self.in_the_checkout(named));
@@ -330,6 +339,7 @@ impl Run<'_> {
             (Release::Bridge, _) => BRIDGE_TAG.to_string(),
             (Release::Flip, Some(named)) => named.clone(),
             (Release::Flip, None) => flip_release(root, env)?,
+            (Release::Stable305, _) => STABLE_305_TAG.to_string(),
         };
         talk(self.say, format!("the {} release is {tag}", release.name()));
         export_release(
@@ -369,12 +379,19 @@ impl Run<'_> {
         copy_bundle(&built, &self.kept(release.name()), &self.context.env)
     }
 
-    /// The update to install, and what its daemon says it is, known where this run builds the
-    /// update from the checkout.
-    fn update(&self, installed: &[(Release, PathBuf)]) -> Result<(PathBuf, Option<String>)> {
+    /// The update to install in the apps `installed`, and what its daemon says it is, known where
+    /// this run builds the update from the checkout. A stable's apps (`stable`) are given an
+    /// update of their own, a release's version and kept apart (`update-stable`), as Stable's
+    /// channel takes no pre-release; the others the alpha after the newest of them (`update`).
+    fn update(
+        &self,
+        installed: &[(Release, PathBuf)],
+        stable: bool,
+    ) -> Result<(PathBuf, Option<String>)> {
         let (root, env) = (&self.context.root, &self.context.env);
+        let kept = if stable { "update-stable" } else { "update" };
         let mut daemon_version = None;
-        let update = match (&self.options.to_app, self.take_kept("update")) {
+        let update = match (&self.options.to_app, self.take_kept(kept)) {
             (Some(named), _) => self.in_the_checkout(named),
             (None, Some(found)) => {
                 if let Some(older) = cache::older_update(&found, root, env) {
@@ -389,13 +406,17 @@ impl Run<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
                 let own = source_version(root).map_err(|cause| Error::new(cause.to_string()))?;
-                let version = update_version(&own, &versions)?;
+                let version = if stable {
+                    release_update_version(&own, &versions)?
+                } else {
+                    update_version(&own, &versions)?
+                };
                 daemon_version = Some(own);
                 talk(
                     self.say,
                     format!("building the update from {} as {version}", root.display()),
                 );
-                cache::keep_update(root, &self.kept("update"), env, self.say, || {
+                cache::keep_update(root, &self.kept(kept), env, self.say, || {
                     build_app(
                         &Build {
                             checkout: root,
@@ -411,13 +432,8 @@ impl Run<'_> {
         Ok((update, daemon_version))
     }
 
-    /// Every release's cases against `update`, and 1 where one failed.
-    fn cases(
-        &self,
-        installed: &[(Release, PathBuf)],
-        update: &Path,
-        daemon_version: Option<&str>,
-    ) -> i32 {
+    /// Every release's cases against its update, and 1 where one failed.
+    fn cases(&self, legs: &[Leg]) -> i32 {
         let (root, env, options) = (&self.context.root, &self.context.env, self.options);
         let machines = options
             .machines
@@ -425,7 +441,13 @@ impl Run<'_> {
             .map_or_else(std::env::temp_dir, |path| self.in_the_checkout(path));
         let waits = Waits::new(options.timeout.unwrap_or(WAIT));
         let mut results = Vec::new();
-        for (release, app) in installed {
+        for Leg {
+            release,
+            app,
+            update,
+            daemon_version,
+        } in legs
+        {
             talk(
                 self.say,
                 format!("== the update from the {} release", release.name()),
@@ -439,7 +461,7 @@ impl Run<'_> {
                 waits,
                 machines: &machines,
                 checkout: root,
-                daemon_version,
+                daemon_version: daemon_version.as_deref(),
                 env,
             }) {
                 Ok(inputs) => {
@@ -516,12 +538,55 @@ fn smoke_in(
             format!("installed {} app: {}", release.name(), app.display()),
         );
     }
-    let (update, daemon_version) = run.update(&installed)?;
-    talk(say, format!("update: {}", update.display()));
+    // The alphas' update, then the stable's, each built only where a release of its kind runs.
+    let mut updates = Vec::new();
+    for stable in [false, true] {
+        let group: Vec<(Release, PathBuf)> = installed
+            .iter()
+            .filter(|(release, _)| release.stable() == stable)
+            .cloned()
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let (update, daemon_version) = run.update(&group, stable)?;
+        let label = if stable {
+            "the stable's update"
+        } else {
+            "update"
+        };
+        talk(say, format!("{label}: {}", update.display()));
+        updates.push((stable, update, daemon_version));
+    }
     if options.build_only {
         return Ok(0);
     }
-    Ok(run.cases(&installed, &update, daemon_version.as_deref()))
+    let legs = installed
+        .into_iter()
+        .map(|(release, app)| {
+            let (_, update, daemon_version) = updates
+                .iter()
+                .find(|(stable, _, _)| *stable == release.stable())
+                .ok_or_else(|| {
+                    Error::new(format!("no update for the {} release", release.name()))
+                })?;
+            Ok(Leg {
+                release,
+                app,
+                update: update.clone(),
+                daemon_version: daemon_version.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(run.cases(&legs))
+}
+
+/// One installed release's run: its app and the update it is given.
+struct Leg {
+    release: Release,
+    app: PathBuf,
+    update: PathBuf,
+    daemon_version: Option<String>,
 }
 
 #[cfg(test)]

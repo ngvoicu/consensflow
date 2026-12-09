@@ -1,10 +1,11 @@
 //! The versions of the apps the updater smoke runs, and the one the update is
-//! given. The installed apps are the bridge (`v3.0.0-alpha.81`) and the flip
-//! release, and the update is this checkout, the release that ships no Node,
-//! whose version is the flip's until a release moves it: an app takes only a
+//! given. The installed apps are the bridge (`v3.0.0-alpha.81`), the flip
+//! release and 3.0.5, and the update is this checkout, the release that ships no
+//! Node, whose version is the flip's until a release moves it: an app takes only a
 //! newer update (`install_archive`), so the update's build is given the next
 //! version through the build's own override (`build.rs`), never in a file of
-//! the product's.
+//! the product's. A stable's app (3.0.5) takes a release alone (its channel's
+//! `accepts`), and its update is built as the checkout's release.
 
 use std::cmp::Ordering;
 
@@ -197,6 +198,35 @@ pub fn update_version(checkout: &str, installed: &[&str]) -> Result<String> {
     } else {
         next_version(latest)
     }
+}
+
+/// The version the update of a stable app is built as: a release's, since Stable's channel takes
+/// no pre-release (`Channel::accepts`). The checkout's own release (`3.0.7` of `3.0.7-alpha.29`,
+/// the version `release promote` gives the same build) where it is newer than every installed
+/// app's, else the patch after the newest.
+pub fn release_update_version(checkout: &str, installed: &[&str]) -> Result<String> {
+    let latest = newest(installed)?;
+    let Version { core, .. } = parse_version(checkout)?;
+    let release = format!("{}.{}.{}", core[0], core[1], core[2]);
+    if compare_versions(&release, latest)? == Ordering::Greater {
+        return Ok(release);
+    }
+    let Version { core, .. } = parse_version(latest)?;
+    Ok(format!("{}.{}.{}", core[0], core[1], core[2] + 1))
+}
+
+/// Whether the app of `installed`, on the channel it starts on, takes an update of `update`, as
+/// `Channel::accepts` reads it (`app/src-tauri/src/updates.rs`, the same at `v3.0.5`): an app of
+/// a release is on Stable's, which takes a release alone; an alpha's is on Alpha's, which takes
+/// an alpha or a release. Newer or not is asked apart.
+pub fn channel_takes(installed: &str, update: &str) -> bool {
+    let (Ok(installed), Ok(update)) = (parse_version(installed), parse_version(update)) else {
+        return false;
+    };
+    if update.pre.is_empty() {
+        return true;
+    }
+    !installed.pre.is_empty() && update.pre.first() == Some(&Part::Word("alpha".to_string()))
 }
 
 #[cfg(test)]
