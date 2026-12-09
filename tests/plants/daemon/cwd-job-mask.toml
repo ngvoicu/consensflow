@@ -45,8 +45,26 @@ meant = "shown::quotable::tests::a_busy_reason_that_may_hold_a_credential_is_wit
 runs = ["cwd-job-mask-busy"]
 [[plant.edit]]
 file = "crates/cf-engine/src/shown/quotable.rs"
-find = "    let may_hold = may_hold_a_credential(&lines) || mask(because).count > 0;\n"
-replace = "    let may_hold = mask(because).count > 0;\n"
+find = "    if may_hold_a_credential(&lines) {\n        BUSY_WORDS_WITHHELD.to_owned()\n"
+replace = "    if false {\n        BUSY_WORDS_WITHHELD.to_owned()\n"
+
+[[plant]]
+name = "cwd-job-mask: a busy reason the screen passes is told unmasked"
+meant = "shown::quotable::tests::a_busy_reason_with_a_request_id_is_told_masked"
+runs = ["cwd-job-mask-busy"]
+[[plant.edit]]
+file = "crates/cf-engine/src/shown/quotable.rs"
+find = "    } else {\n        mask(because).text\n    }\n"
+replace = "    } else {\n        because.to_owned()\n    }\n"
+
+[[plant]]
+name = "cwd-job-mask: a relative home is given on as it was named"
+meant = "start::tests::a_relative_home_is_made_whole_once_for_everything_the_daemon_gives_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "start::tests::a_relative_home_is_made_whole_once_for_everything_the_daemon_gives_on"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/start.rs"
+find = "    let whole = std::path::absolute(&home).map_err(|failed| {\n"
+replace = "    let whole = Ok::<_, std::io::Error>(home.clone()).map_err(|failed| {\n"
 
 [[plant]]
 name = "cwd-job-mask: a busy hold's note tells the harness's words unscreened"

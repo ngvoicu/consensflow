@@ -532,3 +532,36 @@ fn a_busy_reason_with_no_credential_is_told_as_it_was() {
         assert_eq!(busy_reason(because), because);
     }
 }
+
+/// A busy reason that holds only what the masker takes, and no credential by the screen, is told
+/// masked, not withheld (T-2692's probe): Anthropic's routine 529 and 500 bodies carry a request
+/// id of 28 characters, which the masker takes for a token.
+#[test]
+fn a_busy_reason_with_a_request_id_is_told_masked() {
+    let overloaded = "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"},\"request_id\":\"req_011CVwz8kHq3XyTnR5bLp2Ds\"}";
+    let told = busy_reason(overloaded);
+    assert_ne!(told, BUSY_WORDS_WITHHELD, "{told}");
+    assert!(
+        told.contains("overloaded_error") && told.contains("Overloaded"),
+        "{told}"
+    );
+    assert!(!told.contains("req_011CVwz8kHq3XyTnR5bLp2Ds"), "{told}");
+    assert!(told.contains(super::super::mask::MASK), "{told}");
+    assert_eq!(told, mask(overloaded).text);
+}
+
+/// A 529 that names a dated model id is told masked, with no run of a token's characters told.
+#[test]
+fn a_busy_reason_naming_a_dated_model_is_told_masked() {
+    let dated = "529 Overloaded: claude-sonnet-4-5-20250929 is at capacity";
+    let told = busy_reason(dated);
+    assert_ne!(told, BUSY_WORDS_WITHHELD, "{told}");
+    assert_eq!(told, mask(dated).text);
+    assert!(
+        told.contains("Overloaded") && told.contains("is at capacity"),
+        "{told}"
+    );
+    // No run of 24 characters of a token's is told as it was.
+    let runs = told.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    assert!(runs.into_iter().all(|run| run.len() < 24), "{told}");
+}

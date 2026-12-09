@@ -137,19 +137,20 @@ pub(crate) const BUSY_WORDS_WITHHELD: &str =
 /// `a-busy-note-can-carry-a-short-token-or-a-split-url-password`): a labelled value too short
 /// for the masker (Pi's `issuer_token: …` in a 503's words) and a URL whose password went to
 /// the next line (Claude Code's reader joins an error's text blocks with a newline) are
-/// withheld (the screen looks at the lines joined with nothing too). What the masker finds is
-/// withheld as well, not masked, so that no part of a value is told beside a mask.
+/// withheld (the screen looks at the lines joined with nothing too). A reason the screen passes
+/// is told masked, as [`said`] tells the words it passes: what the masker alone takes (a request
+/// id of Anthropic's 529 and 500 bodies, a dated model id) is `[masked]` in a reason that stays
+/// legible, not a reason withheld whole (T-2692).
 pub fn busy_reason(because: &str) -> String {
     let lines: Vec<&str> = because
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
-    let may_hold = may_hold_a_credential(&lines) || mask(because).count > 0;
-    if may_hold {
+    if may_hold_a_credential(&lines) {
         BUSY_WORDS_WITHHELD.to_owned()
     } else {
-        because.to_owned()
+        mask(because).text
     }
 }
 
