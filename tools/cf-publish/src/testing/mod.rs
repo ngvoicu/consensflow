@@ -91,8 +91,9 @@ pub fn rule_bridged(alpha: &str, stable: &str) -> Manifest {
     Manifest::from_json(&document).expect("a manifest")
 }
 
-/// The manifest of the tests with Stable's bridge cut from a tree that signs no sums (3.0.6 is):
-/// its release may lack the signature of its SHA256SUMS, and nothing else.
+/// The manifest of the tests with Stable's bridge cut from a tree that signs no sums (no real
+/// bridge is: 3.0.7, Stable's, signs them): its release may lack the signature of its SHA256SUMS,
+/// and nothing else.
 pub fn rule_unsigned_stable() -> Manifest {
     let mut document: serde_json::Value =
         serde_json::from_str(&manifest_json(GUARD, STABLE_GUARD)).expect("JSON");

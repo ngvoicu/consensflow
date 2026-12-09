@@ -3,8 +3,9 @@
 //! each built once and run through the real publisher. The apps are modelled as the feeds each
 //! generation reads, and what each does with an update ([`World::walk`]).
 //!
-//! The versions keep the real ones' order: Stable's bridge (3.0.1, as 3.0.6) comes before every
-//! alpha of the next line in version order and is cut before, between or after them.
+//! The versions are a world of their own: Stable's bridge (3.0.1) comes before every alpha of the
+//! next line in version order and is cut before, between or after them, the harder order for the
+//! rule (the real Stable bridge, 3.0.7, comes after Alpha's).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

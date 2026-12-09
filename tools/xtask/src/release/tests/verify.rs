@@ -614,32 +614,33 @@ fn the_command_takes_the_version_alone() {
 }
 
 #[test]
-fn the_one_release_cut_from_a_tree_that_signs_no_sums_may_lack_their_signature_and_nothing_else() {
-    // The manifest names 3.0.6: the same rule as `feeds offer`, which requires the ordinary sums,
-    // compares the assets to them, and asks no signature of them.
+fn every_release_needs_the_signature_of_its_sums_stables_bridge_among_them() {
+    // The manifest names no release cut from a tree that signs no sums since Stable's bridge is
+    // 3.0.7 (2026-12-09; no 3.0.6 is cut), so the exemption `feeds offer` shares is no release's:
+    // 3.0.7, the bridge, needs the signature as every other release does, and has it.
+    let world = World::new("3.0.7");
+    world.released("3.0.7");
+    let mut fake = Fake::new(&world, "3.0.7", "3.0.7");
+    fake.releases
+        .insert("v3.0.7".to_owned(), good_release("3.0.7"));
+    let (outcome, _) = verified(&world, &mut fake, "3.0.7");
+    let report = outcome.unwrap();
+    assert!(
+        !report.contains("cut from a tree that signs no sums"),
+        "{report}"
+    );
+    let mut unsigned = good_release("3.0.7");
+    unsigned.remove("SHA256SUMS.sig");
+    fake.releases.insert("v3.0.7".to_owned(), unsigned);
+    let (outcome, said) = verified(&world, &mut fake, "3.0.7");
+    assert!(outcome.is_err(), "{said}");
+    // And 3.0.6, which the manifest named until then, is held to it as well.
     let world = World::new("3.0.6");
     world.released("3.0.6");
     let mut fake = Fake::new(&world, "3.0.6", "3.0.6");
     let mut release = good_release("3.0.6");
     release.remove("SHA256SUMS.sig");
     fake.releases.insert("v3.0.6".to_owned(), release);
-    let (outcome, _) = verified(&world, &mut fake, "3.0.6");
-    let report = outcome.unwrap();
-    assert!(
-        report.contains("cut from a tree that signs no sums"),
-        "{report}"
-    );
-    // Without the sums, or with a file the sums do not list as it is, it is refused.
-    let mut bare = good_release("3.0.6");
-    bare.remove("SHA256SUMS.sig");
-    bare.remove("SHA256SUMS");
-    fake.releases.insert("v3.0.6".to_owned(), bare);
-    assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
-    let mut swapped = good_release("3.0.6");
-    swapped.remove("SHA256SUMS.sig");
-    let name = "ConsensFlow_3.0.6_x64-portable.exe".to_string();
-    swapped.insert(name, b"inert text".to_vec());
-    fake.releases.insert("v3.0.6".to_owned(), swapped);
     assert!(verified(&world, &mut fake, "3.0.6").0.is_err());
     // Any other release must have it.
     let (world, mut fake) = published();

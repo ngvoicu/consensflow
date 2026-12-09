@@ -1,5 +1,5 @@
-//! The packaged update path, end to end: an installed app (the bridge, or the flip
-//! release) is given this checkout's app, the release that ships no Node, as an
+//! The packaged update path, end to end: an installed app (the bridge, the flip
+//! release, or 3.0.5) is given this checkout's app, the release that ships no Node, as an
 //! update by its own updater, from a feed this run serves, on a machine of the
 //! case's own. Every case here runs once for each installed release that is asked
 //! for (`--from`).

@@ -113,8 +113,10 @@ fn the_real_manifest_says_what_the_design_says() {
         manifest.bridge(Channel::Alpha).version.as_str(),
         "3.0.7-alpha.19"
     );
-    assert_eq!(manifest.bridge(Channel::Stable).version.as_str(), "3.0.6");
-    assert!(!manifest.bridge(Channel::Stable).signed_sums);
+    // Stable's bridge is 3.0.7 (2026-12-09): no 3.0.6 is cut, and 3.0.7's tree signs its sums.
+    assert_eq!(manifest.bridge(Channel::Stable).version.as_str(), "3.0.7");
+    assert!(manifest.bridge(Channel::Stable).signed_sums);
+    assert!(manifest.bridge(Channel::Alpha).signed_sums);
     assert_eq!(manifest.never, ["update-stable"]);
     assert_eq!(manifest.highest_minimum, "13.5");
     let pins: Vec<(String, String)> = manifest
@@ -124,7 +126,52 @@ fn the_real_manifest_says_what_the_design_says() {
         .collect();
     assert!(pins.contains(&("update-alpha".to_string(), "3.0.0-alpha.81".to_string())));
     assert!(pins.contains(&("feed-alpha".to_string(), "3.0.7-alpha.19".to_string())));
-    assert!(pins.contains(&("feed-stable".to_string(), "3.0.6".to_string())));
+    assert!(pins.contains(&("feed-stable".to_string(), "3.0.7".to_string())));
+}
+
+/// The real manifest's Stable bridge is 3.0.7 itself: the first stable the new updater is in, and
+/// the one 3.0.5's apps take from `feed-stable`, which they read and which cannot check a minimum.
+/// It serves Stable at its bridge and Alpha above Alpha's (alpha.19), whose old feeds are frozen.
+#[test]
+fn the_real_stable_bridge_is_3_0_7_and_it_is_ruled_by_both_bridges() {
+    let manifest = Manifest::embedded().expect("app/feeds.json");
+    let offer = Offer::of(&v("3.0.7"), &manifest);
+    assert_eq!(offer.served(), [Channel::Alpha, Channel::Stable]);
+    let rule = |channel| {
+        offer
+            .channels
+            .iter()
+            .find(|rule| rule.channel == channel)
+            .expect("a rule of each channel")
+    };
+    let stable = rule(Channel::Stable);
+    assert_eq!(stable.channel, Channel::Stable);
+    assert!(stable.at_or_below_bridge, "3.0.7 is Stable's bridge");
+    assert!(!stable.needs_frozen, "feed-stable still serves the bridge");
+    assert!(stable.must_declare, "the bridge declares a minimum");
+    let alpha = rule(Channel::Alpha);
+    assert!(!alpha.at_or_below_bridge, "3.0.7 is above alpha.19");
+    assert!(alpha.needs_frozen, "feed-alpha is frozen at alpha.19 first");
+    assert!(alpha.must_declare);
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(None)).len(),
+        1,
+        "3.0.7 declares its minimum"
+    );
+    assert!(minimum_problems(&offer, &manifest, &with_minimum(Some("13.5"))).is_empty());
+    assert_eq!(
+        minimum_problems(&offer, &manifest, &with_minimum(Some("26.0"))).len(),
+        1,
+        "3.0.5's apps cannot refuse a minimum: the bridge stays at 13.5"
+    );
+    // The stable after the bridge is offered only once feed-stable is frozen at 3.0.7.
+    let after = Offer::of(&v("3.0.8"), &manifest);
+    assert!(after.channels.iter().all(|rule| rule.needs_frozen));
+    assert!(after.channels.iter().all(|rule| !rule.at_or_below_bridge));
+    // The alphas of 3.0.7 are above Alpha's bridge and below Stable's: an alpha serves Alpha alone.
+    let alpha_29 = Offer::of(&v("3.0.7-alpha.29"), &manifest);
+    assert_eq!(alpha_29.served(), [Channel::Alpha]);
+    assert!(alpha_29.channels[0].needs_frozen);
 }
 
 /// The real manifest's Alpha bridge is the first release the new updater is in: alpha.18 was cut

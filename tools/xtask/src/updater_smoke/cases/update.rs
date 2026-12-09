@@ -219,9 +219,9 @@ fn restart(kase: &Case, installed: &Installed) -> Result<Restarted> {
     Ok(Restarted { second, log_mark })
 }
 
-/// The new app holds nothing of the old one's but its streams: the bridge release's update is
-/// let hold what the bridge is known to hand on (it never marks a descriptor close-on-exec,
-/// and is a shipped release), which the report lists, and nothing beyond that.
+/// The new app holds nothing of the old one's but its streams: the bridge's and 3.0.5's updates
+/// are let hold what each is known to hand on (neither marks a descriptor close-on-exec, and each
+/// is a shipped release), which the report lists, and nothing beyond that.
 #[cfg(unix)]
 fn assert_nothing_inherited(kase: &mut Case, installed: &mut Installed, second_app: u32) -> Result {
     let Installed {

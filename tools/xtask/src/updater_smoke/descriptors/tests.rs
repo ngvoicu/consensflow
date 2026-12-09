@@ -296,7 +296,34 @@ fn an_update_from_a_later_release_is_let_hold_nothing_of_the_installed_apps() {
     );
 }
 
-/// What is tolerated is named in one place, for the bridge alone, and says why.
+/// 3.0.5 marks no descriptor either (it predates `close_all_on_exec`, 905bf91a6, first in
+/// 3.0.6-alpha.3): an update from it hands on what the case left it and the Metal renderer's two
+/// files, as the bridge's does, and the report says so.
+#[test]
+fn an_update_from_3_0_5_is_let_hold_what_the_case_left_it_and_the_metal_files() {
+    let stable = hands_on(Release::Stable305).expect("3.0.5");
+    assert_eq!(stable.release, Release::Stable305);
+    assert_eq!(
+        stable.files,
+        ["default.metallib", "PixelConverter.metallib"]
+    );
+    assert!(stable.why.contains("v3.0.5"), "{}", stable.why);
+    assert!(stable.why.contains("close-on-exec"), "{}", stable.why);
+    let folder = tempfile::tempdir().unwrap();
+    let left = Left::make(folder.path()).unwrap();
+    let old = bridge_with(&left);
+    let new = old.clone();
+    let (faults, notes) = compare(&old, &new, &left, Some(stable));
+    assert_eq!(faults, Vec::<String>::new());
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("handed on by the 3.0.5 release")),
+        "{notes:?}"
+    );
+}
+
+/// What is tolerated is named in one place, for the bridge and 3.0.5 alone, and says why.
 #[test]
 fn the_bridges_tolerance_is_named_with_its_why_and_is_no_other_releases() {
     assert_eq!(hands_on(Release::Flip), None);
