@@ -112,14 +112,14 @@ impl Dispatcher {
             .borrow()
             .coordinator_history(project.id, who.id)?;
         let reader = Reader::of(who);
-        if reader == Reader::Chief {
-            if history.is_empty()
-                || history
-                    .iter()
-                    .all(|conversation| conversation.items.is_empty())
-            {
-                return Ok(None);
-            }
+        // A chief with no earlier words is given no hand-over; a lead's is written with its
+        // switch whatever it said.
+        if reader == Reader::Chief
+            && history
+                .iter()
+                .all(|conversation| conversation.items.is_empty())
+        {
+            return Ok(None);
         }
         let switched = self
             .seams
