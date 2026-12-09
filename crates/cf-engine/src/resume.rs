@@ -105,10 +105,28 @@ impl Closings {
     /// A Close of `project` begins, or a window's close in it.
     pub(crate) fn begin(&self, project: i64) -> Closing {
         *self.0.count.borrow_mut().entry(project).or_default() += 1;
+        // What waits for a Close to begin ([`Closings::begun`]) is woken too; a Resume woken
+        // by it finds the Close under way and waits on.
+        let waiting = std::mem::take(&mut *self.0.waiting.borrow_mut());
+        for waker in waiting {
+            waker.wake();
+        }
         Closing {
             closings: Rc::clone(&self.0),
             project,
         }
+    }
+
+    /// Ready once a Close of `project` is under way: at once where one is.
+    pub(crate) fn begun(&self, project: i64) -> impl Future<Output = ()> + '_ {
+        poll_fn(move |cx| {
+            if self.0.count.borrow().contains_key(&project) {
+                Poll::Ready(())
+            } else {
+                self.0.waiting.borrow_mut().push(cx.waker().clone());
+                Poll::Pending
+            }
+        })
     }
 
     /// Ready once no Close of `project` is under way: at once where none is.

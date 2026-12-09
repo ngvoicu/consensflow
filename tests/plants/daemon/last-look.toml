@@ -1,0 +1,40 @@
+# T-2690: a failed Resume's unanswered kill holds no Close for its bound, and what a launch put
+# ahead of its window's queue (the role note and the message it displaced) waits for the
+# window's rest and takes the last look before its paste, with no settle too. Each plant is a
+# bug the test it names was written for.
+
+[[plant]]
+name = "last look: a failed Resume's unanswered kill holds the Close for its whole bound"
+meant = "a_close_during_an_unanswered_failed_resume_kill_answers_without_its_bound"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "resume::a_close_during_an_unanswered_failed_resume_kill_answers_without_its_bound"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/windows.rs"
+find = "            Box::pin(self.closings.begun(project)),\n"
+replace = "            Box::pin(async move {\n                let _ = project;\n                std::future::pending::<()>().await\n            }),\n"
+
+[[plant]]
+name = "last look: a displaced first message goes in with no rest and no last look"
+meant = "a_displaced_first_message_waits_while_its_harness_says_the_window_is_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "last_look::a_displaced_first_message_waits_while_its_harness_says_the_window_is_at_work"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/pacing.rs"
+find = "        let first = self.put_first(record, message);\n"
+replace = "        if record.delivery.borrow().prelude.as_ref().is_some_and(|prelude| prelude.displaced == Some(message.id)) {\n            return Ok(Pace::Go);\n        }\n        let first = self.put_first(record, message);\n"
+
+[[plant]]
+name = "last look: a launch's role note goes in with no rest"
+meant = "a_displaced_first_message_waits_while_its_harness_says_the_window_is_at_work"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "last_look::a_displaced_first_message_waits_while_its_harness_says_the_window_is_at_work"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/pacing.rs"
+find = "        let first = self.put_first(record, message);\n"
+replace = "        if record.delivery.borrow().prelude.as_ref().is_some_and(|prelude| prelude.replacement == message.id) {\n            return Ok(Pace::Go);\n        }\n        let first = self.put_first(record, message);\n"
+
+[[plant]]
+name = "last look: a launch's prelude with no settle takes no last look"
+meant = "a_launch_prelude_takes_the_last_look_before_its_paste"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "last_look::a_launch_prelude_takes_the_last_look_before_its_paste"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/pacing.rs"
+find = "        if settle == 0 && !first {\n"
+replace = "        if settle == 0 {\n"
