@@ -561,10 +561,16 @@ fn reaching(task: &TaskView) -> Result<String, Failure> {
     match &task.assignee {
         Some(assignee) if reaches(task) => Ok(assignee.clone()),
         _ => {
-            let way = if matches!(task.state.as_str(), "done" | "failed") {
-                format!("; cf task reopen T-{} \"…\" sends it on", task.number)
-            } else {
-                String::new()
+            let way = match (task.state.as_str(), &task.assignee) {
+                ("done" | "failed", _) => {
+                    format!("; cf task reopen T-{} \"…\" sends it on", task.number)
+                }
+                // Paused before any window had it: its resume carries words into the brief.
+                ("paused", None) => format!(
+                    " before any window had it; resume it with your words: cf task resume T-{} \"…\"",
+                    task.number
+                ),
+                _ => String::new(),
             };
             Err(Failure::refuse(
                 409,

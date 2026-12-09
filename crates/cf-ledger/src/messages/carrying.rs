@@ -367,6 +367,17 @@ pub(crate) struct Transfer {
     pub(crate) gated: Vec<i64>,
 }
 
+impl Transfer {
+    /// With the answers a move withdrew from the gate before the transfer (questions from
+    /// before tracking it closed): named with the rest, once each, in order.
+    pub(crate) fn with_withdrawn(mut self, withdrawn: Vec<i64>) -> Self {
+        self.gated.extend(withdrawn);
+        self.gated.sort_unstable();
+        self.gated.dedup();
+        self
+    }
+}
+
 /// A task goes to another window, and what the old one kept for it goes
 /// with it, once, in the brief it is given: a window that ended before it
 /// received them, or one the task was taken back from, kept no more. In one

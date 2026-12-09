@@ -1066,8 +1066,11 @@ fn release_told(
             }
         }
         crate::holding::close_task(store, &task, Some(&place))?;
+        let withdrawn = crate::messages::close_untracked_on_move(store, &task)?;
         let carried = match &member {
-            Some(member) => Some(transfer(store, &task, member, &delivery_body(&task))?),
+            Some(member) => Some(
+                transfer(store, &task, member, &delivery_body(&task))?.with_withdrawn(withdrawn),
+            ),
             None => None,
         };
         // One statement: the row is never without an assignee in a working

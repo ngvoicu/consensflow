@@ -635,3 +635,73 @@ fn idle_retirement_preserves_a_held_and_approved_landing() {
     assert_eq!(active_owner, 1);
     assert_eq!(mark(&world, copy).0.as_deref(), Some("land"));
 }
+
+/// A held landing is its owner's own note to itself: while it waits at the gate its owner reads
+/// it as on main (not at all); declined, its owner, who sent it, still reads it, in full and in
+/// its inbox list. An answer declined on its way to that owner from another stays unread by it.
+#[test]
+fn a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not() {
+    let mut world = world_gated(true);
+    let (number, _) = feature(&mut world);
+    world
+        .ledger
+        .looked(world.project, number, LEAD, &look("x1"))
+        .unwrap();
+    let LandingPlan::Held { message } = world
+        .ledger
+        .begin_landing(world.project, number, LEAD, false)
+        .unwrap()
+    else {
+        panic!("held");
+    };
+    let (lead, chief) = (world.id(LEAD), world.id("chief"));
+    let inbox = |world: &World, id: i64| {
+        world
+            .ledger
+            .readable_inbox(lead, 100)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == id)
+    };
+    assert!(!world
+        .ledger
+        .may_read(world.project, lead, message.id)
+        .unwrap());
+    assert!(!inbox(&world, message.id));
+
+    world.ledger.decline_message(message.id, "human").unwrap();
+    assert!(world
+        .ledger
+        .may_read(world.project, lead, message.id)
+        .unwrap());
+    assert!(inbox(&world, message.id));
+
+    let asked = world
+        .ledger
+        .ask_named(
+            world.project,
+            lead,
+            &cf_ledger::Address::Chief,
+            "Which branch?",
+        )
+        .unwrap();
+    if asked.state == "gated" {
+        world.ledger.approve_message(asked.id, "human").unwrap();
+    }
+    world.ledger.begin_delivery(asked.id).unwrap();
+    world.ledger.confirm_delivery(asked.id, None).unwrap();
+    let answer = world
+        .ledger
+        .answer(
+            asked.id,
+            chief,
+            Some(&serde_json::json!("Declined words")),
+            None,
+        )
+        .unwrap()
+        .id;
+    world.ledger.decline_message(answer, "human").unwrap();
+    assert!(!world.ledger.may_read(world.project, lead, answer).unwrap());
+    assert!(!inbox(&world, answer));
+    assert!(world.ledger.may_read(world.project, chief, answer).unwrap());
+}

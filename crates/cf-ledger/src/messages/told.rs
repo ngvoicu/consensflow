@@ -154,7 +154,19 @@ pub(crate) fn tell_queued(
             &["queued", "working", "waiting", "paused"],
             "keep words for the window of",
         )?;
-        let window = store.participant_of(task.assignee_id)?;
+        // A task paused before any window had it has none to keep the words for: its resume
+        // carries words into the brief its window is given.
+        let Some(window) = task.assignee_id else {
+            return Err(LedgerError::refused_with(
+                "no-window",
+                format!(
+                    "T-{number} is {} and no window has had it yet, so there is none to keep your words for: resume it with them, cf task resume T-{number} \"…\"",
+                    task.state
+                ),
+                409,
+            ));
+        };
+        let window = store.participant_row(window)?;
         if !roles::is_role(window.role.as_str()) {
             return Err(LedgerError::refused_with(
                 "own-work",
