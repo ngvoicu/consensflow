@@ -23,7 +23,8 @@ fn passes(context: &Context) {
 }
 
 /// E1. Switch chief now while a message is on its way into the chief's window, and the window
-/// will not close: the message stays on its way, the switch waits, and nothing was given back.
+/// will not close: the message stays on its way, the switch waits, and nothing was given back;
+/// the window's own look settles it later, and the switch goes.
 /// Red on main: the message was given back to the queue before the close, which then refused,
 /// so the window kept what it may have had while the queue held it again.
 #[test]
@@ -55,7 +56,38 @@ fn a_switch_whose_window_will_not_close_keeps_what_was_on_its_way() {
         context.dispatcher.pending_switch(chief).is_some(),
         "the switch waits"
     );
+    // The window kept what was on its way: its own look settles it (here, given back as never
+    // shown), and the switch goes after the turn. Nothing is left on its way to a window that
+    // is gone.
     context.host.refuse_kills.set(false);
+    context.adapter.answer("chief", "My turn ends.");
+    passes(&context);
+    // The paste that never showed in the record is looked at again in time.
+    for _ in 0..10 {
+        context.advance(60_000);
+        passes(&context);
+    }
+    assert_eq!(
+        chief_of(&context, project).harness.as_deref(),
+        Some("codex")
+    );
+    let given_back = context
+        .ledger
+        .borrow()
+        .sqlite()
+        .query_row(
+            "SELECT COUNT(*) FROM event WHERE kind = 'delivery.retried'
+               AND json_extract(data, '$.message') = ?
+               AND json_extract(data, '$.reason') = 'the harness record never showed it'",
+            [on_its_way.id],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap();
+    assert_eq!(
+        given_back, 1,
+        "its own look gave it back: it was still the window's to settle"
+    );
+    assert_ne!(context.message(on_its_way.id).state, "delivering");
     context.close();
 }
 
