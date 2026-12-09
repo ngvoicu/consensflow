@@ -101,5 +101,14 @@ meant = "finish_closes_and_names_a_question_from_before_tracking_whoever_asked_i
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::finish_closes_and_names_a_question_from_before_tracking_whoever_asked_it"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "            for untracked in crate::messages::untracked_open_questions(store, task.id)? {\n"
+find = "            for untracked in crate::messages::untracked_open_questions(store, task.id, None)? {\n"
 replace = "            for untracked in Vec::<i64>::new() {\n"
+
+[[plant]]
+name = "finish and gate: a window's result leaves an earlier window's question from before tracking open"
+meant = "a_result_closes_and_names_an_earlier_windows_question_from_before_tracking"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_result_closes_and_names_an_earlier_windows_question_from_before_tracking"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "            let earlier = crate::messages::untracked_open_questions(store, task.id, Some(window))?;\n"
+replace = "            let earlier: Vec<i64> = Vec::new();\n            let _ = window;\n"

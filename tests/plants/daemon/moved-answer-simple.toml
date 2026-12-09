@@ -535,24 +535,6 @@ find = "              WHERE {} = ?2 AND sender_id = ?3 AND kind = 'question' AND
 replace = "              WHERE {} = ?2 AND sender_id = ?3 AND kind = 'question' AND urgent = 0\n                AND (state IN"
 
 [[plant]]
-name = "round3 legacy: reassign withdraws an old delivered question"
-meant = "t1827_legacy_delivered_question_retains_main_reassign_behavior"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "t1813_review", "t1827_legacy_delivered_question_retains_main_reassign_behavior"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/messages/carrying.rs"
-find = "           AND id NOT IN (SELECT question_id FROM question_binding)\n           AND state IN ('queued', 'gated')\","
-replace = "           AND id NOT IN (SELECT question_id FROM question_binding)\n           AND state IN ('queued', 'gated', 'delivered')\","
-
-[[plant]]
-name = "round3 legacy: reassign closes an old question door"
-meant = "t1827_legacy_delivered_question_retains_main_reassign_behavior"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "t1813_review", "t1827_legacy_delivered_question_retains_main_reassign_behavior"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/tasks/pausing.rs"
-find = "             WHERE {} = ?1 AND sender_id = ?2 AND kind = 'question' AND door_closed_at IS NULL\n               AND id IN (SELECT question_id FROM question_binding)\","
-replace = "             WHERE {} = ?1 AND sender_id = ?2 AND kind = 'question' AND door_closed_at IS NULL\","
-
-[[plant]]
 name = "round3 legacy: an old failed answer does not make its task wait"
 meant = "t1827_legacy_failed_answer_still_makes_its_task_wait"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "t1813_review", "t1827_legacy_failed_answer_still_makes_its_task_wait"]]

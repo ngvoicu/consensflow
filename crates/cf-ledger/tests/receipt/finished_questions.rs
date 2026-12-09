@@ -522,3 +522,43 @@ fn a_resume_into_a_fresh_window_closes_a_question_from_before_tracking() {
         Some("the task moved to another window")
     );
 }
+
+#[test]
+fn a_result_closes_and_names_an_earlier_windows_question_from_before_tracking() {
+    // A ledger whose move left the old member's question open (before this fix): the new
+    // window's own result closes and names it, and it is answered no more. The new window's
+    // own open question is its own to leave open, as it always was.
+    let mut w = world();
+    let (task, old) = asked_before_tracking(&mut w);
+    moved_to_diana(&mut w, task);
+    w.edit(|db| {
+        db.execute(
+            "UPDATE message SET state = 'delivered', reason = NULL, door_closed_at = NULL WHERE id = ?",
+            [old],
+        )
+        .unwrap();
+    });
+    let diana = w
+        .ledger
+        .task(w.project, task)
+        .unwrap()
+        .expect("the task")
+        .task
+        .assignee
+        .expect("its session");
+    let own = w.ask(&diana, task, "Which grammar?").id;
+
+    let done = w
+        .ledger
+        .record_result(w.project, task, "Done")
+        .expect("a result");
+    let result = done.message.expect("the result").body;
+    assert_eq!(w.message(old).state, "cancelled");
+    assert!(
+        result.contains(&format!("m-{old} was left unanswered and is closed")),
+        "{result}"
+    );
+    assert_eq!(answering(&mut w, old), Some("question-withdrawn"));
+    assert_ne!(w.message(own).state, "cancelled");
+    assert!(!result.contains(&format!("m-{own}")), "{result}");
+}

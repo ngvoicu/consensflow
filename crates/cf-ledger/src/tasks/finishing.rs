@@ -393,7 +393,7 @@ fn record_counted(
             // Every open question of the task, whoever asked: one from before tracking that an
             // earlier window asked is closed and named too.
             let mut open = open_questions(store, task.id, window)?;
-            for untracked in crate::messages::untracked_open_questions(store, task.id)? {
+            for untracked in crate::messages::untracked_open_questions(store, task.id, None)? {
                 if !open.contains(&untracked) {
                     open.push(untracked);
                 }
@@ -401,9 +401,16 @@ fn record_counted(
             open.sort_unstable();
             close_by_the_result(store, &task, &open)?;
             for question in open {
-                body.push_str(&format!(
-                    "\n\n(ConsensFlow: m-{question} was left unanswered and is closed. To send words to its window, reopen the task: `cf task reopen T-{number} \"…\"`.)"
-                ));
+                body.push_str(&closed_by_the_result_line(question, number));
+            }
+        } else if let Some(window) = task.assignee_id {
+            // The window's own result leaves its own questions open, as it always did; one from
+            // before tracking that an earlier window of the task asked (a move of an older
+            // release left it open) is nobody's to answer now: closed and named.
+            let earlier = crate::messages::untracked_open_questions(store, task.id, Some(window))?;
+            close_by_the_result(store, &task, &earlier)?;
+            for question in earlier {
+                body.push_str(&closed_by_the_result_line(question, number));
             }
         }
         // A feature's one result goes to who oversees it, the board's facts first.
@@ -453,6 +460,13 @@ fn record_counted(
             landing: Vec::new(),
         })
     })
+}
+
+/// What a result says of question `question` of T-`number` that it closed.
+fn closed_by_the_result_line(question: i64, number: i64) -> String {
+    format!(
+        "\n\n(ConsensFlow: m-{question} was left unanswered and is closed. To send words to its window, reopen the task: `cf task reopen T-{number} \"…\"`.)"
+    )
 }
 
 /// A coordinator accepts a task's result: the task is finished, and the

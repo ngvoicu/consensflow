@@ -1127,11 +1127,17 @@ fn t1827_legacy_question_with_failed_answer_can_be_reanswered_after_reopen() {
     assert_eq!(w.next("zeus-session-1"), Some(answer.id));
 }
 
+/// A reassign closes a question from before tracking as it closes a tracked one: the rule of
+/// 2026-11-26 (T-2688) over T-1827's, which kept it open across the move.
 #[test]
-fn t1827_legacy_delivered_question_retains_main_reassign_behavior() {
+fn t1827_legacy_delivered_question_closes_at_a_reassign() {
     let mut w = from_alpha10("old-unanswered");
     w.ledger.release_task(w.project, 1, "Reassign").unwrap();
-    assert_eq!(w.message(2).state, "delivered");
+    assert_eq!(w.message(2).state, "cancelled");
+    assert_eq!(
+        w.message(2).reason.as_deref(),
+        Some("the task moved to another window")
+    );
     let closed: Option<String> = w
         .ledger
         .sqlite()
@@ -1141,7 +1147,7 @@ fn t1827_legacy_delivered_question_retains_main_reassign_behavior() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(closed, None);
+    assert!(closed.is_some(), "its door is closed");
 }
 
 #[test]

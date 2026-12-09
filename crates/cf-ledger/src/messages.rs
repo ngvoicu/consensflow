@@ -837,9 +837,11 @@ pub(crate) fn close_by_the_result(
 /// The questions of `task` from before questions were tracked (no binding of theirs) that a
 /// window of the task asked (one its brief was sent to), still open: no answer on its way or
 /// received. Oldest first. A question another window asked about the task is not its own.
+/// None that `except` asked, where it is given.
 pub(crate) fn untracked_open_questions(
     store: &Store,
     task_id: i64,
+    except: Option<i64>,
 ) -> Result<Vec<i64>, LedgerError> {
     Ok(store
         .db
@@ -847,6 +849,7 @@ pub(crate) fn untracked_open_questions(
             "SELECT q.id FROM message q
              WHERE q.task_id = ?1 AND q.kind = 'question' AND q.urgent = 0
                AND NOT EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = q.id)
+               AND q.sender_id IS NOT ?2
                AND q.state IN ('queued', 'delivering', 'gated', 'delivered', 'read')
                AND EXISTS (SELECT 1 FROM message t WHERE t.task_id = q.task_id
                              AND t.recipient_id = q.sender_id AND t.kind = 'task')
@@ -854,7 +857,7 @@ pub(crate) fn untracked_open_questions(
                                  AND a.state IN ('queued', 'delivering', 'delivered', 'read'))
              ORDER BY q.id",
         )?
-        .query_map([task_id], |row| row.get(0))?
+        .query_map(params![task_id, except], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -864,7 +867,7 @@ pub(crate) fn close_untracked_on_move(
     store: &mut Store,
     task: &TaskRow,
 ) -> Result<(), LedgerError> {
-    let ids = untracked_open_questions(store, task.id)?;
+    let ids = untracked_open_questions(store, task.id, None)?;
     close_questions(store, task, &ids, MOVED_QUESTION)
 }
 
