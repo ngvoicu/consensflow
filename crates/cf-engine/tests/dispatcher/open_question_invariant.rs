@@ -951,6 +951,38 @@ mod follow_up {
         b.nothing_taken(&[q1.id]);
         assert!(b.notes().is_empty());
     }
+
+    #[test]
+    fn finish_refuses_a_turn_that_wrote_no_words_and_leaves_its_question_open() {
+        // CLN-60: the turn after the answer is a tool call alone. Finish takes no placeholder
+        // as the result and closes no question with it: it refuses, in words that say the
+        // turn wrote nothing and what reaches the window.
+        let b = Board::new(true);
+        let (q1, q2) = b.asked_two();
+        let a = b.answer(q2.id, "JSON");
+        passes(&b.c, 2);
+        assert_eq!(b.c.message(a.id).state, "delivered");
+        let tool = b.c.adapter.item(Role::Tool, "Test command exited 0.");
+        b.c.adapter
+            .with(&b.worker, |worker| worker.items.push(tool));
+        b.c.adapter.answer(&b.worker, "");
+        passes(&b.c, 2);
+        let refused = b.c.finish_task(b.project, 1, "chief").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "cannot finish T-1: @{} ended its last turn without writing anything, so there is no result to take; tell its window what to write (cf tell T-1 \"…\"), or cancel it",
+                b.worker
+            )
+        );
+        b.nothing_taken(&[q1.id]);
+        assert!(b
+            .c
+            .task(b.project, 1)
+            .messages
+            .iter()
+            .all(|m| !m.body.contains("without a written answer")));
+    }
 }
 
 mod openings {

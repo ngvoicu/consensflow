@@ -390,7 +390,15 @@ fn record_counted(
         // its window stays, and the result names it.
         let mut body = body.to_owned();
         if let (true, Some(window)) = (finished_by_word, task.assignee_id) {
-            let open = open_questions(store, task.id, window)?;
+            // Every open question of the task, whoever asked: one from before tracking that an
+            // earlier window asked is closed and named too.
+            let mut open = open_questions(store, task.id, window)?;
+            for untracked in crate::messages::untracked_open_questions(store, task.id)? {
+                if !open.contains(&untracked) {
+                    open.push(untracked);
+                }
+            }
+            open.sort_unstable();
             close_by_the_result(store, &task, &open)?;
             for question in open {
                 body.push_str(&format!(

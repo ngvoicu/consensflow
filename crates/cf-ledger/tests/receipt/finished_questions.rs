@@ -8,7 +8,7 @@
 use cf_ledger::Claim;
 use serde_json::json;
 
-use crate::fixture::{world, World};
+use crate::fixture::{gated_world, world, World};
 
 /// T-1 given to zeus, its brief received, and a question of its asked and given to the chief:
 /// the task, the question.
@@ -305,4 +305,220 @@ fn migration_keeps_an_old_ledgers_delivered_question_and_its_receipt_time() {
     assert_eq!(open[0].task, Some(task));
     assert_eq!(open[0].received_at, receipt);
     assert!(open[0].reminder.is_none());
+}
+
+/// In a project with a gate: T-1 given to zeus and received, its question asked, and the
+/// chief's answer held for the person's approval. The task, the question, the answer.
+fn answer_held_at_the_gate(w: &mut World, tracked: bool) -> (i64, i64, i64) {
+    let created = w.give("zeus", "Parser");
+    let (task, brief) = (created.task.number, created.message.expect("a brief").id);
+    w.ledger.approve_message(brief, "human").expect("passed on");
+    w.deliver(brief);
+    let question = w.ask("zeus", task, "Which format?").id;
+    if !tracked {
+        // A question from before tracking: no binding of it.
+        w.edit(|db| {
+            db.execute(
+                "DELETE FROM question_binding WHERE question_id = ?",
+                [question],
+            )
+            .unwrap();
+        });
+    }
+    let answer = w.answer(question, "JSON").id;
+    assert_eq!(w.message(answer).state, "gated");
+    (task, question, answer)
+}
+
+/// Finish takes the result while the answer waits at the gate: the answer is withdrawn then,
+/// with the result's reason, and the person's later approval passes nothing on; the
+/// question's reason stays the result's, and the window never reads the answer.
+fn held_answer_is_withdrawn_by_the_result(tracked: bool) {
+    let mut w = gated_world();
+    let (task, question, answer) = answer_held_at_the_gate(&mut w, tracked);
+
+    w.ledger
+        .record_finished(w.project, task, "The words it ended on", (0, 0))
+        .expect("finished");
+    let reason = Some("T-1 gave its result with it unanswered");
+    assert_eq!(w.message(question).state, "cancelled");
+    assert_eq!(w.message(question).reason.as_deref(), reason);
+    assert_eq!(
+        w.message(answer).state,
+        "cancelled",
+        "withdrawn at the finish"
+    );
+    assert_eq!(w.message(answer).reason.as_deref(), reason);
+
+    let refused = w.ledger.approve_message(answer, "human").unwrap_err();
+    assert_eq!(refused.code(), Some("invalid-transition"), "{refused}");
+    assert_eq!(w.message(answer).state, "cancelled");
+    assert_eq!(
+        w.message(question).reason.as_deref(),
+        reason,
+        "never replaced"
+    );
+    assert_eq!(w.next("zeus"), None, "nothing reaches the window");
+    let zeus = w.id("zeus");
+    assert!(!w.ledger.may_read(w.project, zeus, answer).unwrap());
+    assert!(w
+        .ledger
+        .readable_inbox(zeus, 100)
+        .unwrap()
+        .iter()
+        .all(|m| m.id != answer));
+    assert!(w.ledger.may_read(w.project, w.id("chief"), answer).unwrap());
+    assert_eq!(answering(&mut w, question), Some("question-withdrawn"));
+}
+
+#[test]
+fn an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_tracked_question() {
+    held_answer_is_withdrawn_by_the_result(true);
+}
+
+#[test]
+fn an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_question_from_before_tracking() {
+    held_answer_is_withdrawn_by_the_result(false);
+}
+
+/// T-1 opened for the tier and given to zeus, its brief received, and a question of zeus's
+/// asked and given to the chief, from before questions were tracked (no binding of it): the
+/// task and the question.
+fn asked_before_tracking(w: &mut World) -> (i64, i64) {
+    let task = w.open("Parser").task.number;
+    let given = w.assign(task, "zeus");
+    let (brief, session) = (
+        given.message.expect("a brief").id,
+        given.task.assignee.expect("its session"),
+    );
+    w.deliver(brief);
+    let question = w.ask(&session, task, "Which format?").id;
+    w.deliver(question);
+    w.edit(|db| {
+        db.execute(
+            "DELETE FROM question_binding WHERE question_id = ?",
+            [question],
+        )
+        .unwrap();
+    });
+    (task, question)
+}
+
+/// The task taken back to the board and given to diana, whose brief is received.
+fn moved_to_diana(w: &mut World, task: i64) {
+    w.ledger
+        .release_task(w.project, task, "zeus is busy")
+        .expect("taken back");
+    let brief = w.assign(task, "diana").message.expect("a brief").id;
+    w.deliver(brief);
+}
+
+#[test]
+fn a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one() {
+    let mut w = world();
+    let (task, question) = asked_before_tracking(&mut w);
+    moved_to_diana(&mut w, task);
+
+    assert_eq!(w.message(question).state, "cancelled");
+    assert_eq!(
+        w.message(question).reason.as_deref(),
+        Some("the task moved to another window")
+    );
+    assert_eq!(answering(&mut w, question), Some("question-moved"));
+    let open = w.ledger.chief_open_work(w.project).expect("the open work");
+    assert!(open.questions.iter().all(|asked| asked.id != question));
+}
+
+#[test]
+fn a_cross_task_question_from_before_tracking_stays_with_its_topics_move() {
+    // zeus asked about diana's task, whose window it never was: that question is not the
+    // task's own, and a move of the task leaves it as it was.
+    let mut w = world();
+    let (held, _) = asked_before_tracking(&mut w);
+    let topic = w.open("Other").task.number;
+    let brief = w.assign(topic, "diana").message.expect("a brief").id;
+    w.deliver(brief);
+    let zeus = w
+        .ledger
+        .task(w.project, held)
+        .unwrap()
+        .expect("the task")
+        .task
+        .assignee
+        .expect("its session");
+    let cross = w.ask(&zeus, topic, "About yours").id;
+    w.deliver(cross);
+    w.edit(|db| {
+        db.execute(
+            "DELETE FROM question_binding WHERE question_id = ?",
+            [cross],
+        )
+        .unwrap();
+    });
+    w.ledger
+        .release_task(w.project, topic, "diana is busy")
+        .expect("taken back");
+    assert_ne!(w.message(cross).state, "cancelled");
+}
+
+#[test]
+fn finish_closes_and_names_a_question_from_before_tracking_whoever_asked_it() {
+    // A ledger whose move left the old member's question open (before this fix): Finish
+    // closes and names it with the new member's own.
+    let mut w = world();
+    let (task, old) = asked_before_tracking(&mut w);
+    moved_to_diana(&mut w, task);
+    w.edit(|db| {
+        db.execute(
+            "UPDATE message SET state = 'delivered', reason = NULL, door_closed_at = NULL WHERE id = ?",
+            [old],
+        )
+        .unwrap();
+    });
+    let diana = w
+        .ledger
+        .task(w.project, task)
+        .unwrap()
+        .expect("the task")
+        .task
+        .assignee
+        .expect("its session");
+    let own = w.ask(&diana, task, "Which grammar?").id;
+
+    let finished = w
+        .ledger
+        .record_finished(w.project, task, "The words it ended on", (0, 0))
+        .expect("finished");
+    let result = finished.message.expect("the result").body;
+    for question in [old, own] {
+        assert_eq!(w.message(question).state, "cancelled", "m-{question}");
+        assert!(
+            result.contains(&format!("m-{question} was left unanswered and is closed")),
+            "{result}"
+        );
+        assert_eq!(answering(&mut w, question), Some("question-withdrawn"));
+    }
+}
+
+#[test]
+fn a_resume_into_a_fresh_window_closes_a_question_from_before_tracking() {
+    let mut w = world();
+    let (task, question) = asked_before_tracking(&mut w);
+    w.pause(task);
+    assert_ne!(w.message(question).state, "cancelled");
+    w.edit(|db| {
+        db.execute(
+            "UPDATE participant SET left_at = '2026-09-19T12:00:00.000Z'
+              WHERE id = (SELECT assignee_id FROM task WHERE number = ?)",
+            [task],
+        )
+        .unwrap();
+    });
+    w.resume(task, "Go on");
+    assert_eq!(w.state(task), "open");
+    assert_eq!(w.message(question).state, "cancelled");
+    assert_eq!(
+        w.message(question).reason.as_deref(),
+        Some("the task moved to another window")
+    );
 }

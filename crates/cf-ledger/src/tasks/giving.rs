@@ -1066,6 +1066,7 @@ fn release_told(
             }
         }
         crate::holding::close_task(store, &task, Some(&place))?;
+        crate::messages::close_untracked_on_move(store, &task)?;
         let carried = match &member {
             Some(member) => Some(transfer(store, &task, member, &delivery_body(&task))?),
             None => None,

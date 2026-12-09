@@ -556,7 +556,10 @@ pub(crate) fn answer(
             None => message_task(store, question_id)?,
         };
         if let Some(task) = answer_task {
-            if binding.is_some() && question.reason.as_deref() == Some(MOVED_QUESTION) {
+            // A question from before tracking that a move closed is refused as a tracked one.
+            if question.reason.as_deref() == Some(MOVED_QUESTION)
+                && (binding.is_some() || question.state == "cancelled")
+            {
                 return Err(moved_task_takes_no_answer(store, &task, by_the_person)?);
             }
             if FINISHED_TASK_STATES.contains(&task.state.as_str()) {
@@ -819,14 +822,80 @@ fn closed_by_the_result(question: i64, task: &TaskRow) -> LedgerError {
 
 /// Closes the questions `ids` of the task its result closed (T-2197): withdrawn with why,
 /// whatever tracked them, their doors shut and their holding closed, so no answer is taken
-/// for any, whether the window stays open or not.
+/// for any, whether the window stays open or not. An answer to one that waits at the gate for
+/// the person is withdrawn with them, in the result's words: the person's approval passes
+/// nothing on after the result said the question was closed, and its recipient never reads it
+/// ([`withdrawn_at_the_gate`]).
 pub(crate) fn close_by_the_result(
-    store: &Store,
+    store: &mut Store,
     task: &TaskRow,
     ids: &[i64],
 ) -> Result<(), LedgerError> {
-    let reason = gave_result_reason(task.number);
+    close_questions(store, task, ids, &gave_result_reason(task.number))
+}
+
+/// The questions of `task` from before questions were tracked (no binding of theirs) that a
+/// window of the task asked (one its brief was sent to), still open: no answer on its way or
+/// received. Oldest first. A question another window asked about the task is not its own.
+pub(crate) fn untracked_open_questions(
+    store: &Store,
+    task_id: i64,
+) -> Result<Vec<i64>, LedgerError> {
+    Ok(store
+        .db
+        .prepare(
+            "SELECT q.id FROM message q
+             WHERE q.task_id = ?1 AND q.kind = 'question' AND q.urgent = 0
+               AND NOT EXISTS (SELECT 1 FROM question_binding b WHERE b.question_id = q.id)
+               AND q.state IN ('queued', 'delivering', 'gated', 'delivered', 'read')
+               AND EXISTS (SELECT 1 FROM message t WHERE t.task_id = q.task_id
+                             AND t.recipient_id = q.sender_id AND t.kind = 'task')
+               AND NOT EXISTS (SELECT 1 FROM message a WHERE a.reply_to = q.id AND a.kind = 'answer'
+                                 AND a.state IN ('queued', 'delivering', 'delivered', 'read'))
+             ORDER BY q.id",
+        )?
+        .query_map([task_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// A move of `task` to another window closes its questions from before tracking as it closes
+/// a tracked one ([`MOVED_QUESTION`]): nobody answers the window that left.
+pub(crate) fn close_untracked_on_move(
+    store: &mut Store,
+    task: &TaskRow,
+) -> Result<(), LedgerError> {
+    let ids = untracked_open_questions(store, task.id)?;
+    close_questions(store, task, &ids, MOVED_QUESTION)
+}
+
+/// Withdraws the questions `ids` of `task` for `reason`, their doors shut and their holding
+/// closed, and each answer to them still held at the gate with them (its event says so).
+fn close_questions(
+    store: &mut Store,
+    task: &TaskRow,
+    ids: &[i64],
+    reason: &str,
+) -> Result<(), LedgerError> {
     for id in ids {
+        let held: Vec<i64> = store
+            .db
+            .prepare(
+                "SELECT id FROM message WHERE reply_to = ? AND kind = 'answer' AND state = 'gated'
+                 ORDER BY id",
+            )?
+            .query_map([id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for answer in held {
+            store.db.execute(
+                "UPDATE message SET state = 'cancelled', reason = ?1 WHERE id = ?2",
+                params![reason, answer],
+            )?;
+            store.log(
+                task.project_id,
+                "message.cancelled",
+                json!({ "message": answer, "reason": reason, "gated": true }),
+            )?;
+        }
         store.db.execute(
             "UPDATE message SET state = 'cancelled', reason = ?1,
                  door_closed_at = COALESCE(door_closed_at, (SELECT updated_at FROM task WHERE id = ?2))
@@ -908,8 +977,8 @@ pub(crate) fn withdraw_open_questions(
 /// project that it was sent and that does not wait at the gate for it, or one it sent; a
 /// question it inherited at a removal, an answer to such a question that is not at the gate,
 /// and that question's close notice. A question of fact cancelled before it reached a window
-/// is not its member's, nor is a message a removal withdrew from the gate, which the person
-/// never let go.
+/// is not its member's, nor is a message withdrawn from the gate (by a removal or a result) or
+/// declined there, which the person never let go.
 pub(crate) fn may_read(
     store: &Store,
     reader: &crate::views::ParticipantRow,
@@ -951,19 +1020,30 @@ pub(crate) fn may_read(
         .exists(params![message.id, reader.id])?)
 }
 
-/// Whether `message` was withdrawn while it waited at the gate, by a removal that wrote so.
+/// SQL that holds where the message called `m` (cancelled, never delivered) was withdrawn while
+/// it waited at the gate: a removal or a result withdrew it and wrote so (`message.cancelled`
+/// with `gated`), or the person declined it (`message.declined`). The person never let it go.
+fn withdrawn_at_the_gate_sql(m: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM event e WHERE e.project_id = {m}.project_id AND json_valid(e.data)
+            AND json_extract(e.data, '$.message') = {m}.id
+            AND ((e.kind = 'message.cancelled' AND json_extract(e.data, '$.gated') = 1)
+                 OR e.kind = 'message.declined'))"
+    )
+}
+
+/// Whether `message` was withdrawn while it waited at the gate ([`withdrawn_at_the_gate_sql`]).
 fn withdrawn_at_the_gate(store: &Store, message: &MessageView) -> Result<bool, LedgerError> {
     if message.state != "cancelled" || message.delivered_at.is_some() {
         return Ok(false);
     }
     Ok(store
         .db
-        .prepare(
-            "SELECT 1 FROM event WHERE project_id = ?1 AND kind = 'message.cancelled'
-               AND json_valid(data) AND json_extract(data, '$.message') = ?2
-               AND json_extract(data, '$.gated') = 1",
-        )?
-        .exists(params![message.project_id, message.id])?)
+        .prepare(&format!(
+            "SELECT 1 FROM message m WHERE m.id = ?1 AND {}",
+            withdrawn_at_the_gate_sql("m")
+        ))?
+        .exists([message.id])?)
 }
 
 /// Whether `reader`, one that left, received `message` and its question was handed on since:
@@ -1114,15 +1194,14 @@ pub(crate) fn readable_inbox(
     let ids: Vec<i64> = store
         .db
         .prepare(
-            // Nor one a removal withdrew while it waited at the gate: its recipient never reads
-            // it ([`withdrawn_at_the_gate`]), in the list as in full (T-2655, 3).
-            "SELECT id FROM message m WHERE m.recipient_id = ? AND m.state != 'gated'
-               AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND EXISTS (
-                   SELECT 1 FROM event e WHERE e.project_id = m.project_id
-                      AND e.kind = 'message.cancelled' AND json_valid(e.data)
-                      AND json_extract(e.data, '$.message') = m.id
-                      AND json_extract(e.data, '$.gated') = 1))
-             ORDER BY m.id DESC",
+            // Nor one withdrawn or declined while it waited at the gate: its recipient never
+            // reads it ([`withdrawn_at_the_gate`]), in the list as in full (T-2655, 3).
+            &format!(
+                "SELECT id FROM message m WHERE m.recipient_id = ? AND m.state != 'gated'
+                   AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND {})
+                 ORDER BY m.id DESC",
+                withdrawn_at_the_gate_sql("m")
+            ),
         )?
         .query_map([participant_id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;

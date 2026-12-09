@@ -201,6 +201,44 @@ fn cancelled_held_named_mail_is_not_in_the_inbox_list() {
     assert!(leaked.is_empty(), "inbox list input: {leaked:?}");
 }
 
+/// A named answer the person declines at the gate is out of its recipient's reads and inbox
+/// list, as one a removal withdrew is, before and after the coordinator who gave it leaves; its
+/// sender still reads it.
+#[test]
+fn a_declined_named_answer_is_not_its_recipients_to_read() {
+    let mut w = world_gated(false);
+    let (a, c) = (w.id(LEAD), w.id("chief"));
+    let back = w
+        .ledger
+        .ask_named(w.project, a, &Address::Chief, "Which branch?")
+        .unwrap();
+    w.ledger.begin_delivery(back.id).unwrap();
+    w.ledger.confirm_delivery(back.id, None).unwrap();
+    w.ledger.set_gate(w.project, true).unwrap();
+    let ans = w
+        .ledger
+        .answer(back.id, c, Some(&serde_json::json!("Declined words")), None)
+        .unwrap()
+        .id;
+    assert_eq!(state(&w, ans), "gated");
+    w.ledger.decline_message(ans, "human").unwrap();
+    assert_eq!(state(&w, ans), "cancelled");
+    let unread = |w: &World| {
+        assert!(!w.ledger.may_read(w.project, a, ans).unwrap());
+        assert!(w
+            .ledger
+            .readable_inbox(a, 100)
+            .unwrap()
+            .iter()
+            .all(|m| m.id != ans));
+    };
+    unread(&w);
+    assert!(w.ledger.may_read(w.project, c, ans).unwrap());
+    remove(&mut w, "chief", &[], Some(OTHER));
+    unread(&w);
+    assert!(w.ledger.may_read(w.project, c, ans).unwrap());
+}
+
 /// A result on its way to the chief when its lead left is retried unseen; when the chief leaves
 /// too it goes to the person once: one readdress, one entry, in no lead's summary.
 #[test]

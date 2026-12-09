@@ -1,0 +1,105 @@
+# Finish and the gate (T-2688): Finish refuses a turn that wrote no words (`CLN-60`) and closes no
+# question with its placeholder; an answer held at the gate for a question Finish closes is
+# withdrawn with it; a declined answer is not its recipient's to read; a tell to a task paused
+# before any window had it is refused with the way on; a move closes the task's questions from
+# before tracking, and Finish closes and names every open question of the task, whoever asked.
+# Each plant is a bug the test it names was written for.
+
+[[plant]]
+name = "finish and gate: Finish takes the placeholder of a turn with no words as the result"
+meant = "finish_refuses_a_turn_that_wrote_no_words_and_leaves_its_question_open"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "open_question_invariant::follow_up::finish_refuses_a_turn_that_wrote_no_words_and_leaves_its_question_open"]]
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end/finish.rs"
+find = "        if !has_words(&run) {\n"
+replace = "        if !has_words(&run) && number < 0 {\n"
+
+[[plant]]
+name = "finish and gate: an answer held at the gate stays held when Finish closes its question"
+meant = "an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_tracked_question"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_tracked_question"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                \"SELECT id FROM message WHERE reply_to = ? AND kind = 'answer' AND state = 'gated'\n"
+replace = "                \"SELECT id FROM message WHERE reply_to = ? AND kind = 'answer' AND state = 'held'\n"
+
+[[plant]]
+name = "finish and gate: an answer withdrawn by the result is still its recipient's to read"
+meant = "an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_question_from_before_tracking"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::an_answer_held_at_the_gate_is_withdrawn_when_finish_closes_its_question_from_before_tracking"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                json!({ \"message\": answer, \"reason\": reason, \"gated\": true }),\n"
+replace = "                json!({ \"message\": answer, \"reason\": reason, \"gated\": false }),\n"
+
+[[plant]]
+name = "finish and gate: a declined answer is still its recipient's to read"
+meant = "a_declined_named_answer_is_not_its_recipients_to_read"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::a_declined_named_answer_is_not_its_recipients_to_read"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                 OR e.kind = 'message.declined'))\"\n"
+replace = "                 OR e.kind = 'message.refused'))\"\n"
+
+[[plant]]
+name = "finish and gate: a tell to a paused task no window has fails with no participant"
+meant = "a_tell_to_a_paused_task_no_window_has_is_refused_with_the_way_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "told_edges::a_tell_to_a_paused_task_no_window_has_is_refused_with_the_way_on"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/told.rs"
+find = "        let Some(window) = task.assignee_id else {\n"
+replace = "        let Some(window) = task.assignee_id.or(Some(0)) else {\n"
+
+[[plant]]
+name = "finish and gate: the route's refusal of a tell to a paused task no window has names no way on"
+meant = "a_task_paused_before_any_window_had_it_is_not_told_and_says_the_way_on"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "routes::task::tests::verbs::a_task_paused_before_any_window_had_it_is_not_told_and_says_the_way_on"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = "                (\"paused\", None) => format!(\n"
+replace = "                (\"paused-before\", None) => format!(\n"
+
+[[plant]]
+name = "finish and gate: a take-back leaves a question from before tracking answerable"
+meant = "a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/giving.rs"
+find = "        crate::messages::close_untracked_on_move(store, &task)?;\n"
+replace = ""
+
+[[plant]]
+name = "finish and gate: a resume into a fresh window leaves a question from before tracking answerable"
+meant = "a_resume_into_a_fresh_window_closes_a_question_from_before_tracking"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_resume_into_a_fresh_window_closes_a_question_from_before_tracking"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/pausing.rs"
+find = "            crate::messages::close_untracked_on_move(store, &task)?;\n"
+replace = ""
+
+[[plant]]
+name = "finish and gate: a moved question from before tracking is refused as withdrawn, not as moved"
+meant = "a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_move_closes_a_question_from_before_tracking_as_it_closes_a_tracked_one"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                && (binding.is_some() || question.state == \"cancelled\")\n"
+replace = "                && binding.is_some()\n"
+
+[[plant]]
+name = "finish and gate: a move closes another window's question about the task"
+meant = "a_cross_task_question_from_before_tracking_stays_with_its_topics_move"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::a_cross_task_question_from_before_tracking_stays_with_its_topics_move"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages.rs"
+find = "                             AND t.recipient_id = q.sender_id AND t.kind = 'task')\n"
+replace = "                             AND t.kind = 'task')\n"
+
+[[plant]]
+name = "finish and gate: Finish names only the present window's questions"
+meant = "finish_closes_and_names_a_question_from_before_tracking_whoever_asked_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "finished_questions::finish_closes_and_names_a_question_from_before_tracking_whoever_asked_it"]]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "            for untracked in crate::messages::untracked_open_questions(store, task.id)? {\n"
+replace = "            for untracked in Vec::<i64>::new() {\n"

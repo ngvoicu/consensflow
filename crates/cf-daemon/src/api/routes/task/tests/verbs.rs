@@ -671,6 +671,38 @@ async fn a_task_that_is_over_is_not_told_and_says_what_it_is() {
 }
 
 #[tokio::test]
+async fn a_task_paused_before_any_window_had_it_is_not_told_and_says_the_way_on() {
+    let scene = scene();
+    let open = open_task(&scene);
+    scene
+        .context
+        .ledger
+        .borrow_mut()
+        .pause_task(1, open, Some("chief"), None)
+        .unwrap();
+    let said = post(
+        &scene,
+        &scene.chief,
+        &format!("{open}/tell"),
+        r#"{"body":"Use the v2 grammar"}"#,
+    )
+    .await;
+    assert_eq!(
+        refused(&said),
+        (
+            409,
+            "no-window",
+            format!(
+                "T-{open} has no window to tell: it is paused before any window had it; resume it with your words: cf task resume T-{open} \"…\""
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(state_of(&scene, open), "paused");
+    assert_eq!(scene.kicks.get(), 0);
+}
+
+#[tokio::test]
 async fn an_open_task_is_told_with_no_pause_and_its_words_wait_in_its_brief_for_the_window_that_takes_it(
 ) {
     let scene = scene();

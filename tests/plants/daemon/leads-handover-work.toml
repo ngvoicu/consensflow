@@ -339,8 +339,8 @@ meant = "cancelled_held_named_mail_is_not_in_the_inbox_list"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
-find = "                      AND json_extract(e.data, '$.gated') = 1))\n             ORDER BY m.id DESC\",\n"
-replace = "                      AND json_extract(e.data, '$.gated') = 2))\n             ORDER BY m.id DESC\",\n"
+find = "                   AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND {})\n"
+replace = "                   AND NOT (m.state = 'cancelled' AND m.delivered_at IS NULL AND {} AND 0)\n"
 
 [[plant]]
 name = "leads handover work: a moving feature's result goes to its new owner first"
