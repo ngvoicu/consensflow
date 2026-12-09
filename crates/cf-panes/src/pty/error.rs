@@ -83,6 +83,12 @@ impl fmt::Display for PaneError {
             Self::ProgramNotAbsolute(path) => {
                 write!(formatter, "argv[0] must be absolute: {}", path.display())
             }
+            // A name cut at a NUL is no folder anywhere: it is said as one that holds a NUL.
+            Self::FolderNotThere(path) if path.to_string_lossy().contains('\0') => write!(
+                formatter,
+                "the project's folder {:?} holds a NUL: it is no folder",
+                path.as_os_str()
+            ),
             Self::FolderNotThere(path) => write!(
                 formatter,
                 "the project's folder is not there: {}",

@@ -2110,5 +2110,18 @@ fn a_folder_that_is_not_there_is_refused_before_any_program_starts() {
             folder.display()
         );
     }
+    // A name cut at a NUL is no folder on either platform, and is said as one.
+    let cut = root.join("cut\0name");
+    let table = PaneTable::new();
+    match table.open(&cut, &argv, &HashMap::new(), terminal_size(24, 80)) {
+        Ok(pane) => {
+            let _ = table.kill(&pane.key);
+            panic!("a window opened in {cut:?}");
+        }
+        Err(error) => assert!(
+            error.to_string().contains("folder") && error.to_string().contains("NUL"),
+            "{error}"
+        ),
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }
