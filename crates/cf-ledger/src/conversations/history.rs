@@ -114,10 +114,13 @@ pub(super) struct Whose {
     pub(super) id: i64,
 }
 
-/// Participant `handle` of project `project_id`, still in it, as a read uses
-/// it. Neither the project's row nor the participant's is read: each holds
-/// fields a read does not use, which an older build may have written long, and
-/// a value of a row is reached through the ones before it.
+/// Participant `handle` of project `project_id`, still in it or a coordinator
+/// removed from it (a lead, or a chief retired as `chief-N`), whose History the
+/// person still reads; any other who left is refused (leads step 13b). Its seat
+/// is read from the index, as its id is. Neither the project's row nor the
+/// participant's is read: each holds fields a read does not use, which an older
+/// build may have written long, and a value of a row is reached through the ones
+/// before it.
 fn whose(store: &Store, project_id: i64, handle: &str) -> Result<Whose, LedgerError> {
     let project = store
         .db
@@ -134,17 +137,21 @@ fn whose(store: &Store, project_id: i64, handle: &str) -> Result<Whose, LedgerEr
         .db
         .prepare_cached(WHOSE)?
         .query_row(params![project_id, handle], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .optional()?;
-    let Some((id, here)) = found else {
+    let Some((id, here, role)) = found else {
         return Err(LedgerError::refused_with(
             "unknown-participant",
             format!("{} is not in project {project_id}", quoted(handle)),
             404,
         ));
     };
-    if !here {
+    if !here && !cf_proto::seat::Seat::of(&role).coordinates() {
         return Err(LedgerError::refused_with(
             "member-left",
             format!("@{handle} left the staff"),

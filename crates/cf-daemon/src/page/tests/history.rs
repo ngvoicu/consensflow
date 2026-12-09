@@ -1142,3 +1142,139 @@ fn a_page_of_a_list_is_at_most_half_the_frame_the_bridge_carries() {
         "{PAGE_BYTES} bytes a page, {frame} a frame"
     );
 }
+
+/// Leads step 13b (`[LEAD-37]`): the person's History of a removed coordinator, by the handle it
+/// has now: a removed lead (`lead-1`) and a retired chief (`chief-1`), whose `chief` is the one
+/// added after; a member who left is still refused, as one no project has.
+#[tokio::test]
+async fn reads_a_removed_lead_s_and_a_retired_chief_s_history_and_still_refuses_a_member_who_left()
+{
+    LocalSet::new()
+        .run_until(async {
+            let rig = rig();
+            let (daemon, app) = bridge_pair_over(&rig.spawn);
+            register(&daemon, &rig.page, &rig.spawn);
+            let harbour = project(&rig, "harbour");
+            let ledger = &rig.kit.ledger;
+            let lead = ledger
+                .borrow_mut()
+                .add_lead(
+                    harbour,
+                    &cf_ledger::NewLead {
+                        harness: "codex".into(),
+                        model: None,
+                        effort: None,
+                        model_name: None,
+                        scope: "the docs".into(),
+                        own_hands: false,
+                    },
+                )
+                .unwrap();
+            assert_eq!(lead.handle, "lead-1");
+            let chief = chief_of(&rig, harbour);
+            let said = |who: i64, id: &str, text: &str| {
+                let conversation = ledger.borrow_mut().start_conversation(who, "claude-code").unwrap();
+                ledger
+                    .borrow_mut()
+                    .copy_transcript(conversation.id, &[item(id, "assistant", text)], 0)
+                    .unwrap();
+                conversation.id
+            };
+            let lead_first = said(lead.id, "l-1", "The docs plan");
+            said(lead.id, "l-2", "The docs, again");
+            said(chief, "c-1", "The old chief's plan");
+            let zeus = rig
+                .kit
+                .ledger
+                .borrow()
+                .project(harbour)
+                .unwrap()
+                .unwrap()
+                .participants
+                .iter()
+                .find(|p| p.handle == "zeus")
+                .unwrap()
+                .id;
+            said(zeus, "z-1", "Zeus's plan");
+
+            ledger
+                .borrow_mut()
+                .remove_coordinator(harbour, lead.id, &cf_ledger::Handover::default())
+                .unwrap();
+            let removed = ledger
+                .borrow_mut()
+                .remove_coordinator(harbour, chief, &cf_ledger::Handover::default());
+            // The chief is the last coordinator now: refused, and it stays.
+            assert_eq!(removed.unwrap_err().code(), Some("last-coordinator"));
+            // A second lead lets the chief go.
+            ledger
+                .borrow_mut()
+                .add_lead(
+                    harbour,
+                    &cf_ledger::NewLead {
+                        harness: "codex".into(),
+                        model: None,
+                        effort: None,
+                        model_name: None,
+                        scope: "the site".into(),
+                        own_hands: false,
+                    },
+                )
+                .unwrap();
+            let gone = ledger
+                .borrow_mut()
+                .remove_coordinator(harbour, chief, &cf_ledger::Handover::default())
+                .unwrap();
+            assert_eq!(gone.who.handle, "chief-1");
+            let added = ledger
+                .borrow_mut()
+                .add_chief(
+                    harbour,
+                    &NewChief { harness: "claude-code".into(), model: None, effort: None, model_name: None },
+                    None,
+                )
+                .unwrap();
+            said(added.id, "n-1", "The new chief's plan");
+            ledger.borrow_mut().remove_member(harbour, "zeus").unwrap();
+
+            let texts = |answer: &Value| -> Vec<String> {
+                stream(answer).into_iter().map(|(_, _, text)| text).collect()
+            };
+            let read = |handle: &'static str| ask(&app, "history.get", json!({ "project": harbour, "handle": handle }));
+            let lead_read = read("lead-1").await;
+            assert_eq!(lead_read["ok"], true, "{lead_read}");
+            assert_eq!(texts(&lead_read), ["The docs plan", "The docs, again"]);
+            assert_eq!(texts(&read("chief-1").await), ["The old chief's plan"]);
+            assert_eq!(texts(&read("chief").await), ["The new chief's plan"]);
+            // lead-2 never had a conversation: an empty History, not a refusal.
+            assert_eq!(
+                read("lead-2").await["history"],
+                json!({ "items": [], "older": null, "newer": null, "partial": false })
+            );
+            let row = lead_read["history"]["items"][0]["row"].clone();
+            let part = ask(
+                &app,
+                "history.part",
+                json!({ "project": harbour, "handle": "lead-1", "conversation": lead_first, "row": row }),
+            )
+            .await;
+            assert_eq!(part["part"]["text"], "The docs plan", "{part}");
+            assert_eq!(
+                read("zeus").await,
+                json!({ "ok": false, "error": "@zeus left the staff" })
+            );
+            assert_eq!(
+                ask(&app, "history.part", json!({ "project": harbour, "handle": "zeus", "conversation": lead_first, "row": row })).await,
+                json!({ "ok": false, "error": "@zeus left the staff" })
+            );
+            assert_eq!(
+                read("nobody").await,
+                json!({ "ok": false, "error": "\"nobody\" is not in project 1" })
+            );
+            assert_eq!(
+                ask(&app, "history.get", json!({ "project": 99, "handle": "lead-1" })).await,
+                json!({ "ok": false, "error": "no project 99" })
+            );
+        })
+        .await;
+}

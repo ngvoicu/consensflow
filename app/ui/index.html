@@ -327,7 +327,14 @@
         <p class="dialog-help lead-help" role="status" hidden></p>
       </fieldset>
       <label class="check"><input type="checkbox" name="leadOwnHands"><span class="lead-own-hands">Do with your own hands: it does the work itself and uses the board only when you ask</span></label>
-      <p class="dialog-note lead-afresh" role="status" hidden>Another harness, model or effort starts it afresh: its window closes and a new conversation opens on what you picked. Its features, its tasks and what waits for it stay its own, and its first message says where they are. The old conversation stays in History.</p>
+      <p class="dialog-note lead-afresh" role="status" hidden>Another harness, model or effort switches it: its window closes and a new conversation opens on what you picked. Its first message hands its work over, and it reads its earlier conversations with cf history; you read them in its History.</p>
+      <!-- Switch chief's two controls, for a lead with a turn to wait for (step 14). -->
+      <fieldset class="lead-when" hidden>
+        <legend>If it is in the middle of a turn</legend>
+        <label class="check"><input type="radio" name="leadWhen" value="turn" checked>Let it finish its turn, then switch</label>
+        <label class="check"><input type="radio" name="leadWhen" value="now">Switch now, cutting its turn off</label>
+      </fieldset>
+      <label class="check lead-note" hidden><input type="checkbox" name="leadNote">First ask it to write down where things stand</label>
       <p class="dialog-refusal" role="alert" hidden></p>
       <div class="dialog-actions">
         <button class="danger-button" type="button" name="leadRemove" hidden>Remove lead</button>

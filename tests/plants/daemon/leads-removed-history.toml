@@ -1,0 +1,49 @@
+# Leads step 13b (T-2671, `[LEAD-37]`): a removed coordinator's History and the meeting at a
+# chief's removal. The read of the history (`whose`) lets a removed lead or a retired chief
+# (`chief-N`) through and refuses any other who left `member-left`; a chief's removal ends the
+# person's meeting in its write, so a chief added after has its mail; a lead's removal keeps the
+# chief's meeting. Each plant is a silent wrong answer the test it names was written for.
+#
+# Every name holds `leads removed history`, so `cargo xtask plants daemon "leads removed history"`
+# runs them.
+
+[run]
+removed-history-ledger = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removed_history::"]
+removed-history-page = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::history::reads_a_removed_lead_s_and_a_retired_chief_s_history"]
+removed-history-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "coordinator_removal::a_"]
+
+[[plant]]
+name = "leads removed history: a removed coordinator is refused as one who left"
+meant = "a_retired_chief_s_history_is_its_own_and_the_new_chief_s_is_the_new_one_s"
+runs = ["removed-history-ledger", "removed-history-page"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/history.rs"
+find = "    if !here && !cf_proto::seat::Seat::of(&role).coordinates() {\n"
+replace = "    if !here || role.is_empty() {\n"
+
+[[plant]]
+name = "leads removed history: a member who left is let through"
+meant = "a_member_who_left_is_still_refused_and_an_unknown_one_still_unknown"
+runs = ["removed-history-ledger", "removed-history-page"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/history.rs"
+find = "    if !here && !cf_proto::seat::Seat::of(&role).coordinates() {\n"
+replace = "    if !here && role.is_empty() {\n"
+
+[[plant]]
+name = "leads removed history: a chief's removal keeps the meeting"
+meant = "a_chief_s_removal_ends_the_meeting_and_a_chief_added_after_has_its_mail_at_once"
+runs = ["removed-history-ledger", "removed-history-engine"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "        crate::meeting::end_meeting(store, heirs.project_id, crate::meeting::Ended::Removed)?;\n"
+replace = "        let _ = crate::meeting::Ended::Removed;\n"
+
+[[plant]]
+name = "leads removed history: a lead's removal ends the chief's meeting"
+meant = "a_lead_s_removal_keeps_the_chief_s_meeting"
+runs = ["removed-history-ledger", "removed-history-engine"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "    } else {\n        store.db.execute(\n            \"UPDATE participant SET left_at = ?2 WHERE id = ?1\",\n"
+replace = "    } else {\n        crate::meeting::end_meeting(store, heirs.project_id, crate::meeting::Ended::Removed)?;\n        store.db.execute(\n            \"UPDATE participant SET left_at = ?2 WHERE id = ?1\",\n"

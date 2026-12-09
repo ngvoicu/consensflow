@@ -18,4 +18,5 @@ mod oversight;
 mod removal;
 mod removal_guards;
 mod removal_leftovers;
+mod removed_history;
 mod review;
