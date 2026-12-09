@@ -70,6 +70,7 @@ mod computer_use;
 mod coordinator_removal;
 mod coordinator_switch;
 mod copies_accept;
+mod copies_changes;
 mod copies_land;
 mod copies_launch;
 mod copies_remove;

@@ -7,6 +7,7 @@
 //! such row every task works in the project's folder, as before.
 
 pub(crate) mod accept;
+pub(crate) mod changes;
 pub(crate) mod land;
 pub(crate) mod remove;
 
@@ -15,6 +16,7 @@ pub(crate) use accept::{
     require_not_accepting, require_not_held, stopped, tell_stopped,
 };
 pub use accept::{AcceptPlan, Bring, Brought, Seen};
+pub use changes::ChangesBasis;
 pub use land::{ApprovedLanding, Landed, LandingAttempt, LandingPlan, Look, ToLook, LANDING};
 pub use remove::{Freed, Kept, RemovePlan, RemovedCopy, StoppedRemove, KEPT_PAGE};
 

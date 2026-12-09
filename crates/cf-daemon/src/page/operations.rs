@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::body::Body;
 use super::{
-    app_specs, board, computer_use, copies, history, leads, messages, models, projects, sessions,
-    specs, staff, tasks, viewer, wake_ups, Page, Served,
+    app_specs, board, changes, computer_use, copies, history, leads, messages, models, projects,
+    sessions, specs, staff, tasks, viewer, wake_ups, Page, Served,
 };
 
 /// Serves `operation`, asked with `body` (an object the page sent, or `{}`).
@@ -104,6 +104,9 @@ pub(super) async fn serve(page: &Page, operation: PageOperation, body: Value) ->
         PageOperation::CopyLook => copies::look(page, body).await,
         PageOperation::CopyRemove => copies::remove(page, body).await,
         PageOperation::ProjectBuildFolders => copies::build_folders(page, body).await,
+        // A task's and a feature's changes (leads step 24).
+        PageOperation::ChangesList => changes::list(page, body).await,
+        PageOperation::ChangesFile => changes::file(page, body).await,
     };
     served.map_err(|said| said.0)
 }

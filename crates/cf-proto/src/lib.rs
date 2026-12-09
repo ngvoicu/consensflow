@@ -9,6 +9,7 @@ pub mod agents;
 pub mod bridge;
 pub mod carried;
 pub mod cf_word;
+pub mod changes;
 pub mod codex;
 pub mod copies;
 pub mod hold;

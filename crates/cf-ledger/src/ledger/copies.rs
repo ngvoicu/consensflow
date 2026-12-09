@@ -2,8 +2,9 @@
 
 use super::Ledger;
 use crate::copies::{
-    self, AcceptPlan, ApprovedLanding, Brought, Carried, CopyRow, CopyWords, Freed, Kept, Landed,
-    LandingAttempt, LandingPlan, Look, Named, RemovePlan, RemovedCopy, Seen, StoppedRemove, ToLook,
+    self, AcceptPlan, ApprovedLanding, Brought, Carried, ChangesBasis, CopyRow, CopyWords, Freed,
+    Kept, Landed, LandingAttempt, LandingPlan, Look, Named, RemovePlan, RemovedCopy, Seen,
+    StoppedRemove, ToLook,
 };
 use crate::model::LedgerError;
 use cf_proto::copies::KeptCopies;
@@ -314,5 +315,10 @@ impl Ledger {
     /// Ends the one freeing of `copy`'s build folders, whatever it came to.
     pub fn build_freed(&mut self, copy: i64, freed: &Freed) -> Result<(), LedgerError> {
         copies::remove::build_freed(&mut self.store, copy, freed)
+    }
+
+    /// What task `number`'s Changes compare (leads step 24b): read only.
+    pub fn changes_basis(&self, project: i64, number: i64) -> Result<ChangesBasis, LedgerError> {
+        copies::changes::basis(&self.store, project, number)
     }
 }

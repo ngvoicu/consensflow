@@ -556,6 +556,27 @@ impl Engine for Standin {
     ) -> Work<'_, Result<cf_proto::copies::CopyRemoved, EngineError>> {
         unreachable!("A kept copy is not part of the recorded page traces")
     }
+
+    fn changes_list(
+        &self,
+        _: i64,
+        _: i64,
+        _: Option<String>,
+        _: bool,
+    ) -> Work<'_, Result<cf_proto::changes::ChangesPage, EngineError>> {
+        unreachable!("Changes are not part of the recorded page traces")
+    }
+
+    fn changes_file(
+        &self,
+        _: i64,
+        _: i64,
+        _: String,
+        _: u64,
+        _: bool,
+    ) -> Work<'_, Result<cf_proto::changes::ChangePart, EngineError>> {
+        unreachable!("Changes are not part of the recorded page traces")
+    }
 }
 
 impl Standin {

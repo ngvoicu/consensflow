@@ -658,6 +658,8 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "copy.look",
     "copy.remove",
     "project.build_folders",
+    "changes.list",
+    "changes.file",
 ];
 
 #[tauri::command]
