@@ -9,6 +9,10 @@
 //! `CF_RECORD_GOLDEN=<path>`. The only differences the form allows are the keys it adds:
 //! `participant` and `form` of a `member.out` event, `outForm` of the board's participant.
 //!
+//! A busy hold's words take the screen of a busy reason since the issue
+//! `a-busy-note-can-carry-a-short-token-or-a-split-url-password` (`base_as_screened`): where
+//! they may hold a credential they are withheld whole, and else told as the base told them.
+//!
 //! The one thing that differs on purpose since T-2367's round 3: the three notes of an account
 //! hold (the requester's, the human's, the task's aside) say the hold from its closed form and
 //! no word of the harness's. The base's observation is changed in exactly those three places,
@@ -99,6 +103,29 @@ fn base_as_closed(mut base: Value, reason: &str, closed: &str) -> Value {
     base
 }
 
+/// `base`, the base's observation of a busy hold of `words`, with the words where they stand
+/// in its texts (the activity, the requester's note) replaced by what the screen of a busy
+/// reason makes of them ([`cf_engine::busy_reason`]): the words as they were, or the sentence
+/// that withholds them. Nothing else moves.
+fn base_as_screened(base: Value, words: &str) -> Value {
+    let screened = cf_engine::busy_reason(words);
+    match base {
+        Value::String(text) => Value::String(text.replace(words, &screened)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| base_as_screened(item, words))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (key, base_as_screened(value, words)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// What the hold of `kind` with `words` kept and told, as the base kept and told it.
 fn observe(kind: &str, words: &str) -> Value {
     // The base held a refused login at its first refusal: with the tries off so does this build.
@@ -183,6 +210,9 @@ fn a_hold_keeps_shows_and_tells_of_a_harness_s_words_what_the_base_did() {
     for (case, base) in golden {
         let mut base = base.clone();
         let (kind, words) = case.split_once(": ").expect("a case is `kind: words`");
+        if kind == "busy" {
+            base = base_as_screened(base, words);
+        }
         if kind == "login" || kind == "billing" {
             let reason = format!("its {kind} was refused: {}", words.trim());
             let form = cf_harness::records::hold_form(&reason).expect("an account's reason");
@@ -194,4 +224,35 @@ fn a_hold_keeps_shows_and_tells_of_a_harness_s_words_what_the_base_did() {
         }
     }
     assert!(differ.is_empty(), "differs from the base:\n{differ}");
+}
+
+/// A busy hold tells none of a credential its harness's words held, in the member's activity
+/// text or its requester's note (the issue
+/// `a-busy-note-can-carry-a-short-token-or-a-split-url-password`): Pi's short labelled token,
+/// and Claude Code's URL whose password went to its second text block.
+#[test]
+fn a_busy_hold_tells_none_of_a_credential_in_its_harnesss_words() {
+    for (words, secret) in [
+        (
+            "503 upstream connect error; issuer_token: Zq7vN2mLk4Rt",
+            "Zq7vN2mLk4Rt",
+        ),
+        (
+            "503 overloaded https://user:\nZq7vN2mLk4RtX9@host.invalid/path",
+            "Zq7vN2mLk4RtX9",
+        ),
+    ] {
+        let observed = observe("busy", words);
+        let told = observed.to_string();
+        assert!(!told.contains(secret), "{words}: {told}");
+        let notes = observed["chiefNotes"].as_array().expect("the notes");
+        assert_eq!(notes.len(), 1, "{words}: the requester is told once");
+        assert!(
+            notes[0]
+                .as_str()
+                .is_some_and(|note| note.contains("words withheld")),
+            "{words}: {}",
+            notes[0]
+        );
+    }
 }

@@ -822,16 +822,28 @@ fn command_line(process: &Process) -> Option<String> {
     if status < 0 {
         return None;
     }
-    let text = buffer.as_ptr().cast::<UNICODE_STRING>();
-    // SAFETY: on success the buffer holds a UNICODE_STRING whose text follows it
-    // in the same buffer: `Length` bytes of UTF-16 at `Buffer`.
-    let units = unsafe {
-        let (bytes, chars) = ((*text).Length as usize, (*text).Buffer);
-        if chars.is_null() {
-            return None;
-        }
-        std::slice::from_raw_parts(chars, bytes / size_of::<u16>())
+    let bytes = size_of_val(buffer.as_slice());
+    // SAFETY: the buffer is aligned for a UNICODE_STRING and at least as long as one (`needed`,
+    // checked above), and the call wrote one there on success: its two numbers are read, and
+    // nothing they point at.
+    let (length, text) = unsafe {
+        let string = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+        (usize::from(string.Length), string.Buffer.addr())
     };
+    // The text should follow the string in the same buffer: where its address and length say
+    // anything else (outside it, an odd length, past its end), nothing is read
+    // (`the-pane-hosts-windows-command-line-read-trusts-the-returned-pointer`).
+    let units = crate::counted::counted_units(
+        buffer.as_ptr().addr(),
+        bytes,
+        size_of::<UNICODE_STRING>(),
+        text,
+        length,
+    )?;
+    // SAFETY: the buffer is `bytes` long and aligned for u16; the units are checked to lie
+    // inside it.
+    let all = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u16>(), bytes / 2) };
+    let units = all.get(units)?;
     Some(String::from_utf16_lossy(units))
 }
 

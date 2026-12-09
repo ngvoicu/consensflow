@@ -14,18 +14,21 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// What makes the transaction, or opens the file, or is the tests' own.
-const THE_GUARD_AND_ITS_OWN: [&str; 13] = [
+/// What makes the transaction, or opens the file (`hold_once` and `lock_once` are one try of
+/// `hold_ledger`'s and `open_ledger_as`'s lock), or is the tests' own.
+const THE_GUARD_AND_ITS_OWN: [&str; 15] = [
     "write",
     "write_batch",
     "migrate",
     "open_ledger",
     "open_existing_ledger",
     "hold_ledger",
+    "hold_once",
     "make_ledger",
     "open",
     "finish",
     "open_ledger_as",
+    "lock_once",
     "write_raw",
     "roll_back",
     "break_with",

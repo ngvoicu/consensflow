@@ -159,6 +159,12 @@ impl PaneTable {
         if !program_path.is_absolute() {
             return Err(PaneError::ProgramNotAbsolute(program_path.to_path_buf()));
         }
+        // A folder that is not there, or is no folder, is refused before anything of the window
+        // is made: portable-pty starts the program in the user's home folder in its place, and
+        // the ConPTY spawn did, so a harness worked outside its project (CLN-31).
+        if !cwd.is_dir() {
+            return Err(PaneError::FolderNotThere(cwd.to_path_buf()));
+        }
 
         #[cfg(any(test, feature = "test-support"))]
         self.wait_while_held();
