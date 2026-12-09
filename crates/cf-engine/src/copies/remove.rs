@@ -258,7 +258,7 @@ impl Dispatcher {
                     )
                     .refused());
                 }
-                Err(said) => return Err(self.removal_refused(n, unread(n), &said)),
+                Err(said) => return Err(self.removal_refused(n, not_deleted(n), &said)),
             }
         }
         // 11: git removes the worktree, unforced.
@@ -363,6 +363,17 @@ impl Dispatcher {
             None => Ok(()),
         }
     }
+}
+
+/// Step 10 could not delete a carried file: the ones before it in the step may be gone (each an
+/// unchanged copy of the project's own), and git was not asked to remove the copy.
+fn not_deleted(n: i64) -> No {
+    No::new(
+        "git-failed",
+        format!(
+            "Deleting the files ConsensFlow had carried into T-{n}'s copy failed partway: carried files deleted before the failure may be gone (they were unchanged copies of the project's own), and the copy itself was not removed from git. ConsensFlow's log says why"
+        ),
+    )
 }
 
 /// Step 10: each unchanged carried file is checked again and deleted, a link as itself, in one

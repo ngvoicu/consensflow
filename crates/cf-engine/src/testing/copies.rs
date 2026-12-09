@@ -104,6 +104,9 @@ pub fn commit(folder: &Path, message: &str) -> String {
     git(folder, &["rev-parse", "HEAD"])
 }
 
+/// What a test does before a job of the engine's runs off its thread.
+pub type BeforeJob = Box<dyn FnOnce()>;
+
 /// The machine a test's engine makes copies with.
 #[derive(Default)]
 pub struct FakeCopies {
@@ -125,6 +128,9 @@ pub struct FakeCopies {
     pub fail_after_marked_merge: Cell<bool>,
     /// Simulate a successful merge whose expected action is absent from the log.
     pub omit_marked_action: Cell<bool>,
+    /// What a test does before each of the next jobs run off the engine's thread, in order: the
+    /// first entry before the next job, `None` for a job it lets by.
+    pub before_jobs: RefCell<Vec<Option<BeforeJob>>>,
 }
 
 impl FakeCopies {
@@ -251,6 +257,13 @@ impl CopyHost for FakeCopies {
     }
 
     fn off_thread(&self, job: Box<dyn FnOnce() + Send>) -> Work<'static, Result<(), String>> {
+        let before = {
+            let mut before = self.before_jobs.borrow_mut();
+            (!before.is_empty()).then(|| before.remove(0)).flatten()
+        };
+        if let Some(before) = before {
+            before();
+        }
         job();
         Box::pin(async { Ok(()) })
     }

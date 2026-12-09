@@ -587,6 +587,127 @@ fn a_carried_file_under_a_folder_made_a_link_is_changed() {
     world.context.close();
 }
 
+/// A carried file changed after step 8 and before step 10: the files before it in the step are
+/// deleted, it and everything after it stay, and git is never asked (contract 3.3, step 10).
+#[cfg(unix)]
+#[test]
+fn a_carried_file_changed_while_it_is_being_removed_refuses_and_git_is_not_asked() {
+    let world = carrying();
+    let (number, copy, folder) = world.accepted();
+    let at = folder.clone();
+    // The status's job, then the probe's: after step 8, before step 10.
+    *world.context.copies.before_jobs.borrow_mut() = vec![
+        None,
+        Some(Box::new(move || write(&at, "CLAUDE.md", "changed\n"))),
+    ];
+    let listed = git(&world.repo, &["worktree", "list", "--porcelain"]);
+    let (code, words) = refused(world.remove(copy.id));
+    assert!(world.context.copies.before_jobs.borrow().is_empty());
+    assert_eq!(code, "carried-changed");
+    assert_eq!(
+        words,
+        format!("T-{number}'s copy has files ConsensFlow carried into it that were changed while it was being removed (CLAUDE.md). The other carried files, unchanged copies of the project's own, were deleted; nothing else was")
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(),
+        "changed\n"
+    );
+    assert!(!folder.join(".codex/config.toml").exists());
+    assert!(folder.join("README.md").exists());
+    assert_eq!(
+        git(&world.repo, &["worktree", "list", "--porcelain"]),
+        listed
+    );
+    assert!(world.removed_at(copy.id).is_none());
+    assert_eq!(world.busy(copy.id), None);
+    world.context.close();
+}
+
+/// A carried file step 10 cannot delete: the words say the ones before it may be gone and git
+/// was not asked, never that nothing was removed (contract 3.4).
+#[cfg(unix)]
+#[test]
+fn a_carried_file_that_cannot_be_deleted_says_what_may_be_gone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = carrying();
+    let (number, copy, folder) = world.accepted();
+    let at = folder.clone();
+    // The copy's own folder read only: `.codex/`'s files go, `.mcp.json` cannot.
+    *world.context.copies.before_jobs.borrow_mut() = vec![
+        None,
+        Some(Box::new(move || {
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o555)).unwrap();
+        })),
+    ];
+    let listed = git(&world.repo, &["worktree", "list", "--porcelain"]);
+    let removed = world.remove(copy.id);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, words) = refused(removed);
+    assert_eq!(code, "git-failed");
+    assert_eq!(
+        words,
+        format!("Deleting the files ConsensFlow had carried into T-{number}'s copy failed partway: carried files deleted before the failure may be gone (they were unchanged copies of the project's own), and the copy itself was not removed from git. ConsensFlow's log says why")
+    );
+    assert!(!words.contains("Nothing was removed"));
+    assert!(
+        !folder.join(".codex/config.toml").exists(),
+        "deleted before"
+    );
+    assert!(folder.join(".mcp.json").symlink_metadata().is_ok());
+    assert!(folder.join("CLAUDE.md").exists());
+    assert_eq!(
+        git(&world.repo, &["worktree", "list", "--porcelain"]),
+        listed
+    );
+    assert!(world.removed_at(copy.id).is_none());
+    assert_eq!(world.busy(copy.id), None);
+    world.context.close();
+}
+
+/// A window of the copy opening, and a launch into it whose making has returned and whose plan
+/// is still being made, each refuse the Remove (contract 3.2, section 7.9).
+#[test]
+fn a_window_opening_and_a_launch_whose_making_returned_each_refuse_the_remove() {
+    for opening in [false, true] {
+        let world = world();
+        let gate = if opening {
+            world.context.host.open_holds.hold(|_| true)
+        } else {
+            world.context.adapter.prepare_holds.hold(|_| true)
+        };
+        let number = world.add("worker", None);
+        world.pass();
+        let copy = world.copy_of(number);
+        let folder = PathBuf::from(copy.folder.clone().unwrap());
+        assert!(folder.is_dir(), "its making returned");
+        let handle = world.session(number);
+        // Its task cancelled: none at work in the copy, so the ledger lets the Remove by.
+        world
+            .context
+            .ledger
+            .borrow_mut()
+            .cancel_task(world.project.id, number, "chief")
+            .unwrap();
+        let before = whole(&world, &folder);
+        let (code, words) = refused(world.remove(copy.id));
+        assert_eq!(code, "window-open", "opening: {opening}");
+        assert_eq!(
+            words,
+            format!(
+                "@{handle} has a window open in T-{number}'s copy: end its session, then remove it"
+            )
+        );
+        assert_eq!(whole(&world, &folder), before);
+        assert_eq!(world.busy(copy.id), None);
+        assert!(world.removed_at(copy.id).is_none());
+        gate.open();
+        world.context.settle();
+        world.pass();
+        world.context.close();
+    }
+}
+
 #[test]
 fn a_git_that_fails_after_it_dropped_the_registration_leaves_the_row_removed() {
     let world = world();
@@ -948,7 +1069,7 @@ fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is
     assert!(made.status.success(), "{made:?}");
     assert!(link.join("sentinel.txt").exists(), "the junction leads out");
     let words = format!(
-        "T-{number}'s copy holds links or junctions (node_modules/linked-out); on Windows, git can follow them and delete what they point to. Delete them in {}, then remove the copy. Nothing was removed",
+        "T-{number}'s copy holds links or junctions (node_modules/linked-out); on Windows, git can follow them and delete what they point to. Delete node_modules in {} with File Explorer, not with PowerShell 5.1's Remove-Item -Recurse, which can follow junctions; then press Remove again. Nothing was removed",
         folder.display()
     );
     let look = world.look(copy.id).unwrap();
@@ -998,6 +1119,44 @@ fn a_junction_under_an_ignored_folder_refuses_the_remove_and_nothing_anywhere_is
         std::fs::read_to_string(outside.path().join("sentinel.txt")).unwrap(),
         "keep me\n"
     );
+    world.context.close();
+}
+
+/// On Windows, a copy that cannot be read whole for links, and one the probe cannot open, are
+/// refused `folder-unread` before anything is deleted (contract 3.5).
+#[cfg(windows)]
+#[test]
+fn a_copy_that_cannot_be_searched_or_probed_is_refused_folder_unread() {
+    let world = world();
+    let (number, copy, folder) = world.accepted();
+    let away = folder.with_extension("away");
+    // The jobs: the status's, the search for links, the probe.
+    for (at, words) in [
+        (
+            1,
+            format!("T-{number}'s copy could not be searched whole for links or junctions (a folder in it could not be read); on Windows, git can follow them and delete what they point to. Nothing was removed"),
+        ),
+        (
+            2,
+            format!(
+                "{} could not be opened to see whether a program works in it. Nothing was removed",
+                folder.display()
+            ),
+        ),
+    ] {
+        let (from, to) = (folder.clone(), away.clone());
+        let mut jobs: Vec<Option<cf_engine::testing::BeforeJob>> = (0..at).map(|_| None).collect();
+        jobs.push(Some(Box::new(move || std::fs::rename(&from, &to).unwrap())));
+        *world.context.copies.before_jobs.borrow_mut() = jobs;
+        let refusal = refused(world.remove(copy.id));
+        std::fs::rename(&away, &folder).unwrap();
+        assert_eq!(refusal, ("folder-unread".to_owned(), words));
+        assert_eq!(world.busy(copy.id), None);
+        assert!(world.removed_at(copy.id).is_none());
+        assert!(folder.join("README.md").exists());
+    }
+    world.remove(copy.id).unwrap();
+    assert!(!folder.exists());
     world.context.close();
 }
 

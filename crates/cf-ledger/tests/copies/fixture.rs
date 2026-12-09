@@ -29,36 +29,7 @@ pub fn world() -> World {
     let mut ledger =
         open_ledger(&dir.path().join("consensflow.db"), Options::default()).expect("a ledger");
     let view = ledger
-        .create_project(&NewProject {
-            directory: "/work/app".into(),
-            name: "app".into(),
-            chief: Some(NewChief {
-                harness: "claude-code".into(),
-                model: None,
-                effort: None,
-                model_name: None,
-            }),
-            leads: Vec::new(),
-            staff: vec![NewMember {
-                harness: "claude-code".into(),
-                model: None,
-                effort: None,
-                model_name: Some("zeus".into()),
-                designer: false,
-                roles: ["worker", "integrator", "reviewer", "advisor"]
-                    .map(String::from)
-                    .to_vec(),
-                tier: "standard".into(),
-            }],
-            gate: false,
-            wake_up: None,
-            specs: None,
-            staff_rules: None,
-            compaction: None,
-            advisor_tool: false,
-            prompt_suggestion: false,
-            own_hands: false,
-        })
+        .create_project(&new_project("/work/app"))
         .expect("a project");
     let zeus = view
         .participants
@@ -78,7 +49,49 @@ pub fn world() -> World {
     }
 }
 
+/// The project every world opens, in the folder `directory`.
+fn new_project(directory: &str) -> NewProject {
+    NewProject {
+        directory: directory.into(),
+        name: "app".into(),
+        chief: Some(NewChief {
+            harness: "claude-code".into(),
+            model: None,
+            effort: None,
+            model_name: None,
+        }),
+        leads: Vec::new(),
+        staff: vec![NewMember {
+            harness: "claude-code".into(),
+            model: None,
+            effort: None,
+            model_name: Some("zeus".into()),
+            designer: false,
+            roles: ["worker", "integrator", "reviewer", "advisor"]
+                .map(String::from)
+                .to_vec(),
+            tier: "standard".into(),
+        }],
+        gate: false,
+        wake_up: None,
+        specs: None,
+        staff_rules: None,
+        compaction: None,
+        advisor_tool: false,
+        prompt_suggestion: false,
+        own_hands: false,
+    }
+}
+
 impl World {
+    /// A second project of the same ledger, in another folder: its id.
+    pub fn other_project(&mut self) -> i64 {
+        self.ledger
+            .create_project(&new_project("/work/other"))
+            .expect("another project")
+            .id
+    }
+
     /// The ledger's file.
     pub fn file(&self) -> std::path::PathBuf {
         self.dir.path().join("consensflow.db")

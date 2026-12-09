@@ -647,3 +647,75 @@ pub(crate) fn build_freed(store: &mut Store, id: i64, freed: &Freed) -> Result<(
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use crate::{open_ledger, NewProject, Options};
+
+    /// `removed` marks only a row its own Remove marked: a row marked by nothing, or by an
+    /// accept, is left as it was, whatever its caller read before.
+    #[test]
+    fn removed_writes_only_a_row_marked_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ledger =
+            open_ledger(&dir.path().join("consensflow.db"), Options::default()).unwrap();
+        let project = ledger
+            .create_project(&NewProject {
+                directory: "/work/app".to_owned(),
+                name: "app".to_owned(),
+                chief: Some(crate::NewChief {
+                    harness: "claude-code".to_owned(),
+                    model: None,
+                    effort: None,
+                    model_name: None,
+                }),
+                leads: Vec::new(),
+                staff: Vec::new(),
+                gate: false,
+                wake_up: None,
+                specs: None,
+                staff_rules: None,
+                compaction: None,
+                advisor_tool: false,
+                prompt_suggestion: false,
+                own_hands: false,
+            })
+            .unwrap()
+            .id;
+        let db = ledger.sqlite();
+        db.execute(
+            "INSERT INTO copy (project_id, task_number, folder, made_at, created_at)
+             VALUES (?1, 1, '/c/T-1', 'x', 'x'), (?1, 2, '/c/T-2', 'x', 'x'), (?1, 3, '/c/T-3', 'x', 'x')",
+            [project],
+        )
+        .unwrap();
+        db.execute_batch(
+            "UPDATE copy SET busy = 'accept', busy_task = 2 WHERE task_number = 2;
+             UPDATE copy SET busy = 'remove', busy_task = 3 WHERE task_number = 3;",
+        )
+        .unwrap();
+        let ids: Vec<i64> = db
+            .prepare("SELECT id FROM copy ORDER BY task_number")
+            .unwrap()
+            .query_map([], |found| found.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        for id in &ids {
+            super::removed(ledger.store_for_tests_mut(), *id).unwrap();
+        }
+        let after: Vec<(Option<String>, Option<String>)> = ledger
+            .sqlite()
+            .prepare("SELECT removed_at, busy FROM copy ORDER BY task_number")
+            .unwrap()
+            .query_map([], |found| Ok((found.get(0)?, found.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(after[0], (None, None), "marked by nothing");
+        assert_eq!(after[1], (None, Some("accept".to_owned())), "an accept's");
+        assert!(after[2].0.is_some() && after[2].1.is_none(), "its own");
+    }
+}

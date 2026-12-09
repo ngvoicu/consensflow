@@ -299,7 +299,6 @@ pub(super) async fn flagged(git: Git<'_>, copy: &Path) -> Result<Vec<String>, gi
         .collect())
 }
 
-/// What git says of a copy's folder, read in the project's folder `main` and in the folder.
 /// The most entries a search for links reads; a copy with more is refused, never taken.
 pub(super) const LINKS_WALK_MOST: usize = 500_000;
 
@@ -339,7 +338,9 @@ pub(super) fn links_in(folder: &Path, most: usize) -> Links {
                 return Links::Unread("it holds too many files to search");
             }
             let path = entry.path();
-            let Ok(found) = path.symlink_metadata() else {
+            // Read as the entry itself, never followed; on Windows from what the folder's
+            // listing already holds, so no second call for each entry.
+            let Ok(found) = entry.metadata() else {
                 return Links::Unread("an entry in it could not be read");
             };
             if found.file_type().is_symlink() || reparse_point(&found) {
@@ -366,6 +367,37 @@ pub(super) fn links_in(folder: &Path, most: usize) -> Links {
     Links::Found { paths, more: false }
 }
 
+/// The first part of each path, once each, sorted: the copy's own folders or files that hold
+/// the links, which the person deletes.
+fn tops(paths: &[String]) -> Vec<&str> {
+    let mut tops: Vec<&str> = paths
+        .iter()
+        .filter_map(|path| path.split('/').next())
+        .collect();
+    tops.sort_unstable();
+    tops.dedup();
+    tops
+}
+
+/// What the person deletes: the copy's own folders that hold the links found, and where the
+/// search named only the first ten, any other that holds one.
+fn deleted(paths: &[String], more: bool) -> String {
+    let mut names = tops(paths);
+    if more {
+        names.push("any other folder that holds one");
+    }
+    and_list(&names)
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The refusal what a search for links found gives, where it gives one.
 pub(super) fn links_refusal(n: i64, folder: &str, links: &Links) -> Option<No> {
     match links {
@@ -373,9 +405,10 @@ pub(super) fn links_refusal(n: i64, folder: &str, links: &Links) -> Option<No> {
         Links::Found { paths, more } => Some(No::new(
             "copy-holds-links",
             format!(
-                "T-{n}'s copy holds links or junctions ({}{}); on Windows, git can follow them and delete what they point to. Delete them in {folder}, then remove the copy. Nothing was removed",
+                "T-{n}'s copy holds links or junctions ({}{}); on Windows, git can follow them and delete what they point to. Delete {} in {folder} with File Explorer, not with PowerShell 5.1's Remove-Item -Recurse, which can follow junctions; then press Remove again. Nothing was removed",
                 paths.join(", "),
-                if *more { ", …" } else { "" }
+                if *more { ", …" } else { "" },
+                deleted(paths, *more),
             ),
         )),
         Links::Unread(why) => Some(No::new(
@@ -387,6 +420,7 @@ pub(super) fn links_refusal(n: i64, folder: &str, links: &Links) -> Option<No> {
     }
 }
 
+/// What git says of a copy's folder, read in the project's folder `main` and in the folder.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Seen {
     pub(super) there: bool,
@@ -732,6 +766,28 @@ mod tests {
         ));
     }
 
+    /// A folder of the copy that cannot be listed is `folder-unread`, never "no link".
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_the_copy_that_cannot_be_read_is_unread() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let copy = tempfile::tempdir().unwrap();
+        let shut = copy.path().join("node_modules");
+        std::fs::create_dir_all(shut.join("pkg")).unwrap();
+        std::fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read_dir(&shut).is_ok();
+        let found = links_in(copy.path(), LINKS_WALK_MOST);
+        std::fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            // Run as root: every folder reads.
+            return;
+        }
+        assert_eq!(found, Links::Unread("a folder in it could not be read"));
+        let no = links_refusal(4, "/c/T-4", &found).unwrap();
+        assert_eq!(no.kind, "folder-unread");
+    }
+
     #[test]
     fn links_refuse_a_remove_in_their_own_words_and_none_refuse_nothing() {
         assert_eq!(links_refusal(4, "C:/c/T-4", &Links::None), None);
@@ -743,8 +799,22 @@ mod tests {
         assert_eq!(no.kind, "copy-holds-links");
         assert_eq!(
             no.words,
-            "T-4's copy holds links or junctions (node_modules/linked-out, out, …); on Windows, git can follow them and delete what they point to. Delete them in C:/c/T-4, then remove the copy. Nothing was removed"
+            "T-4's copy holds links or junctions (node_modules/linked-out, out, …); on Windows, git can follow them and delete what they point to. Delete node_modules, out and any other folder that holds one in C:/c/T-4 with File Explorer, not with PowerShell 5.1's Remove-Item -Recurse, which can follow junctions; then press Remove again. Nothing was removed"
         );
+        // Several links below one folder name it once.
+        let pnpm = Links::Found {
+            paths: vec![
+                "node_modules/.pnpm/a/node_modules/b".to_owned(),
+                "node_modules/linked-out".to_owned(),
+            ],
+            more: false,
+        };
+        let no = links_refusal(4, "C:/c/T-4", &pnpm).unwrap();
+        assert_eq!(
+            no.words,
+            "T-4's copy holds links or junctions (node_modules/.pnpm/a/node_modules/b, node_modules/linked-out); on Windows, git can follow them and delete what they point to. Delete node_modules in C:/c/T-4 with File Explorer, not with PowerShell 5.1's Remove-Item -Recurse, which can follow junctions; then press Remove again. Nothing was removed"
+        );
+        assert_eq!(and_list(&["a", "b", "c"]), "a, b and c");
         let unread =
             links_refusal(4, "C:/c/T-4", &Links::Unread("an entry could not be read")).unwrap();
         assert_eq!(unread.kind, "folder-unread");

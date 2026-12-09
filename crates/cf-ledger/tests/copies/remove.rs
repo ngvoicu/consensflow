@@ -225,8 +225,18 @@ fn each_refusal_of_the_remove_writes_nothing_and_is_said_in_its_words() {
         format!("T-{working} is done and not accepted: its accept brings its work in from this copy. Accept or cancel T-{working}, then remove it")
     );
     assert_eq!(row(&w, busy), before);
-    // Cancelled, it is removable.
+    // Cancelled, it is removable, but never through another project.
     w.ledger.cancel_task(w.project, working, "chief").unwrap();
+    let other = w.other_project();
+    let before = row(&w, busy);
+    let (code, status, words) = refused(w.ledger.begin_remove(other, busy));
+    assert_eq!(
+        (code.as_str(), status, words.as_str()),
+        ("unknown-copy", 404, format!("no copy {busy}").as_str())
+    );
+    assert_eq!(row(&w, busy), before);
+    let (code, _, _) = refused(w.ledger.remove_refusals(other, busy));
+    assert_eq!(code, "unknown-copy");
     w.ledger.begin_remove(w.project, busy).unwrap();
 }
 
@@ -595,6 +605,38 @@ fn free_build(w: &World, copy: i64) -> i64 {
             |found| found.get(0),
         )
         .unwrap()
+}
+
+/// The settle's note and its write are one: a write that fails leaves the mark for the next
+/// start and queues no note (contract 3.7, section 7.11).
+#[test]
+fn a_settle_whose_write_fails_leaves_the_mark_and_no_note() {
+    let mut w = world().on();
+    let (_, copy) = accepted(&mut w);
+    w.ledger.begin_remove(w.project, copy).unwrap();
+    let before = row(&w, copy);
+    w.set(
+        "CREATE TRIGGER no_note BEFORE INSERT ON message
+           BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+    );
+    for seen in [
+        StoppedRemove::Gone { left: false },
+        StoppedRemove::Kept,
+        StoppedRemove::Unread,
+    ] {
+        let failed = w.ledger.tell_stopped_remove(copy, seen);
+        assert!(failed.is_err(), "{seen:?}: {failed:?}");
+        assert_eq!(row(&w, copy), before, "{seen:?}: the mark as it was");
+        assert!(notes(&w).is_empty());
+        assert!(events(&w, "copy.stopped").is_empty());
+    }
+    assert_eq!(w.ledger.stopped_removes().unwrap(), [copy]);
+    w.set("DROP TRIGGER no_note;");
+    w.ledger
+        .tell_stopped_remove(copy, StoppedRemove::Kept)
+        .unwrap();
+    assert_eq!(notes(&w).len(), 1);
+    assert!(w.ledger.stopped_removes().unwrap().is_empty());
 }
 
 #[test]

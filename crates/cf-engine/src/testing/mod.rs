@@ -34,7 +34,9 @@ pub use adapters::{FakeAdapters, FakeRecords};
 pub use agy::stand_in_env;
 pub use background::FakeBackground;
 pub use context::{paced_mode, Closed, Context, Made, PACED_VARIABLE, START_MS};
-pub use copies::{commit, git, git_in, git_in_with_action, repository, write, FakeCopies};
+pub use copies::{
+    commit, git, git_in, git_in_with_action, repository, write, BeforeJob, FakeCopies,
+};
 pub use executor::{Answer, Gate, GateWait};
 pub use holds::Holds;
 pub use host::{window_of, FakeHost, OnRequest};
