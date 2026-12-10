@@ -3,8 +3,7 @@
 //! message typed twice.
 //!
 //! 1. The ledger is asked first, read only, whether it would refuse the removal (the last
-//!    coordinator, an inheritor that is none, a feature that is not its own): a request it would
-//!    refuse closes no window.
+//!    coordinator, an inheritor that is none): a request it would refuse closes no window.
 //! 2. The coordinator's record alone is held ([`Dispatcher::exclusive`]): nothing new is admitted
 //!    for it, and a second removal of it waits, then is refused as one that left.
 //! 3. Its window, where one is open, is looked at once more, what arrived is confirmed and what
@@ -15,7 +14,7 @@
 //! 5. After it, the coordinator is forgotten: its record goes, so a launch of it already asked
 //!    for opens nothing ([`Dispatcher::launch_still_wanted`] also asks that it is still in the
 //!    project and still its first message's recipient). Its window's token went with the window.
-//!    The inheritors' summaries are delivered by the passes, which open a lead's closed lane for
+//!    The inheritor's summary is delivered by the passes, which open a lead's closed lane for
 //!    a message due to it.
 
 use std::rc::Rc;
@@ -29,9 +28,9 @@ use crate::seams::EngineError;
 
 impl Dispatcher {
     /// The person removes coordinator `who` of `project` (the page's `coordinator.remove`): a
-    /// lead, or the chief of a project that has a lead. `handover` names who inherits each of
-    /// its features and the rest; a line left out takes the default. Answers what the ledger's
-    /// write did, `who` as it left.
+    /// lead, or the chief of a project that has a lead. `handover` names the one coordinator that
+    /// inherits its work; none named, the default does. Answers what the ledger's write did, `who`
+    /// as it left.
     pub async fn remove_coordinator(
         self: &Rc<Self>,
         project: i64,

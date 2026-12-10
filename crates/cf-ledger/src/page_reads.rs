@@ -526,9 +526,7 @@ fn first_fit<T>(
 ///   (older) question from an asker still in the project, on no task or on a task not deleted
 ///   and not over (`FINISHED_TASK_STATES`, as `Ledger::answer` refuses: a done task's question
 ///   still takes its answer). Queued or already read, in an open project: Answer takes nothing
-///   in a closed one;
-/// - for the human only, a lead's feature result still queued for them (its owner has a `lead`
-///   row): one sent before a chief came stays theirs to open and mark read.
+///   in a closed one.
 ///
 /// `?1` is the recipient, `?2` the question run of this start.
 fn unread_predicate() -> String {
@@ -558,12 +556,7 @@ fn unread_predicate() -> String {
                              AND (m.task_id IS NULL
                                   OR EXISTS (SELECT 1 FROM task t WHERE t.id = m.task_id
                                                AND t.deleted_at IS NULL
-                                               AND t.state NOT IN ('accepted', 'cancelled', 'failed'))))))
-                   OR (m.kind = 'result' AND m.state = 'queued'
-                       AND EXISTS (SELECT 1 FROM feature f
-                                     JOIN task t ON t.id = f.task_id
-                                     JOIN lead l ON l.participant_id = t.assignee_id
-                                    WHERE f.task_id = m.task_id)))))"
+                                               AND t.state NOT IN ('accepted', 'cancelled', 'failed')))))))))"
     )
 }
 
@@ -571,7 +564,7 @@ fn unread_predicate() -> String {
 /// first: those that fit, never what still waits for the human, with how
 /// many there are and how many came. `unread` keeps to what For you lists
 /// ([`unread_predicate`]): the queued notes, and for the human the questions
-/// still to answer and a lead's feature results still queued.
+/// still to answer.
 pub(crate) fn latest_messages(
     store: &Store,
     participant_id: i64,

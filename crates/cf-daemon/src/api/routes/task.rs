@@ -88,13 +88,9 @@ pub(super) async fn handle(
         // ([`Waits::in_thread`]).
         let waits = Waits::now(context, caller)?;
         let held_back = brief_waits(&task, &waits);
-        context.ledger.borrow().visible_feature_messages(
-            caller.project.id,
-            &caller.participant.handle,
-            &mut task,
-        )?;
         task.messages = std::mem::take(&mut task.messages)
             .into_iter()
+            .filter(|message| message.state != "gated")
             .filter_map(|message| waits.in_thread(message))
             .collect();
         if let Some(held) = held_back {
@@ -273,10 +269,7 @@ async fn done(
     task: &TaskThread,
     words: &str,
 ) -> Result<Answer, Failure> {
-    // Whose a feature is, the ledger says in the write.
-    if task.task.feature.is_none()
-        && task.task.assignee.as_deref() != Some(caller.participant.handle.as_str())
-    {
+    if task.task.assignee.as_deref() != Some(caller.participant.handle.as_str()) {
         return Err(Failure::refuse(
             403,
             "not-yours",
@@ -287,7 +280,7 @@ async fn done(
             ),
         ));
     }
-    let done = context.ledger.borrow_mut().record_feature_result_by(
+    let done = context.ledger.borrow_mut().record_result_by(
         caller.project.id,
         task.task.number,
         caller.participant.id,
@@ -540,14 +533,6 @@ fn moved(
     let (project, number) = (caller.project.id, task.task.number);
     let by = caller.participant.handle.as_str();
     let mut ledger = context.ledger.borrow_mut();
-    // A feature's overseer may reopen it while only its author may edit its title.
-    // Refuse the edit before moving it, so a failed title change leaves no half move.
-    if title.is_some()
-        && task.task.feature.is_some()
-        && matches!(action, TaskAction::Accept | TaskAction::Reopen)
-    {
-        ledger.check_decider(project, number, by, "edit")?;
-    }
     let mut dropped = Vec::new();
     let mut running = (0, 0);
     let mut told_withdrawn: Vec<i64> = Vec::new();

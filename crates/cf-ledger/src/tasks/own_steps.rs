@@ -21,11 +21,6 @@ use crate::views::TaskRow;
 
 /// Whether `task` is the chief's own step: the chief asked for it and has it.
 pub(super) fn is_own_step(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
-    // A feature's owner may be its requester, and it is no step: its result goes to who
-    // oversees it.
-    if crate::features::is_feature(store, task.id)? {
-        return Ok(false);
-    }
     if task.assignee_id != Some(task.requester_id) {
         return Ok(false);
     }
@@ -33,6 +28,27 @@ pub(super) fn is_own_step(store: &Store, task: &TaskRow) -> Result<bool, LedgerE
         .participant_row(task.requester_id)?
         .seat()
         .coordinates())
+}
+
+/// A task a coordinator gave another coordinator: only a feature the chief handed a lead before
+/// 3.0.8 has this shape. Its assignee finishes it with `cf task done`; `decider_of` decides it
+/// and receives its result. Read from the task's and its two participants' columns alone, left
+/// or not.
+pub(crate) fn handed_between_coordinators(
+    store: &Store,
+    task: &TaskRow,
+) -> Result<bool, LedgerError> {
+    let Some(assignee) = task.assignee_id else {
+        return Ok(false);
+    };
+    if assignee == task.requester_id {
+        return Ok(false);
+    }
+    Ok(store.participant_row(assignee)?.seat().coordinates()
+        && store
+            .participant_row(task.requester_id)?
+            .seat()
+            .coordinates())
 }
 
 /// Why what of the step `task` had not reached its chief, `chief`, goes no further.

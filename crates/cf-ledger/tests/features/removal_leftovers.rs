@@ -14,7 +14,7 @@ fn state(w: &World, id: i64) -> String {
     w.ledger.message(id).unwrap().expect("the message").state
 }
 
-/// A chief-handed feature at the gate passes lead-1 to the chief, its author: when the person
+/// A task the chief gave a lead (a 3.0.7 handed feature's rows) at the gate passes lead-1 to the chief, its author: when the person
 /// then turns approval off and the chief leaves too, the brief stays held and lead-2's summary
 /// names it by number only.
 #[test]
@@ -22,10 +22,10 @@ fn a_held_brief_back_with_its_author_stays_held_when_approval_goes_off() {
     let mut w = world_gated(true);
     let f = w.hand(LEAD).unwrap();
     let brief = f.message.unwrap().id;
-    remove(&mut w, LEAD, &[], Some("chief"));
+    remove(&mut w, LEAD, Some("chief"));
     assert_eq!(state(&w, brief), "gated");
     w.ledger.set_gate(w.project, false).unwrap();
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     let body = &summary_to(&removed, &w, OTHER).body;
     assert_eq!(
         (state(&w, brief).as_str(), body.contains(&f.task.title)),
@@ -34,72 +34,23 @@ fn a_held_brief_back_with_its_author_stays_held_when_approval_goes_off() {
     );
 }
 
-/// In a suspended project a handed feature's brief waits, unseen: back with its author it is
-/// still held, so the chief's preview and lead-2's summary show no word of it.
+/// In a suspended project the brief of a task the chief gave a lead waits, unseen: back with its
+/// author it is still held, so lead-2's summary shows no word of it.
 #[test]
 fn a_suspended_projects_brief_back_with_its_author_shows_no_word() {
     let mut w = world();
     let f = w.hand(LEAD).unwrap();
     let brief = f.message.unwrap().id;
     w.ledger.set_project_state(w.project, "suspended").unwrap();
-    let lead = w.id(LEAD);
-    assert!(w.ledger.leaving(w.project, lead).unwrap().features[0]
-        .body
-        .is_empty());
-    remove(&mut w, LEAD, &[], Some("chief"));
-    let chief = w.id("chief");
-    let preview = w.ledger.leaving(w.project, chief).unwrap();
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, LEAD, Some("chief"));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     assert_eq!(state(&w, brief), "queued");
     assert!(!w
         .ledger
         .sees_brief(w.project, f.task.number, OTHER)
         .unwrap());
     let body = &summary_to(&removed, &w, OTHER).body;
-    assert_eq!(
-        (
-            preview.features[0].body.as_str(),
-            body.contains(&f.task.title)
-        ),
-        ("", false),
-        "{body}"
-    );
-}
-
-/// A feature its owner opened for itself, with no brief handed, still shows its body.
-#[test]
-fn an_own_feature_still_shows_its_body() {
-    let mut w = world_gated(true);
-    let n = w.open(LEAD).number;
-    let lead = w.id(LEAD);
-    let preview = w.ledger.leaving(w.project, lead).unwrap();
-    let f = preview.features.iter().find(|f| f.number == n).unwrap();
-    assert!(!f.body.is_empty(), "{f:?}");
-}
-
-/// The chief's preview after a held handed feature came back to it shows its title only.
-#[test]
-fn a_held_body_is_not_in_its_authors_preview() {
-    let mut w = world_gated(true);
-    let task = w
-        .create(NewTask {
-            from: "chief".into(),
-            to: Some(LEAD.into()),
-            handed: true,
-            body: "Preview title\nText that is only in the held body".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    remove(&mut w, LEAD, &[], Some("chief"));
-    assert_eq!(state(&w, task.message.unwrap().id), "gated");
-    let chief = w.id("chief");
-    let preview = w.ledger.leaving(w.project, chief).unwrap();
-    assert_eq!(preview.features[0].title, task.task.title);
-    assert!(
-        preview.features[0].body.is_empty(),
-        "body returned = {:?}",
-        preview.features[0].body
-    );
+    assert!(!body.contains(&f.task.title), "{body}");
 }
 
 /// A note an own step's brief carries gains a gate on removal: it leaves its carrier, so once
@@ -137,7 +88,7 @@ fn a_carried_note_gated_on_removal_is_delivered_on_its_own() {
             .unwrap()
     };
     assert_eq!(carrier(&w), Some(brief));
-    remove(&mut w, LEAD, &[], Some(OTHER));
+    remove(&mut w, LEAD, Some(OTHER));
     assert_eq!(state(&w, m.id), "gated");
     w.ledger.approve_message(brief, "human").unwrap();
     w.ledger.begin_delivery(brief).unwrap();
@@ -184,7 +135,7 @@ fn cancelled_held_named_mail_is_not_in_the_inbox_list() {
     for id in [n, q, ans] {
         assert_eq!(state(&w, id), "gated");
     }
-    remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, "chief", Some(OTHER));
     for id in [n, q, ans] {
         assert_eq!(state(&w, id), "cancelled");
         assert!(!w.ledger.may_read(w.project, a, id).unwrap());
@@ -234,17 +185,19 @@ fn a_declined_named_answer_is_not_its_recipients_to_read() {
     };
     unread(&w);
     assert!(w.ledger.may_read(w.project, c, ans).unwrap());
-    remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, "chief", Some(OTHER));
     unread(&w);
     assert!(w.ledger.may_read(w.project, c, ans).unwrap());
 }
 
-/// A result on its way to the chief when its lead left is retried unseen; when the chief leaves
-/// too it goes to the person once: one readdress, one entry, in no lead's summary.
+/// The result of a task the chief gave a lead (a 3.0.7 handed feature's rows), on its way to the
+/// chief when its lead left, is retried unseen; when the chief leaves too it goes to lead-2 once:
+/// one readdress, one entry, named once in lead-2's summary.
 #[test]
 fn a_result_retried_between_two_removals_is_readdressed_once() {
     let mut w = world();
-    let n = w.open(LEAD).number;
+    let n = w.hand(LEAD).unwrap().task.number;
+    w.arrives(n);
     w.done(n, LEAD, "Ready for review").unwrap();
     let m = w
         .thread(n)
@@ -253,7 +206,7 @@ fn a_result_retried_between_two_removals_is_readdressed_once() {
         .find(|m| m.kind == "result")
         .unwrap();
     w.ledger.begin_delivery(m.id).unwrap();
-    remove(&mut w, LEAD, &[], Some("chief"));
+    remove(&mut w, LEAD, Some("chief"));
     assert_eq!(state(&w, m.id), "delivering");
     let retry = w
         .ledger
@@ -263,9 +216,9 @@ fn a_result_retried_between_two_removals_is_readdressed_once() {
         (retry.state.as_str(), retry.recipient.as_str()),
         ("queued", "chief")
     );
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     let row = w.ledger.message(m.id).unwrap().unwrap();
-    assert_eq!(row.recipient, "human");
+    assert_eq!(row.recipient, OTHER);
     let events: i64 = w
         .ledger
         .sqlite()
@@ -277,32 +230,34 @@ fn a_result_retried_between_two_removals_is_readdressed_once() {
         )
         .unwrap();
     let body = &summary_to(&removed, &w, OTHER).body;
-    let listed = body.contains(&format!("m-{}", m.id));
+    let listed = body.matches(&format!("m-{}.", m.id)).count();
     let reports = removed.readdressed.iter().filter(|v| v.id == m.id).count();
-    assert_eq!((events, listed, reports), (1, false, 1), "{body}");
+    assert_eq!((events, listed, reports), (1, 1, 1), "{body}");
 }
 
-/// A result already read stays on its row; an unread one moves to the person once.
+/// A result already read stays on its row; an unread one moves to the inheritor once.
 #[test]
 fn a_read_result_stays_and_an_unread_one_moves_once() {
     for read in [false, true] {
         let mut w = world();
-        let n = w.open(LEAD).number;
-        w.done(n, LEAD, "Review this").unwrap();
+        let n = w.under(LEAD, "worker", None).unwrap().task.number;
+        let worker = w.assign(n);
+        w.arrives(n);
+        w.done(n, &worker, "Review this").unwrap();
         let m = w
             .thread(n)
             .messages
             .into_iter()
             .find(|m| m.kind == "result")
             .unwrap();
-        let c = w.id("chief");
+        let c = w.id(LEAD);
         if read {
             w.ledger
                 .receive_read(c, &[m.id], Read::Inbox, &cf_proto::cf_word::CfWord::bare())
                 .unwrap();
         }
         let before = w.ledger.message(m.id).unwrap().unwrap();
-        let removed = remove(&mut w, LEAD, &[], Some("chief"));
+        let removed = remove(&mut w, LEAD, Some("chief"));
         let after = w.ledger.message(m.id).unwrap().unwrap();
         if read {
             assert_eq!(after, before);
@@ -310,7 +265,7 @@ fn a_read_result_stays_and_an_unread_one_moves_once() {
         } else {
             assert_eq!(
                 (after.recipient.as_str(), after.state.as_str()),
-                ("human", "queued")
+                ("chief", "queued")
             );
             assert_eq!(
                 removed.readdressed.iter().filter(|v| v.id == m.id).count(),
@@ -334,7 +289,16 @@ fn a_hold_correction_reaches_the_heir_once() {
         w.ledger.begin_delivery(note.id).unwrap();
         w.ledger.confirm_delivery(note.id, None).unwrap();
     }
-    remove(&mut w, "chief", &[], Some(OTHER));
+    // As 3.0.7 left a handed feature when the chief was removed: requester still chief-1,
+    // handover rest row pointing to OTHER.
+    let (chief, other) = (w.id("chief"), w.id(OTHER));
+    w.ledger
+        .sqlite()
+        .execute_batch(&format!(
+            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES ({chief}, {other}, 1, 0);
+             UPDATE participant SET left_at = 'x', handle = 'chief-1' WHERE id = {chief};"
+        ))
+        .unwrap();
     w.ledger.tell_it_goes_on(w.project, f).unwrap();
     w.ledger.tell_it_goes_on(w.project, f).unwrap();
     let notes: Vec<_> = w
@@ -367,7 +331,7 @@ fn the_preview_counts_a_finished_human_request_the_chief_decides() {
 #[test]
 fn a_linked_summary_refuses_the_generic_cancel() {
     let mut w = world();
-    let removed = remove(&mut w, LEAD, &[], Some("chief"));
+    let removed = remove(&mut w, LEAD, Some("chief"));
     let n = &removed.notes[0];
     assert!(!w.ledger.withdraw_note(n, "Fixture").unwrap());
     let outcome = w.ledger.cancel_message(n.id, "Fixture");

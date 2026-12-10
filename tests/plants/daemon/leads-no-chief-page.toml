@@ -39,7 +39,7 @@ replace = "        .filter(|message| message.kind == \"question\" && message.pro
 
 [[plant]]
 name = "leads 23b page: For you keeps a question that has its answer"
-meant = "for_you_keeps_open_human_questions_and_earlier_feature_results"
+meant = "for_you_keeps_open_human_questions_after_a_chief_is_added"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "no_chief_add"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/page_reads.rs"

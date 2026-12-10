@@ -89,8 +89,7 @@ fn note_of(switched: &LeadSwitched) -> &MessageView {
     switched.note.as_ref().expect("a note")
 }
 
-/// A lead with a feature, a task under it at work, one under none, its own
-/// step, a member's question, and a result to decide, in a project that holds every agent's
+/// A lead with two tasks it gave, its own step, a member's question, and a result to decide, in a project that holds every agent's
 /// message for approval: the switch keeps its participant and every row of its work, ends its
 /// conversation, runs it on the pick, and queues one note that names each, ungated, from no one,
 /// on no task, with one `lead.switched` event.
@@ -98,8 +97,7 @@ fn note_of(switched: &LeadSwitched) -> &MessageView {
 fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_note() {
     let mut w = world_gated(true);
     let lead = w.id(LEAD);
-    let f = w.open(LEAD).number;
-    let under = w.under(LEAD, "worker", Some(f)).expect("under").task.number;
+    let under = w.under(LEAD, "worker", None).expect("under").task.number;
     let loose = w.under(LEAD, "reviewer", None).expect("loose").task.number;
     let step = w
         .create(NewTask {
@@ -179,11 +177,6 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
     assert!(ended.is_some());
     assert_eq!(w.count("SELECT COUNT(*) FROM task"), tasks_before);
     assert_eq!(
-        w.thread(f).task.assignee.as_deref(),
-        Some(LEAD),
-        "its feature"
-    );
-    assert_eq!(
         w.thread(step).task.assignee.as_deref(),
         Some(LEAD),
         "its step"
@@ -206,7 +199,6 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
     for said in [
         "codex (gpt-6.1-sol)",
         "\n\nWhere your work is:\n",
-        &format!("Your features: T-{f} "),
         &format!("T-{under} "),
         &format!("T-{loose} "),
         &format!("Your own steps: queued: T-{step} Write the release notes"),
@@ -395,8 +387,7 @@ fn a_held_brief_it_inherited_is_named_by_number_only() {
             w.project,
             other,
             &Handover {
-                features: Default::default(),
-                rest: Some(LEAD.into()),
+                to: Some(LEAD.into()),
             },
         )
         .expect("removed");
@@ -466,8 +457,7 @@ fn a_refused_switch_writes_nothing() {
             w.project,
             other,
             &Handover {
-                features: Default::default(),
-                rest: Some(LEAD.into()),
+                to: Some(LEAD.into()),
             },
         )
         .expect("removed");

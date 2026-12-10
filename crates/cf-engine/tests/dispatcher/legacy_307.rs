@@ -1,14 +1,15 @@
 //! A 3.0.7 ledger's copy-era rows under the engine (no-git §7.3, its engine-rig cases): a
 //! session that ran in a copy opens in the project's folder afresh, its queued follow-up held
 //! for its requester's word as any follow-up whose conversation is gone; a start withdraws a
-//! held landing once, and a second start writes nothing. Built with the ledger's raw-SQL
-//! scaffolding; held to no trace.
+//! held landing once, and a second start writes nothing; a feature the chief handed a lead is
+//! never collected from the lead's turn. Built with the ledger's raw-SQL scaffolding; held to no
+//! trace.
 
 use std::path::PathBuf;
 
 use cf_engine::folder::project_folder;
 use cf_engine::testing::{Context, Made};
-use cf_ledger::{NewFeature, NewTask, ProjectView};
+use cf_ledger::{NewLead, NewTask, ProjectView};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -202,21 +203,15 @@ fn a_queued_follow_up_of_a_copy_era_session_is_held_for_its_requesters_word() {
 fn second_boot_writes_nothing() {
     let world = world();
     let id = world.project.id;
-    let number = world
-        .context
-        .ledger
-        .borrow_mut()
-        .open_feature(
-            id,
-            &NewFeature {
-                owner: "chief".to_owned(),
-                requester: "chief".to_owned(),
-                brief: "Resume".to_owned(),
-                ..NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number;
+    let number = cf_ledger::testing::put_coordinator_task(
+        &world.context.ledger.borrow(),
+        id,
+        "chief",
+        "chief",
+        "working",
+        "Resume",
+    );
+    cf_ledger::testing::make_feature(&world.context.ledger.borrow(), id, number, false);
     let held =
         cf_ledger::testing::put_held_landing(&world.context.ledger.borrow(), id, number, "chief");
     let landed =
@@ -255,4 +250,75 @@ fn second_boot_writes_nothing() {
     assert_eq!(world.written(), written, "a second start writes nothing");
     assert!(!world.dir.path().join("copies").exists());
     world.context.close();
+}
+
+/// A feature the chief handed a lead in 3.0.7, at work: the lead's words at the end of each turn,
+/// at a look for its quota and at its exit are never the task's result, as a lead's window is a
+/// lane of its own (`lane_alone`); only the lead's `cf task done` finishes it.
+#[test]
+fn a_handed_features_lead_turn_is_never_collected() {
+    let context = Context::new();
+    let project = context.with_staff(&["zeus"]);
+    context.pass().unwrap();
+    let lead = context
+        .ledger
+        .borrow_mut()
+        .add_lead(
+            project.id,
+            &NewLead {
+                harness: "claude-code".to_owned(),
+                model: Some("claude-opus-5".to_owned()),
+                effort: None,
+                model_name: None,
+                scope: "the site".to_owned(),
+                own_hands: false,
+            },
+        )
+        .expect("a lead")
+        .handle;
+    let number = context
+        .create_task(
+            project.id,
+            NewTask {
+                from: "chief".to_owned(),
+                to: Some(lead.clone()),
+                body: "Build Resume".to_owned(),
+                ..NewTask::default()
+            },
+        )
+        .task
+        .number;
+    cf_ledger::testing::make_feature(&context.ledger.borrow(), project.id, number, false);
+    let passes = || {
+        for _ in 0..6 {
+            context.pass().unwrap();
+        }
+    };
+    passes();
+    context.adapter.answer(&lead, "On it.");
+    passes();
+    let unfinished = |when: &str| {
+        let thread = context.task(project.id, number);
+        assert_eq!(thread.task.state, "working", "{when}");
+        let results = thread
+            .messages
+            .iter()
+            .filter(|message| message.kind == "result")
+            .count();
+        assert_eq!(results, 0, "{when}");
+    };
+    unfinished("at work");
+    for turn in 0..3 {
+        context
+            .adapter
+            .answer(&lead, &format!("The totals are off by one line ({turn})."));
+        passes();
+        unfinished("after a turn");
+    }
+    context.adapter.answer(&lead, "Done, I think.");
+    context.exit(&lead);
+    passes();
+    unfinished("after its exit");
+    assert_eq!(*context.log.failures.borrow(), Vec::<String>::new());
+    context.close();
 }

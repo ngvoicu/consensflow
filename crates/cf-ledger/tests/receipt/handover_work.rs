@@ -8,16 +8,12 @@ use serde_json::json;
 
 use super::fixture::{gated_world, world, World};
 use super::handover::{
-    a_lead, a_pause, answer_by, asks, at_work, close_notice, feature_of, id, task_id, wait_of,
+    a_lead, a_pause, answer_by, asks, at_work, close_notice, id, task_id, wait_of,
 };
 
-fn remove(w: &mut World, who: &str, features: &[(i64, &str)], rest: &str) -> Removed {
+fn remove(w: &mut World, who: &str, to: &str) -> Removed {
     let handover = Handover {
-        features: features
-            .iter()
-            .map(|(number, heir)| (*number, (*heir).to_owned()))
-            .collect(),
-        rest: Some(rest.to_owned()),
+        to: Some(to.to_owned()),
     };
     let who = id(w, who);
     w.ledger
@@ -52,8 +48,7 @@ fn a_closed_wait_inherited_by_a_lead_waits_on_that_lead() {
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "The site");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let question = asks(&mut w, &zeus, task, "Which grammar?").id;
     w.deliver(question);
     w.ledger.begin_question_engine();
@@ -61,7 +56,7 @@ fn a_closed_wait_inherited_by_a_lead_waits_on_that_lead() {
     let close = close_notice(&w, question);
     w.deliver(close);
     assert!(wait_of(&w, question).is_some(), "the lead's wait");
-    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    let removed = remove(&mut w, &a, &b);
     assert_eq!(requester_of(&w, task), b);
     assert!(
         wait_of(&w, question).is_none(),
@@ -84,8 +79,7 @@ fn a_turn_end_note_written_before_the_removal_is_not_written_again() {
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "Website");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let q = a_pause(&mut w, &a, task, &zeus);
     w.deliver(q.id);
     let first = w
@@ -95,7 +89,7 @@ fn a_turn_end_note_written_before_the_removal_is_not_written_again() {
         .unwrap();
     assert_eq!(first.recipient, a);
     w.deliver(first.id);
-    remove(&mut w, &a, &[(f, &b)], "chief");
+    remove(&mut w, &a, &b);
     assert_eq!(requester_of(&w, task), b);
     let retry = w
         .ledger
@@ -120,7 +114,7 @@ fn a_turn_end_note_written_before_the_removal_is_not_written_again() {
 }
 
 /// The pause with words is handed before any task moves (section 6's order): the worker's
-/// answer goes to the feature's inheritor and names the pause. Red on main: no removal; and a
+/// answer goes to the inheritor and names the pause. Red on main: no removal; and a
 /// removal that moved the task first would find the pause's task no longer the lead's, and hand
 /// the pause to nobody.
 #[test]
@@ -128,11 +122,10 @@ fn a_pause_is_handed_before_its_task_moves() {
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "The site");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let pause = a_pause(&mut w, &a, task, &zeus);
     w.deliver(pause.id);
-    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    let removed = remove(&mut w, &a, &b);
     assert!(
         removed.to_answer.iter().any(|m| m.id == pause.id),
         "the summary's pauses to end"
@@ -155,8 +148,7 @@ fn an_unseen_answer_to_a_removed_leads_pause_reaches_the_inheritor_as_the_pauses
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "The site");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let pause = a_pause(&mut w, &a, task, &zeus);
     w.deliver(pause.id);
     let answer = answer_by(&mut w, pause.id, &zeus, "Stopped at the lexer").expect("answered");
@@ -164,7 +156,7 @@ fn an_unseen_answer_to_a_removed_leads_pause_reaches_the_inheritor_as_the_pauses
         (answer.recipient.as_str(), answer.state.as_str()),
         (a.as_str(), "queued")
     );
-    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    let removed = remove(&mut w, &a, &b);
     let now = w.message(answer.id);
     assert_eq!(
         (now.recipient.as_str(), now.state.as_str()),
@@ -185,7 +177,7 @@ fn an_unseen_answer_to_a_removed_leads_pause_reaches_the_inheritor_as_the_pauses
 fn a_chief_removed_then_added_reads_nothing_of_the_old_one() {
     let mut w = gated_world();
     let lead = a_lead(&mut w);
-    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let (task, zeus) = at_work(&mut w, "chief", "zeus");
     let question = asks(&mut w, &zeus, task, "Which dialect?");
     w.ledger.approve_message(question.id, "human").unwrap();
     w.deliver(question.id);
@@ -207,7 +199,7 @@ fn a_chief_removed_then_added_reads_nothing_of_the_old_one() {
     let held_brief = w.assign(held, "diana").message.expect("its brief");
     assert_eq!(held_brief.state, "gated");
     let old = id(&w, "chief");
-    let removed = remove(&mut w, "chief", &[], &lead);
+    let removed = remove(&mut w, "chief", &lead);
     let body = &summary_to(&removed, &w, &lead).body;
     assert!(body.contains("@chief was removed"), "{body}");
     assert!(!body.contains("chief-1"), "{body}");
@@ -252,15 +244,14 @@ fn a_chief_removed_then_added_reads_nothing_of_the_old_one() {
     assert_eq!(words.code(), Some("not-your-question"));
 }
 
-/// A pause of the one who left, written with words to its worker, on a feature that went to a
-/// lead: the question the worker asked before is the lead's, and the lead answers it.
+/// A question of the one who left's worker, read by the one who left before it went to a lead:
+/// the question is the lead's, and the lead answers it.
 #[test]
-fn a_question_read_by_the_lead_who_left_is_answered_by_the_features_inheritor() {
+fn a_question_read_by_the_lead_who_left_is_answered_by_its_inheritor() {
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "The site");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let question = w
         .ledger
         .ask_to(
@@ -275,7 +266,7 @@ fn a_question_read_by_the_lead_who_left_is_answered_by_the_features_inheritor() 
         )
         .unwrap();
     w.deliver(question.id);
-    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    let removed = remove(&mut w, &a, &b);
     assert!(removed.to_answer.iter().any(|m| m.id == question.id));
     let body = &summary_to(&removed, &w, &b).body;
     assert!(
@@ -286,25 +277,38 @@ fn a_question_read_by_the_lead_who_left_is_answered_by_the_features_inheritor() 
 }
 
 /// The close notice of a closed question's wait has no task of its own: found by its wait's
-/// link, it goes with its question to the feature's inheritor, never to the rest's.
+/// link, it goes with its question to the inheritor, and the summary names it.
 #[test]
-fn an_unread_close_notice_follows_its_wait_to_the_features_heir() {
+fn an_unread_close_notice_follows_its_wait_to_the_heir() {
     let mut w = world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "Site");
-    let (task, zeus) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, zeus) = at_work(&mut w, &a, "zeus");
     let question = asks(&mut w, &zeus, task, "Which option?").id;
     w.deliver(question);
     w.ledger.begin_question_engine();
     w.ledger.close_questions_of_ended_engine().unwrap();
     let notice = close_notice(&w, question);
     assert_eq!(w.message(notice).state, "queued");
-    let removed = remove(&mut w, &a, &[(f, &b)], "chief");
+    let removed = remove(&mut w, &a, &b);
     assert_eq!(w.message(notice).recipient, b);
     assert!(summary_to(&removed, &w, &b)
         .body
         .contains(&format!("m-{notice}")));
+
+    // A close notice for a task the person requested follows that task's decider (the person)
+    // when the chief leaves, never the chief's heir.
+    let mut w = world();
+    let b = a_lead(&mut w);
+    let (human_task, zeus) = at_work(&mut w, "human", "zeus");
+    let human_q = asks(&mut w, &zeus, human_task, "Which colour?").id;
+    w.deliver(human_q);
+    w.ledger.begin_question_engine();
+    w.ledger.close_questions_of_ended_engine().unwrap();
+    let human_notice = close_notice(&w, human_q);
+    assert_eq!(w.message(human_notice).recipient, "chief");
+    remove(&mut w, "chief", &b);
+    assert_eq!(w.message(human_notice).recipient, "human");
 }
 
 /// An answer of the one who left that is on its way, approved, waits for nobody's approval.
@@ -312,12 +316,12 @@ fn an_unread_close_notice_follows_its_wait_to_the_features_heir() {
 fn an_approved_answer_is_told_as_on_its_way() {
     let mut w = world();
     let a = a_lead(&mut w);
-    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let (task, zeus) = at_work(&mut w, "chief", "zeus");
     let question = asks(&mut w, &zeus, task, "Choose?");
     w.deliver(question.id);
     let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
     assert_eq!(reply.state, "queued");
-    let removed = remove(&mut w, "chief", &[], &a);
+    let removed = remove(&mut w, "chief", &a);
     let body = &summary_to(&removed, &w, &a).body;
     assert!(!body.contains("waits for approval"), "{body}");
     assert!(body.contains(&format!("m-{}", question.id)), "{body}");
@@ -330,14 +334,14 @@ fn a_held_answer_keeps_its_author_along_a_chain() {
     let mut w = gated_world();
     let a = a_lead(&mut w);
     let b = a_lead(&mut w);
-    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let (task, zeus) = at_work(&mut w, "chief", "zeus");
     let question = asks(&mut w, &zeus, task, "What next?");
     w.ledger.approve_message(question.id, "human").unwrap();
     w.deliver(question.id);
     let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
     assert_eq!(reply.state, "gated");
-    remove(&mut w, "chief", &[], &a);
-    let removed = remove(&mut w, &a, &[], &b);
+    remove(&mut w, "chief", &a);
+    let removed = remove(&mut w, &a, &b);
     let body = &summary_to(&removed, &w, &b).body;
     assert!(body.contains("answer by @chief "), "{body}");
     assert!(!body.contains(&format!("answer by @{a}")), "{body}");
@@ -349,12 +353,12 @@ fn a_held_answer_keeps_its_author_along_a_chain() {
 fn a_declined_answer_of_a_removed_chief_names_the_chief() {
     let mut w = gated_world();
     let a = a_lead(&mut w);
-    let (task, zeus) = at_work(&mut w, "chief", None, "zeus");
+    let (task, zeus) = at_work(&mut w, "chief", "zeus");
     let question = asks(&mut w, &zeus, task, "What next?");
     w.ledger.approve_message(question.id, "human").unwrap();
     w.deliver(question.id);
     let reply = answer_by(&mut w, question.id, "chief", "Reply").unwrap();
-    remove(&mut w, "chief", &[], &a);
+    remove(&mut w, "chief", &a);
     w.ledger.decline_message(reply.id, "human").unwrap();
     let heir = id(&w, &a);
     let told = w
@@ -379,8 +383,7 @@ fn a_declined_answer_of_a_removed_chief_names_the_chief() {
 fn a_summary_of_thousands_of_questions_keeps_every_number() {
     let mut w = world();
     let a = a_lead(&mut w);
-    let f = feature_of(&mut w, &a, "Build");
-    let (task, worker) = at_work(&mut w, &a, Some(f), "zeus");
+    let (task, worker) = at_work(&mut w, &a, "zeus");
     let q = asks(&mut w, &worker, task, "Ordinary question");
     w.deliver(q.id);
     // Copies of the delivered question, contiguous ids, one statement.
@@ -397,7 +400,7 @@ fn a_summary_of_thousands_of_questions_keeps_every_number() {
             rusqlite::params![q.id, count - 1],
         )
         .unwrap();
-    let removed = remove(&mut w, &a, &[], "chief");
+    let removed = remove(&mut w, &a, "chief");
     assert_eq!(removed.to_answer.len(), count as usize);
     let body = &summary_to(&removed, &w, "chief").body;
     assert!(body.encode_utf16().count() <= 1_000_000);

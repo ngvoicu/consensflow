@@ -145,7 +145,7 @@ runs = ["ledger-approval"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '    withdraw_result(store, task, "was accepted", kept)?;'
+find = '    withdraw_result(store, task, "was accepted")?;'
 replace = ''
 
 [[plant]]
@@ -397,7 +397,7 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '    withdraw_result(store, task, "was accepted", kept)?;'
+find = '    withdraw_result(store, task, "was accepted")?;'
 replace = ''
 
 [[plant]]
@@ -407,9 +407,9 @@ runs = ["rig-approval-refused"]
 builds = true
 
 [[plant.edit]]
-file = "crates/cf-ledger/src/ledger/features.rs"
-find = '''&& (message.state != "gated" || privileged.contains(&message.id))'''
-replace = '''&& (message.state != "gated" || privileged.contains(&message.id) || message.state == "gated")'''
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = '''            .filter(|message| message.state != "gated")'''
+replace = '''            .filter(|message| message.state != "gated" || message.state == "gated")'''
 
 [[plant]]
 name = "approval rig: a declined answer takes its question with it"

@@ -19,7 +19,7 @@ mod again;
 mod carrying;
 mod continuations;
 mod delivery;
-mod gate;
+pub(crate) mod gate;
 mod holds;
 mod mail;
 mod paused_answers;

@@ -236,18 +236,15 @@ fn held_landing(held: &Held) -> (i64, i64) {
         )
         .unwrap()
         .handle;
-    let number = ledger
-        .open_feature(
-            held.project,
-            &cf_ledger::NewFeature {
-                owner: lead.clone(),
-                requester: lead.clone(),
-                brief: "Resume".into(),
-                ..cf_ledger::NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number;
+    let number = cf_ledger::testing::put_coordinator_task(
+        &ledger,
+        held.project,
+        &lead,
+        &lead,
+        "working",
+        "Resume",
+    );
+    cf_ledger::testing::make_feature(&ledger, held.project, number, false);
     let message = cf_ledger::testing::put_held_landing(&ledger, held.project, number, &lead);
     (number, message)
 }

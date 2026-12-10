@@ -216,20 +216,6 @@ pub(crate) fn require_decider(
         return Ok(());
     }
     let author = author_of(store, task)?;
-    // What a feature its owner opened is for is changed by nobody but the person.
-    if matches!(action, "cancel" | "edit")
-        && task.assignee_id == Some(task.requester_id)
-        && crate::features::is_feature(store, task.id)?
-    {
-        return Err(LedgerError::refused_with(
-            "not-yours-to-decide",
-            format!(
-                "T-{} is @{}'s own feature: a change of what it is for is the person's",
-                task.number, decider.handle
-            ),
-            403,
-        ));
-    }
     Err(LedgerError::refused_with(
         "not-yours-to-decide",
         format!(
@@ -318,40 +304,7 @@ pub(crate) fn require_decider_by(
     action: &str,
 ) -> Result<(), LedgerError> {
     let row = store.participant_by_handle(project, by)?;
-    if matches!(action, "accept" | "reopen") && crate::features::is_feature(store, task.id)? {
-        return require_overseer(store, task, Actor::of(&row), action);
-    }
     require_decider(store, task, Actor::of(&row), action)
-}
-
-/// A feature's result is decided by its overseer, not necessarily its requester.
-pub(crate) fn require_overseer(
-    store: &Store,
-    feature: &TaskRow,
-    by: Actor<'_>,
-    action: &str,
-) -> Result<(), LedgerError> {
-    let Actor::Window(window) = by else {
-        return Ok(());
-    };
-    let overseer = crate::features::overseer_of(store, feature)?;
-    if window.left_at.is_none() && window.id == overseer.id {
-        return Ok(());
-    }
-    let owner = store.participant_of(feature.assignee_id)?;
-    let who = if overseer.seat() == Seat::Human {
-        "the person".to_owned()
-    } else {
-        format!("@{}", overseer.handle)
-    };
-    Err(LedgerError::refused_with(
-        "not-yours-to-decide",
-        format!(
-            "T-{} is @{}'s feature: only {who} may {action} it",
-            feature.number, owner.handle
-        ),
-        403,
-    ))
 }
 
 #[cfg(test)]

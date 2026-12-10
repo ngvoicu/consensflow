@@ -18,7 +18,6 @@
 mod actor;
 mod board;
 mod conversations;
-mod features;
 pub mod handles;
 mod handover;
 mod holding;
@@ -68,7 +67,6 @@ pub use conversations::{
     ChiefSwitch, HistoryAsk, TranscriptBoundary, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART,
     HISTORY_SCAN_BYTES, ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
-pub use features::{NewCheck, NewFeature};
 pub use handover::{SummaryOf, SummaryState};
 pub use holding::{QuestionStamp, WindowHolding};
 pub use lead_switch::{LEAD_AFRESH, LEAD_HANDOVER, LEAD_SWITCH_ASKED};
@@ -103,8 +101,8 @@ pub use specs::SpecsChange;
 pub use staff::MemberEdit;
 pub use staff::{BackupCandidate, Candidate, HoldKind, StaffMember};
 pub use tasks::{
-    asked_role, lead_takes_new_work, reopen_or_accept, window_closed, NewTask, PlanCreated,
-    PlanSection, PlanTask, RESUME_WORDS, SAME_ERROR_WITHIN_MS,
+    asked_role, reopen_or_accept, window_closed, NewTask, PlanCreated, PlanSection, PlanTask,
+    RESUME_WORDS, SAME_ERROR_WITHIN_MS,
 };
 pub use tasks::{resumed_in_vain, RetryFact, RetryHold, RetryPlan, NEVER_BEGAN};
 pub use waiting_questions::{Expected, QuestionWait, Withheld};

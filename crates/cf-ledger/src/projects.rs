@@ -554,8 +554,8 @@ pub(crate) fn insert_chief(
 
 /// The person adds a chief to a project that has none (leads step 23a; contracts section 4's
 /// `chief.add`): its participant, on the harness and the model picked, and `chief.added`, in one
-/// write, with its own-hands switch where it is said. Nothing else moves: no task, feature or
-/// message changes hands. A project with a chief is refused `chief-exists`.
+/// write, with its own-hands switch where it is said. Nothing else moves: no task or message
+/// changes hands. A project with a chief is refused `chief-exists`.
 pub(crate) fn add_chief(
     store: &mut Store,
     project: i64,

@@ -497,15 +497,13 @@ pub(crate) fn leave_pause_notes(
     let fell = format!("T-{} asked for ", task.number);
     let withdrawn: Vec<String> = store
         .db
-        .prepare(&format!(
+        .prepare(
             "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND recipient_id = ? AND sender_id IS NULL AND kind = 'note'
-         AND NOT {}
          AND id NOT IN (SELECT message_id FROM question_reminder_sent)
          AND state = 'queued' AND body != ? AND substr(body, 1, length(?)) != ?
          AND substr(body, 1, length(?)) != ? AND substr(body, 1, length(?)) != ? RETURNING body",
-            crate::queue::others_feature_mail_sql("message")
-        ))?
+        )?
         .query_map(
             params![
                 reason,

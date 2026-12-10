@@ -65,7 +65,7 @@ fn a_held_landing_is_withdrawn_once_at_startup() {
 #[test]
 fn a_held_landing_of_a_removed_owner_is_withdrawn_without_a_note() {
     let mut w = world(true);
-    let (number, landing) = w.held_landing(LEAD);
+    let (_, landing) = w.held_landing(LEAD);
     let before = w.last_message();
     let lead = w.id(LEAD);
     w.ledger
@@ -73,8 +73,7 @@ fn a_held_landing_of_a_removed_owner_is_withdrawn_without_a_note() {
             w.project,
             lead,
             &Handover {
-                features: vec![(number, "chief".to_owned())],
-                rest: Some("chief".to_owned()),
+                to: Some("chief".to_owned()),
             },
         )
         .expect("removed");

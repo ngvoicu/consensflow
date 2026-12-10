@@ -23,15 +23,12 @@ fn a_lead(w: &mut World) -> String {
         .handle
 }
 
-/// A task `from` gives for a standard worker, still open; a lead's goes under a feature of
-/// its own, which a lead's task that changes files must.
+/// A task `from` gives for a standard worker, still open.
 fn open_for(w: &mut World, from: &str) -> i64 {
-    let feature = from.starts_with("lead-").then(|| feature_of(w, from));
     w.ledger
         .create_task(
             w.project,
             &NewTask {
-                feature,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
@@ -42,36 +39,6 @@ fn open_for(w: &mut World, from: &str) -> i64 {
         .expect("a task for the tier")
         .task
         .number
-}
-
-/// The feature `lead` has, opened where it has none yet, with no copy.
-fn feature_of(w: &mut World, lead: &str) -> i64 {
-    let open: Option<i64> = w
-        .ledger
-        .sqlite()
-        .query_row(
-            "SELECT t.number FROM feature f JOIN task t ON t.id = f.task_id
-               JOIN participant p ON p.id = t.assignee_id WHERE p.handle = ?",
-            [lead],
-            |row| row.get(0),
-        )
-        .ok();
-    open.unwrap_or_else(|| {
-        w.ledger
-            .open_feature(
-                w.project,
-                &cf_ledger::NewFeature {
-                    owner: lead.into(),
-                    requester: lead.into(),
-                    brief: "The pages".into(),
-                    // Who decides is asked here, not git: no copy, so its tasks are accepted
-                    // on today's route (a copy's accept is step 19's, `features/accept.rs`).
-                    ..cf_ledger::NewFeature::default()
-                },
-            )
-            .expect("its feature")
-            .number
-    })
 }
 
 /// A task `from` gave, at work in zeus with its brief delivered.
@@ -799,13 +766,11 @@ fn a_refused_bulk_decision_names_the_first_foreign_task_as_named_in_the_ordinary
     let lead = a_lead(&mut w);
     let project = w.project;
     let blocker = open_for(&mut w, &lead);
-    let feature = Some(feature_of(&mut w, &lead));
     let waiter = w
         .ledger
         .create_task(
             project,
             &NewTask {
-                feature,
                 from: lead.clone(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

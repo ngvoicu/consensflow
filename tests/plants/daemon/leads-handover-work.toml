@@ -9,15 +9,6 @@
 # runs them.
 
 [[plant]]
-name = "leads handover work: a feature it does not own is taken as its own"
-meant = "a_refused_removal_writes_nothing"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "    id.filter(|id| owned.contains(id))\n"
-replace = "    id.filter(|id| *id > 0)\n"
-
-[[plant]]
 name = "leads handover work: the last coordinator is removed"
 meant = "the_default_inheritor_and_the_last_coordinator"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
@@ -50,12 +41,12 @@ meant = "approval_on_a_held_brief_is_named_by_number"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "                    kind: \"note\",\n                    body: &body,\n"
-replace = "                    kind: \"note\",\n                    body: &body,\n                    from: Some(heirs.left.id),\n"
+find = "                kind: \"note\",\n                body: &body,\n"
+replace = "                kind: \"note\",\n                body: &body,\n                from: Some(heirs.left.id),\n"
 
 [[plant]]
 name = "leads handover work: a task it requested keeps no word of who wrote it"
-meant = "a_leads_features_and_tasks_go_to_their_inheritors_and_each_is_told_once"
+meant = "a_leads_tasks_go_to_its_one_inheritor_and_it_is_told_once"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
@@ -70,15 +61,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "
 file = "crates/cf-ledger/src/removal.rs"
 find = "                \"UPDATE task SET requester_id = ?2, added_by_id = COALESCE(added_by_id, ?3),\n"
 replace = "                \"UPDATE task SET requester_id = requester_id + 0 * ?2, added_by_id = COALESCE(added_by_id, ?3),\n"
-
-[[plant]]
-name = "leads handover work: a handed feature's result goes to the rest, not its overseer now"
-meant = "a_handed_features_result_crosses_to_the_person_once_readdressed"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "        return Ok(Some(overseer_after(store, heirs, &row)?));\n"
-replace = "        return Ok(Some(heirs.rest));\n"
 
 [[plant]]
 name = "leads handover work: the tasks move before their questions are handed"
@@ -99,12 +81,12 @@ meant = "a_removal_that_fails_at_its_last_step_leaves_every_row"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "    store.write(|store| {\n        let (left, rest, features) = resolve(store, project, who, handover)?;\n"
-replace = "    let run = |store: &mut Store| {\n        let (left, rest, features) = resolve(store, project, who, handover)?;\n"
+find = "    store.write(|store| {\n        let (left, heir) = resolve(store, project, who, handover)?;\n"
+replace = "    let run = |store: &mut Store| {\n        let (left, heir) = resolve(store, project, who, handover)?;\n"
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "        })\n    })\n}\n\n/// Who leaves, the id of the rest"
-replace = "        })\n    };\n    run(store)\n}\n\n/// Who leaves, the id of the rest"
+find = "        })\n    })\n}\n\n/// The removal `handover` asks for"
+replace = "        })\n    };\n    run(store)\n}\n\n/// The removal `handover` asks for"
 
 [[plant]]
 name = "leads handover work: an unseen answer to a pause leaves the pause behind"
@@ -125,13 +107,13 @@ find = "                \"working\" | \"waiting\" => true,\n"
 replace = "                \"waiting\" => true,\n"
 
 [[plant]]
-name = "leads handover work: a feature inherited by its handing chief loses its held brief"
-meant = "a_held_brief_stays_held_along_a_chain"
+name = "leads handover work: a task inherited by its handing chief loses its held brief"
+meant = "a_held_ordinary_brief_keeps_its_gate_across_the_move"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/features.rs"
-find = "                \"SELECT 1 FROM message WHERE task_id = ?1 AND kind = 'task' AND recipient_id = ?2\n                   AND state != 'cancelled'\",\n"
-replace = "                \"SELECT 1 FROM message WHERE task_id = ?1 AND kind = 'task' AND recipient_id = ?2\n                   AND state NOT IN ('cancelled', 'gated')\",\n"
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "    if states.iter().any(|state| state == \"gated\") {\n        return Ok(true);\n    }\n"
+replace = ""
 
 [[plant]]
 name = "leads handover work: an unseen brief is written anew beside the one that goes on"
@@ -152,17 +134,8 @@ find = "        let exposed = !matches!(message.state.as_str(), \"queued\" | \"g
 replace = "        let exposed = false && !matches!(message.state.as_str(), \"queued\" | \"gated\")\n"
 
 [[plant]]
-name = "leads handover work: a result stays with an overseer the move replaced"
-meant = "a_result_follows_the_overseer_the_move_makes"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "    readdressed.extend(follow_overseers(store, heirs, moving)?);\n"
-replace = "    let _ = follow_overseers;\n"
-
-[[plant]]
 name = "leads handover work: a close notice goes to the rest, not with its wait"
-meant = "an_unread_close_notice_follows_its_wait_to_the_features_heir"
+meant = "an_unread_close_notice_follows_its_wait_to_the_heir"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover_work::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
@@ -180,7 +153,7 @@ replace = "            && (sender == Some(reader.id) || !(false && withdrawn_at_
 
 [[plant]]
 name = "leads handover work: the person's cancel tells a removed requester by its handle"
-meant = "the_person_cancels_a_handed_feature_after_the_chief_left"
+meant = "the_person_cancels_a_handed_task_after_the_chief_left"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
@@ -233,24 +206,6 @@ find = "    let mut tasks = u32::try_from(given(store, project, left.id)?.len())
 replace = "    let mut tasks = 0;\n"
 
 [[plant]]
-name = "leads handover work: the preview leaves out the features it oversees"
-meant = "the_preview_counts_given_tasks_and_results_to_oversee"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "        if crate::features::overseer_of(store, &feature)?.id == left.id {\n"
-replace = "        if crate::features::overseer_of(store, &feature)?.id == left.id && false {\n"
-
-[[plant]]
-name = "leads handover work: the preview gives a held brief's words"
-meant = "the_preview_gives_no_held_brief"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "            view.body = String::new();\n"
-replace = "            let _ = &view;\n"
-
-[[plant]]
 name = "leads handover work: an approved answer is told as waiting for approval"
 meant = "an_approved_answer_is_told_as_on_its_way"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "handover_work::"]]
@@ -293,18 +248,9 @@ name = "leads handover work: a handed brief back with its author is never held"
 meant = "a_suspended_projects_brief_back_with_its_author_shows_no_word"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
 [[plant.edit]]
-file = "crates/cf-ledger/src/features.rs"
-find = "        return Ok(false);\n    }\n    held_on_its_way(store, task, false)\n"
-replace = "        return Ok(false);\n    }\n    if task.assignee_id == Some(task.requester_id) {\n        return Ok(false);\n    }\n    held_on_its_way(store, task, false)\n"
-
-[[plant]]
-name = "leads handover work: an own feature's body is held like a handed brief"
-meant = "an_own_feature_still_shows_its_body"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/features.rs"
-find = "        && !store\n"
-replace = "        && store\n"
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {\n"
+replace = "pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {\n    if task.assignee_id == Some(task.requester_id) {\n        return Ok(false);\n    }\n"
 
 [[plant]]
 name = "leads handover work: a carried note put at the gate stays on its carrier"
@@ -323,15 +269,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-ledger/src/messages.rs"
 find = "                            AND m.sender_id IS NOT m.recipient_id AND {})\n"
 replace = "                            AND m.sender_id IS NOT m.recipient_id AND {} AND 0)\n"
-
-[[plant]]
-name = "leads handover work: a moving feature's result goes to its new owner first"
-meant = "a_result_retried_between_two_removals_is_readdressed_once"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "        if message.kind == \"result\" && task.is_some_and(feature_moves) {\n"
-replace = "        if message.kind == \"result!\" && task.is_some_and(feature_moves) {\n"
 
 [[plant]]
 name = "leads handover work: a hold correction looks only at the removed requester"

@@ -32,7 +32,7 @@ use super::outage;
 use super::pausing::{shut_doors, shut_tracked_doors};
 use super::{
     carrier_body, delivery_body, own_steps, require_on_board, require_task_state, resume_words,
-    task_by_id, task_row_by_id,
+    task_by_id,
 };
 use crate::actor::{require_assignee, require_decider_by, Actor};
 use crate::messages::{
@@ -71,28 +71,6 @@ pub(crate) fn record_result(
 /// project and the task's assignee, checked in the write: a removal that landed while its
 /// request was on its way refuses it.
 pub(crate) fn record_result_by(
-    store: &mut Store,
-    project_id: i64,
-    number: i64,
-    by: i64,
-    body: &str,
-) -> Result<TaskMoved, LedgerError> {
-    record_counted(
-        store,
-        project_id,
-        number,
-        body,
-        &ACTIVE_TASK_STATES,
-        Taken {
-            by_word: false,
-            left: (0, 0),
-            checked: Some(Checked::Assignee(by)),
-        },
-    )
-}
-
-/// [`record_result_by`] of a feature, whose result goes to its overseer.
-pub(crate) fn record_feature_result_by(
     store: &mut Store,
     project_id: i64,
     number: i64,
@@ -292,21 +270,6 @@ fn record_counted(
     model::require_text(body, "body", MAX_BODY)?;
     store.write(|store| {
         let task = store.task_row(project_id, number)?;
-        // A feature is finished by its owner's own word alone: no finish at another's word,
-        // and nothing collected from its window.
-        let feature = crate::features::is_feature(store, task.id)?;
-        if feature {
-            let Some(Checked::Assignee(window)) = &checked else {
-                let owner = crate::features::owner_of(store, &task)?.handle;
-                return Err(LedgerError::refused_with(
-                    "own-work",
-                    format!("T-{number} is @{owner}'s own: it finishes it with cf task done"),
-                    409,
-                ));
-            };
-            let window = store.participant_row(*window)?;
-            crate::features::require_owner(store, &task, &window, "finish it")?;
-        }
         match &checked {
             Some(Checked::Assignee(window)) => {
                 // Always a window: the person's row is no assignee, and passes nothing here.
@@ -329,11 +292,7 @@ fn record_counted(
             withdrawn = withdraw_at_work(store, &task, assignee)?;
         }
         if let Some(assignee) = task.assignee_id {
-            let feature_words = feature && store.db.query_row(
-                "SELECT EXISTS (SELECT 1 FROM message WHERE task_id = ? AND recipient_id = ? AND kind = 'task' AND state IN ('queued', 'delivering', 'gated'))",
-                params![task.id, assignee], |row| row.get::<_, bool>(0),
-            )?;
-            if feature_words || notes_waiting(store, assignee, task.id)? {
+            if notes_waiting(store, assignee, task.id)? {
                 return Err(LedgerError::refused_with(
                     "words-on-their-way",
                     format!(
@@ -403,12 +362,13 @@ fn record_counted(
                 body.push_str(&closed_by_the_result_line(question, number));
             }
         }
-        // A feature's one result goes to who oversees it, the board's facts first.
-        let (to, body) = if feature {
-            let overseer = crate::features::overseer_of(store, &task)?;
-            (overseer.id, crate::features::result_body(store, &task, &body)?)
+        // A task a coordinator gave another (a feature the chief handed a lead before 3.0.8)
+        // goes to who decides it now, as 3.0.7 addressed a feature's result: never through the
+        // requester's heir, which can be the assignee itself.
+        let to = if own_steps::handed_between_coordinators(store, &task)? {
+            crate::actor::decider_of(store, &task)?.id
         } else {
-            (task.requester_id, body)
+            task.requester_id
         };
         let body = body.as_str();
         // The chief may explicitly take a raised question as the result.
@@ -521,13 +481,6 @@ fn accept_failed(
             ),
         ));
     }
-    if crate::features::is_feature(store, task.id)? {
-        // A feature's result is its owner's words: the decider writes none for it.
-        model::require_text(checked, "body", MAX_BODY)?;
-        let done = accepted(store, project_id, &task, by, None)?;
-        crate::features::keep_what_was_checked(store, &task, &author, checked)?;
-        return Ok(done);
-    }
     model::require_text(checked, "body", MAX_BODY)?;
     accepted(store, project_id, &task, by, Some((author.id, checked)))
 }
@@ -550,9 +503,8 @@ fn accepted(
         task,
         Some(&format!("T-{} is accepted.", task.number)),
     )?;
-    let kept = crate::features::keeps_the_overseers(store, task, by)?;
     withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;
-    withdraw_result(store, task, "was accepted", kept)?;
+    withdraw_result(store, task, "was accepted")?;
     // What is still on its way to the member (an answer that came after its
     // result, say, or words told to a window that failed before it had them)
     // has no window left to take it.
@@ -596,9 +548,6 @@ fn accepted(
     };
     store.move_task(task, "accepted", detail)?;
     release_ready(store, project_id)?;
-    if task.state == "done" {
-        crate::features::tell_what_the_owner_decided(store, task, by, "accepted")?;
-    }
     // A question the window asked through its harness's tool, still open at its
     // door, is not answered any more (`answer` refuses it): the door is told so at
     // once, as a pause tells it, and not when its poll gives up.
@@ -778,30 +727,6 @@ fn cancel_unreachable(
     tell_stranded_waiters(store, project_id, task)
 }
 
-/// The person sends a finished feature back to its owner (leads step 23b; the page's
-/// `feature.reopen`, Send back): a feature, checked in the write that reopens it before anything
-/// moves, so a plain task or a task under a feature is refused `not-a-feature` and left as it
-/// was; then [`reopen_task`] as any reopen, its words the defect to the owner.
-pub(crate) fn send_back_feature(
-    store: &mut Store,
-    project_id: i64,
-    number: i64,
-    by: &str,
-    body: &str,
-) -> Result<TaskMoved, LedgerError> {
-    store.write(|store| {
-        let task = store.task_row(project_id, number)?;
-        if !crate::features::is_feature(store, task.id)? {
-            return Err(LedgerError::refused_with(
-                "not-a-feature",
-                format!("T-{number} is no feature (cf task list shows them)"),
-                409,
-            ));
-        }
-        reopen_task(store, project_id, number, by, body)
-    })
-}
-
 /// A follow-up on a finished or failed task: it goes back to its assignee's
 /// queue, and a session the human deleted is brought back to the board for it.
 /// A session with another task in hand takes none, and is refused as a
@@ -826,13 +751,8 @@ pub(crate) fn reopen_task(
         require_decider_by(store, project_id, &task, by, "reopen")?;
         require_task_state(&task, &["done", "failed"], "reopen")?;
         require_result_received(store, &task, by)?;
-        if crate::features::is_feature(store, task.id)? {
-            return reopen_feature(store, &task, &author, body);
-        }
-        // A task under a feature is sent back only while the feature takes work.
-        if let Some(feature) = task.feature_id {
-            let feature = task_row_by_id(store, feature)?;
-            crate::features::require_takes_work(store, &feature, &author)?;
+        if own_steps::handed_between_coordinators(store, &task)? {
+            return reopen_handed(store, &task, &author, body);
         }
         let found = store.participant_of(task.assignee_id)?;
         if found.member_id.is_some() && !can_continue(store, &found)? {
@@ -861,8 +781,7 @@ pub(crate) fn reopen_task(
         } else {
             withdraw_gated(store, task.id, &format!("sent back by @{by}"))?;
         }
-        let kept = crate::features::keeps_the_overseers(store, &task, by)?;
-        withdraw_result(store, &task, "was sent back", kept)?;
+        withdraw_result(store, &task, "was sent back")?;
         let words = carrier_body(store, &task, assignee.id, body)?;
         let message_id = queue(
             store,
@@ -879,7 +798,6 @@ pub(crate) fn reopen_task(
         fold(store, &task, assignee.id, message_id)?;
         store.move_task(&task, "queued", json!({ "by": by, "message": message_id }))?;
         tell_sent_back(store, &task, assignee.id, by)?;
-        crate::features::tell_what_the_owner_decided(store, &task, by, "sent back")?;
         Ok(TaskMoved {
             task: task_by_id(store, task.id)?,
             message: store.message(message_id)?,
@@ -889,8 +807,11 @@ pub(crate) fn reopen_task(
     })
 }
 
-/// Send a feature's defect to its owner in the caller's write transaction.
-pub(crate) fn reopen_feature(
+/// A task a coordinator gave another ([`own_steps::handed_between_coordinators`], a feature the
+/// chief handed a lead before 3.0.8) sent back, in the caller's write transaction: the words go
+/// to its coordinator as a `task` message and the task is at work again, as a coordinator is
+/// never queued for a free window.
+fn reopen_handed(
     store: &mut Store,
     task: &TaskRow,
     author: &crate::views::ParticipantRow,
@@ -910,9 +831,7 @@ pub(crate) fn reopen_feature(
         } else {
             withdraw_gated(store, task.id, &format!("sent back by @{}", author.handle))?;
         }
-        let kept = crate::features::keeps_the_overseers(store, task, &author.handle)?;
-        let reason = "was sent back";
-        withdraw_result(store, task, reason, kept)?;
+        withdraw_result(store, task, "was sent back")?;
     }
     let words = if task.requester_id != owner.id {
         carrier_body(store, task, owner.id, body)?
@@ -966,13 +885,12 @@ pub(crate) fn cancel_task(
         // The gate's decline (`call_off` too) is the person's own and checks no decider.
         let asked = store.task_row(project_id, number)?;
         require_decider_by(store, project_id, &asked, by, "cancel")?;
-        // Read before the cancel takes the brief away: a feature's, or an ordinary task's that no
-        // window was given.
-        let held = crate::features::any_brief_held(store, &asked)?;
+        // Read before the cancel takes the brief away: a brief no window was given.
+        let held = crate::messages::gate::brief_held(store, &asked)?;
         let off = call_off(store, project_id, number, by, Ending::Cancelled)?;
         let task = &off.task;
         // A requester that was removed is told nothing: whoever its removal handed the rest to
-        // is (a feature the removed chief handed stays the lead's, and the person cancels it).
+        // is.
         let requester = requester_now(store, task)?;
         let lead = format!("@{by} cancelled T-{number} ({})", task.title);
         // A held brief's title is its author's alone: anyone else is told the number.
@@ -1003,10 +921,11 @@ pub(crate) fn cancel_task(
                 },
             )?;
         }
-        // A cancelled feature tells its owner, whose window is stopped for nothing.
+        // A task a coordinator gave another tells the coordinator that holds it, whose window is
+        // stopped for nothing.
         let mut told: Vec<&str> = vec![by, &requester.handle];
-        let owner = if crate::features::is_feature(store, task.id)? {
-            Some(crate::features::owner_of(store, task)?)
+        let owner = if own_steps::handed_between_coordinators(store, task)? {
+            Some(store.participant_of(task.assignee_id)?)
         } else {
             None
         };
@@ -1029,7 +948,6 @@ pub(crate) fn cancel_task(
         }
         off.dropped
             .tell_the_others(store, task, &format!("{untitled}."), &told)?;
-        crate::features::tell_what_the_owner_decided(store, task, by, "cancelled")?;
         task_by_id(store, task.id)
     })
 }
@@ -1122,8 +1040,7 @@ pub(crate) fn call_off(
         // decision goes, what is on its way to the window is not delivered, and
         // what the requester was given, or is being given, stays as it was.
         withdraw_gated(store, task.id, &format!("cancelled by @{by}"))?;
-        let kept = crate::features::keeps_the_overseers(store, &task, by)?;
-        withdraw_result(store, &task, "was cancelled", kept)?;
+        withdraw_result(store, &task, "was cancelled")?;
         if let Some(window) = task.assignee_id {
             store.db.execute(
                 "UPDATE message SET state = 'cancelled', reason = ?
@@ -1150,11 +1067,9 @@ pub(crate) fn call_off(
                 "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND state IN ('queued', 'delivering', 'gated')
          AND id NOT IN (SELECT value FROM json_each(?))
-         AND NOT {}
          AND NOT (kind = 'note' AND sender_id IS NULL AND handed_at IS NOT NULL
                   AND substr(body, 1, length(?)) = ?)
          AND NOT {}",
-                crate::queue::others_feature_mail_sql("message"),
                 crate::waiting_questions::other_holding_sql("message")
             ),
             params![
@@ -1544,12 +1459,7 @@ fn fail(
             shut_tracked_doors(store, &task, window)?;
         }
         release_ready(store, project_id)?;
-        let is_feature = crate::features::is_feature(store, task.id)?;
-        let requester = if is_feature {
-            crate::features::overseer_of(store, &task)?
-        } else {
-            store.participant_row(task.requester_id)?
-        };
+        let requester = store.participant_row(task.requester_id)?;
         let failed = |waiting: String| {
             format!(
                 "T-{number} failed: {reason}{waiting}.{}",
@@ -1558,12 +1468,7 @@ fn fail(
         };
         if given_up {
             told.tell_each(store, &task, &[&requester.handle], |teller| {
-                let waiting = told.waiting_for_the_reopen(Some(teller));
-                if is_feature {
-                    format!("T-{number} failed: {reason}{waiting}.")
-                } else {
-                    failed(waiting)
-                }
+                failed(told.waiting_for_the_reopen(Some(teller)))
             })?;
         } else {
             // A reopening carries none of them.

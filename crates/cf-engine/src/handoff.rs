@@ -255,7 +255,7 @@ pub fn lead_handoff_head(handoff: &LeadHandoff<'_>) -> String {
     let from = who(Some(&handoff.from.harness), handoff.from.model.as_deref());
     let to = who(handoff.to.harness.as_deref(), handoff.to.model.as_deref());
     let mut out = vec![format!(
-        "{LEAD_HANDOVER} {to}, from {from}. You are still @{}: your features, tasks and queue are as they were, and your role instructions are loaded as usual. The board has them (cf task list, cf task get T-n), and what waits for you is in cf inbox.",
+        "{LEAD_HANDOVER} {to}, from {from}. You are still @{}: your tasks and queue are as they were, and your role instructions are loaded as usual. The board has them (cf task list, cf task get T-n), and what waits for you is in cf inbox.",
         handoff.to.handle
     )];
     let pages = handoff.pages;

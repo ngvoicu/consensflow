@@ -17,7 +17,7 @@ use cf_daemon::{
     },
     files::{Log, Trace},
 };
-use cf_ledger::{HandOver, NewChief, NewFeature, NewLead, NewQuestion, NewTask, QuestionTo};
+use cf_ledger::{HandOver, NewChief, NewLead, NewQuestion, NewTask, QuestionTo};
 use fixture::{world, World};
 use hyper::Method;
 use serde_json::{json, Value};
@@ -89,31 +89,14 @@ fn lead(w: &mut World, scope: &str) -> String {
         .handle
 }
 
-/// A feature `owner` opened itself, with no copy.
-fn feature(w: &mut World, owner: &str, brief: &str) -> i64 {
-    w.ledger
-        .open_feature(
-            w.project,
-            &NewFeature {
-                owner: owner.into(),
-                requester: owner.into(),
-                brief: brief.into(),
-                ..NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number
-}
-
-/// A task `from` gives the standard workers (under `under` where it is a lead's), given to a
-/// session of zeus: the task, the session and its brief.
-fn given_by(w: &mut World, from: &str, under: Option<i64>) -> (i64, String, i64) {
+/// A task `from` gives the standard workers, given to a session of zeus: the task, the session
+/// and its brief.
+fn given_by(w: &mut World, from: &str) -> (i64, String, i64) {
     let t = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
-                feature: under,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
@@ -189,7 +172,7 @@ async fn get(c: &Context, path: &str, auth: &str) -> (u16, Value) {
 async fn the_heir_reads_a_removed_chiefs_question_and_a_new_chief_reads_none_of_its_mail() {
     let mut w = world();
     assert_eq!(lead(&mut w, "the site"), "lead-1");
-    let (task, session, brief) = given_by(&mut w, "chief", None);
+    let (task, session, brief) = given_by(&mut w, "chief");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     take(c, brief);
@@ -218,7 +201,7 @@ async fn the_heir_reads_a_removed_chiefs_question_and_a_new_chief_reads_none_of_
     let path = format!("/api/inbox/{question}");
     assert_eq!(get(c, &path, &old).await.0, 200, "the chief reads its own");
     let (chief, heir) = (id(c, p, "chief"), id(c, p, "lead-1"));
-    cf_ledger::testing::retire_for_tests(&mut c.ledger.borrow_mut(), p, chief, &[], heir).unwrap();
+    cf_ledger::testing::retire_for_tests(&mut c.ledger.borrow_mut(), p, chief, heir).unwrap();
     let added = c
         .ledger
         .borrow_mut()

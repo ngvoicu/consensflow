@@ -346,9 +346,9 @@ meant = "a_gated_answer_is_left_out_of_the_thread_and_is_not_received"
 runs = ["daemon-lib-routes-task"]
 
 [[plant.edit]]
-file = "crates/cf-ledger/src/ledger/features.rs"
-find = '''&& (message.state != "gated" || privileged.contains(&message.id))'''
-replace = '''&& (message.state != "gated" || privileged.contains(&message.id) || message.state == "gated")'''
+file = "crates/cf-daemon/src/api/routes/task.rs"
+find = '''            .filter(|message| message.state != "gated")'''
+replace = '''            .filter(|message| message.state != "gated" || message.state == "gated")'''
 
 [[plant]]
 name = "pause: a lane says nothing of a stop its window ignores"

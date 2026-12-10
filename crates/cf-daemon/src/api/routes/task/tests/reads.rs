@@ -104,15 +104,15 @@ async fn the_chief_and_another_lead_read_a_lead_s_member_s_transcript_and_thread
 }
 
 #[tokio::test]
-async fn a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the_chief_s() {
+async fn a_lead_s_own_step_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the_chief_s() {
     let scene = scene();
     let (lead, own) = lead_with_a_window(&scene);
     let (_, sibling) = lead_with_a_window(&scene);
-    let (feature, brief) = given(&scene, "chief", &lead, "The site");
+    let (step, brief) = given(&scene, &lead, &lead, "The site");
     worked(&scene, brief, &lead, 2);
     // The plain read, a page and a search: each is the lead's alone.
     for asked in ["", "?page=1", "?find=item"] {
-        let route = format!("{}{asked}", transcript(feature));
+        let route = format!("{}{asked}", transcript(step));
         for token in [&scene.chief, &sibling] {
             let said = get(&scene, token, &route).await;
             assert_eq!(
@@ -120,7 +120,7 @@ async fn a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the
                 (
                     403,
                     "not-yours-to-read",
-                    not_yours_to_read(feature, &lead).as_str()
+                    not_yours_to_read(step, &lead).as_str()
                 ),
                 "{route}"
             );
@@ -128,10 +128,10 @@ async fn a_feature_s_transcript_is_its_lead_s_alone_and_the_chief_s_own_step_the
         let (status, said) = get(&scene, &own, &route).await;
         assert_eq!(status, 200, "{route}: {said}");
     }
-    let (status, said) = get(&scene, &own, &transcript(feature)).await;
+    let (status, said) = get(&scene, &own, &transcript(step)).await;
     assert_eq!((status, &said["total"]), (200, &json!(2)), "{said}");
-    // The thread is every coordinator's, the feature's included.
-    let (status, _) = get(&scene, &scene.chief, &feature.to_string()).await;
+    // The thread is every coordinator's, a lead's own step's included.
+    let (status, _) = get(&scene, &scene.chief, &step.to_string()).await;
     assert_eq!(status, 200);
     // What the chief's own window did on a task it holds is the chief's.
     let (humans, brief) = given(&scene, "human", "chief", "From the page");
@@ -246,14 +246,10 @@ async fn a_lead_s_brief_waiting_for_approval_is_seen_by_the_lead_alone() {
 #[tokio::test]
 async fn the_chief_s_brief_waiting_for_approval_is_the_chief_s_and_no_lead_s() {
     let scene = gated_scene();
-    let (lead, own) = lead_with_a_window(&scene);
+    let (_, own) = lead_with_a_window(&scene);
     let (chiefs, _) = given(&scene, "chief", "zeus", "Parser");
     assert!(sees(&scene, &scene.chief, chiefs, "Parser").await);
     assert!(!sees(&scene, &own, chiefs, "Parser").await);
-    // A feature's brief too: the lead it is for does not see it before the person lets it go.
-    let (feature, _) = given(&scene, "chief", &lead, "The site");
-    assert!(sees(&scene, &scene.chief, feature, "The site").await);
-    assert!(!sees(&scene, &own, feature, "The site").await);
 }
 
 #[tokio::test]

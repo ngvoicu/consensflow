@@ -1,7 +1,9 @@
 # No git, no disk (no-git §7.5): what a start, the gate and a launch do with the rows a 3.0.7
 # ledger left of copies and landings. A landing held at the gate is withdrawn once, its owner
 # told; a session that ran in a copy opens afresh once, a member at work told to read its task.
-# Each plant is a bug the test it names was written for; a wrong result here is silent.
+# A 3.0.7 feature is read by its task's columns: one a coordinator handed another is finished by
+# that one and decided by its decider, sent back to work at once; a removal writes one handover
+# row, the rest, and withdraws its owner's held landing first. Each plant is a bug the test it names was written for; a wrong result here is silent.
 
 [run]
 no-git-legacy = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "legacy_307"]
@@ -58,3 +60,48 @@ runs = ["no-git-legacy"]
 file = "crates/cf-ledger/src/conversations.rs"
 find = "        if ended.is_some() {\n            let at_work: Vec<i64> = store\n"
 replace = "        if ended.is_some() && project < 0 {\n            let at_work: Vec<i64> = store\n"
+
+[[plant]]
+name = "no git: a handed feature sent back is reopened as any task, queued for a window"
+meant = "a_handed_feature_is_finished_by_its_lead_and_decided_by_the_chief"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        if own_steps::handed_between_coordinators(store, &task)? {\n            return reopen_handed(store, &task, &author, body);\n        }\n"
+replace = ""
+
+[[plant]]
+name = "no git: a handed feature sent back is queued, not at work again"
+meant = "a_handed_feature_is_finished_by_its_lead_and_decided_by_the_chief"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        store.move_task(\n            task,\n            \"working\",\n            json!({ \"by\": author.handle, \"message\": message_id }),\n        )?;\n"
+replace = "        store.move_task(\n            task,\n            \"queued\",\n            json!({ \"by\": author.handle, \"message\": message_id }),\n        )?;\n"
+
+[[plant]]
+name = "no git: a handed feature's result goes to its requester's heir, not its decider"
+meant = "a_handed_feature_of_a_removed_chief_reaches_the_current_overseer"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/tasks/finishing.rs"
+find = "        let to = if own_steps::handed_between_coordinators(store, &task)? {\n            crate::actor::decider_of(store, &task)?.id\n"
+replace = "        let to = if own_steps::handed_between_coordinators(store, &task)? {\n            requester_now(store, &task)?.id\n"
+
+[[plant]]
+name = "no git: a removal's one handover row is not the rest"
+meant = "removing_a_lead_with_legacy_features_hands_everything_to_one_heir"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/handover.rs"
+find = "        \"INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, 1, ?3)\",\n"
+replace = "        \"INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, 0, ?3)\",\n"
+
+[[plant]]
+name = "no git: a removal leaves its owner's landing held at the gate"
+meant = "a_held_landing_of_a_removed_owner_is_withdrawn_without_a_note"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/removal.rs"
+find = "        crate::messages::withdraw_held_landings(store, crate::messages::Which::Of(left.id))?;\n"
+replace = ""

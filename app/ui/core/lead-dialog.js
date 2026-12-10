@@ -17,11 +17,11 @@ export const runsSaid = ({ harness, model, effort }) =>
  */
 const LEAD_IS = {
   chief:
-    "A lead owns features beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. The chief reads its evidence and may send a feature back to it.",
+    "A lead leads one part of the work beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. The chief reads its evidence and may tell it of a defect.",
   chiefless:
-    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. This project has no chief: what needs a decision comes to you.",
+    "A lead leads one part of the work. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. This project has no chief: what needs a decision comes to you.",
   draft:
-    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it.",
+    "A lead leads one part of the work. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it.",
 }
 
 /**
@@ -158,7 +158,7 @@ export class LeadDialog {
     this.#opened = opened
     this.#title.textContent = chief ? 'Add a chief' : editing ? `Edit ${name}` : 'Add a lead'
     this.#help.textContent = chief
-      ? "The chief keeps the whole picture: it reads every lead's evidence, may send a feature back with a defect, and takes what comes to you now for want of a chief. Adding it takes no work from the leads: their features, tasks and questions stay theirs."
+      ? "The chief keeps the whole picture: it reads every lead's evidence, may tell a lead of a defect, and takes what comes to you now for want of a chief. Adding it takes no work from the leads: their tasks and questions stay theirs."
       : editing
         ? `What ${name} leads and whether it works with its own hands change in its open window, which is told at its next rest.`
         : kind === 'draft'

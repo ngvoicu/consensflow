@@ -71,15 +71,14 @@ fn state_and_recipient(w: &World, id: i64) -> (String, i64) {
         .unwrap()
 }
 
-fn remove(w: &mut World, who: &str, rest: &str) {
+fn remove(w: &mut World, who: &str, to: &str) {
     let id = w.id(who);
     w.ledger
         .remove_coordinator(
             w.project,
             id,
             &Handover {
-                features: Default::default(),
-                rest: Some(rest.into()),
+                to: Some(to.into()),
             },
         )
         .expect("removed");

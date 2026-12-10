@@ -299,7 +299,7 @@ impl Context {
         let dispatcher = Rc::clone(&self.dispatcher);
         let removal = self.operation(
             "removeCoordinator",
-            json!([project, who, handover.features, handover.rest]),
+            json!([project, who, handover.to]),
             |removed: &cf_ledger::Removed| answer(&removed.who),
             async move { dispatcher.remove_coordinator(project, who, handover).await },
         );

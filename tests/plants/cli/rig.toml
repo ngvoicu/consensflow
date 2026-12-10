@@ -130,7 +130,7 @@ builds = true
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = '''
-    withdraw_result(store, task, "was accepted", kept)?;
+    withdraw_result(store, task, "was accepted")?;
 '''
 replace = ""
 

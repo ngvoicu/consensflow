@@ -84,7 +84,6 @@ mod exit_unsettled;
 mod facts;
 mod failure_first;
 mod failure_reasons;
-mod features;
 mod final_answer;
 mod first_delivered;
 mod fixtures;

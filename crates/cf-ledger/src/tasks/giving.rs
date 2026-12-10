@@ -9,7 +9,6 @@ use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
 use crate::actor::{require_follower, require_waiter, Actor};
-use crate::features::{self, feature_to_add_to, handed_to};
 use crate::messages::{leave_pause_notes, transfer, Afterwards};
 use crate::model::{self, title_of, LedgerError, ACTIVE_TASK_STATES, MAX_BODY, PURPOSES};
 use crate::queue::{queue, send, Queued, Sent};
@@ -42,20 +41,6 @@ fn require_available_for_new_task(
     Ok(())
 }
 
-/// What `--lead` takes, with every flag asked beside it that is to be left out, in one
-/// sentence: following it is taken.
-pub fn lead_takes_new_work(leave_out: &[&str]) -> String {
-    format!(
-        "--lead hands a new feature, which takes its brief and --needs or --before alone: leave out {}",
-        said_together(
-            &leave_out
-                .iter()
-                .map(|flag| (*flag).to_owned())
-                .collect::<Vec<_>>()
-        )
-    )
-}
-
 /// A task from the chief or the human: to a participant by name (`to`), a
 /// follow-up for the session that did task `after`, or, given neither, for
 /// a `pool` and `tier` of the staff, critical work naming its `purpose`;
@@ -72,13 +57,6 @@ pub struct NewTask {
     pub body: String,
     pub needs: Vec<u64>,
     pub before: Vec<u64>,
-    /// The feature it is under (`--feature`), which only that feature's owner adds to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<i64>,
-    /// The chief hands `to`, a lead, a feature (`--lead`): the task is a feature of the
-    /// lead's.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub handed: bool,
 }
 
 impl NewTask {
@@ -144,7 +122,6 @@ impl NewTask {
                 tier = Some(model::parse_tier(value.get("tier"))?.to_string());
             }
         }
-        let number = |field: &str| value.get(field).and_then(Value::as_i64);
         let task = Self {
             from: text("from").unwrap_or_default(),
             to,
@@ -155,8 +132,6 @@ impl NewTask {
             body,
             needs,
             before,
-            feature: number("feature"),
-            handed: value.get("handedFeature") == Some(&Value::Bool(true)),
         };
         Ok(task)
     }
@@ -392,23 +367,6 @@ pub(crate) fn create_task(
         // named for a session is held to the free rule, whether it goes to the
         // window now or waits on the board for what it needs.
         let mut behind = Vec::new();
-        // A combination that can't be made says what can, before anything else is looked for.
-        if request.handed {
-            let beside: Vec<&str> = [
-                (request.after.is_some(), "--after"),
-                (request.feature.is_some(), "--feature"),
-            ]
-            .into_iter()
-            .filter_map(|(given, flag)| given.then_some(flag))
-            .collect();
-            if !beside.is_empty() {
-                return Err(LedgerError::refused_with(
-                    "lead-takes-new-work",
-                    lead_takes_new_work(&beside),
-                    400,
-                ));
-            }
-        }
         let assignee = match (request.after, &request.to) {
             (Some(after), _) => {
                 // The followed task's window and its context are its decider's: checked before
@@ -423,9 +381,6 @@ pub(crate) fn create_task(
                 behind = follow_up.behind;
                 Some(follow_up.session)
             }
-            (None, Some(to)) if request.handed => {
-                Some(handed_to(store, project_id, &requester, to)?)
-            }
             (None, Some(to)) => {
                 let named = store.participant_by_handle(project_id, to)?;
                 require_available_for_new_task(store, &named)?;
@@ -434,7 +389,6 @@ pub(crate) fn create_task(
             }
             (None, None) => None,
         };
-        let under = under_which(store, project_id, &requester, request)?;
         let needed = [needed.as_slice(), &behind]
             .concat()
             .into_iter()
@@ -473,8 +427,8 @@ pub(crate) fn create_task(
         let open = assignee.is_none() || blocked;
         store.db.execute(
             "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
-                           pool, tier, purpose, created_at, updated_at, feature_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           pool, tier, purpose, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 project_id,
                 next,
@@ -488,13 +442,9 @@ pub(crate) fn create_task(
                 request.purpose,
                 at,
                 at,
-                under,
             ],
         )?;
         let task_id = store.db.last_insert_rowid();
-        if request.handed {
-            features::write_row(store, task_id)?;
-        }
         for number in &needed {
             let need = store.task_row(project_id, *number)?;
             // Never accepted, so it never releases what waits for it, deleted or not.
@@ -592,48 +542,6 @@ pub(crate) fn create_task(
             asked: moved,
         })
     })
-}
-
-/// The feature the new task is under (its id): what `--feature` names, which its requester
-/// owns, or the one of the task it follows, which stays.
-fn under_which(
-    store: &Store,
-    project_id: i64,
-    requester: &ParticipantRow,
-    request: &NewTask,
-) -> Result<Option<i64>, LedgerError> {
-    let Some(after) = request.after else {
-        return request
-            .feature
-            .map(|number| feature_to_add_to(store, project_id, number, requester).map(|f| f.id))
-            .transpose();
-    };
-    let followed = store.task_row(project_id, after)?;
-    if let Some(said) = request.feature {
-        if followed.feature_id != Some(store.task_row(project_id, said)?.id) {
-            let stays = match followed.feature_id {
-                Some(feature) => {
-                    let number: i64 = store.db.query_row(
-                        "SELECT number FROM task WHERE id = ?",
-                        [feature],
-                        |row| row.get(0),
-                    )?;
-                    format!("is under T-{number}: a follow-up of it stays there")
-                }
-                None => "is under no feature: a follow-up of it stays so".to_owned(),
-            };
-            return Err(LedgerError::refused_with(
-                "not-its-feature",
-                format!("T-{after} {stays}; leave --feature out"),
-                409,
-            ));
-        }
-    }
-    if let Some(feature) = followed.feature_id {
-        let feature = task_row_by_id(store, feature)?;
-        features::require_takes_work(store, &feature, requester)?;
-    }
-    Ok(followed.feature_id)
 }
 
 /// The refusal of a `--before` that names a task which is not on the board: only

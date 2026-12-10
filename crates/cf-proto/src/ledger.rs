@@ -88,60 +88,6 @@ pub struct ParticipantView {
     pub lead: Option<LeadView>,
 }
 
-/// A feature's owner's last look at what a landing would bring.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Looked {
-    pub head: String,
-    pub target: String,
-    pub branch: String,
-    pub at: String,
-}
-
-/// What a task that is a feature says besides its task.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureView {
-    pub owner: String,
-    /// Who oversees it, read as the view is: the chief where there is one and it is not the
-    /// owner, else the person.
-    pub overseer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub looked: Option<Looked>,
-    /// Each landing, oldest first: left out where it never landed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub landed: Vec<Landing>,
-    /// Checks recorded for the feature, oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checked: Vec<Check>,
-}
-
-/// A check of a particular commit; independence is read from the board.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Check {
-    pub head: String,
-    pub result: String,
-    pub by: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    pub words: String,
-    pub recorded_by: String,
-    pub at: String,
-    pub independent: bool,
-}
-
-/// A feature's landing: the commit that landed, on which branch, what the branch was before,
-/// who landed it and when. Written once, by the landing alone.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Landing {
-    pub head: String,
-    pub branch: String,
-    pub target_was: String,
-    pub by: String,
-    pub at: String,
-}
-
 /// What a lead leads, and whether it works with its own hands.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -571,12 +517,6 @@ pub struct TaskView {
     /// which is every task a project with no lead holds, so those read as they always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
-    /// The feature it is under (`T-9`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub under: Option<String>,
-    /// What it says as a feature, where it is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<FeatureView>,
 }
 
 /// A retry on its way for a task's window.
@@ -827,13 +767,6 @@ pub struct TaskCard {
     /// Who added it, where its requester changed since ([`TaskView::added_by`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
-    /// The feature it is under, `T-9` ([`TaskView::under`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub under: Option<String>,
-    /// What it says as a feature, where it is one: its owner, overseer, branch, what landed
-    /// and what was checked ([`TaskView::feature`]). The board tells whose a feature is by it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<FeatureView>,
 }
 
 impl TaskCard {
@@ -863,8 +796,6 @@ impl TaskCard {
             aside: task.aside,
             retry: task.retry,
             added_by: task.added_by,
-            under: task.under,
-            feature: task.feature,
         }
     }
 }

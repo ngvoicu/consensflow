@@ -82,27 +82,16 @@ fn no_notice_names_a_copy() {
     w.ledger.decline_message(third, "human").unwrap();
     w.held_landing(OTHER);
     let other = w.id(OTHER);
-    let features: Vec<(i64, String)> = {
-        let db = w.ledger.sqlite();
-        let mut read = db
-            .prepare(
-                "SELECT t.number FROM task t JOIN feature f ON f.task_id = t.id
-                  WHERE t.assignee_id = ? ORDER BY t.number",
-            )
-            .unwrap();
-        read.query_map([other], |row| row.get(0))
-            .unwrap()
-            .map(|number| (number.unwrap(), "chief".to_owned()))
-            .collect()
-    };
-    assert_eq!(features.len(), 2);
+    let features = w.count(&format!(
+        "SELECT count(*) FROM task t JOIN feature f ON f.task_id = t.id WHERE t.assignee_id = {other}"
+    ));
+    assert_eq!(features, 2);
     w.ledger
         .remove_coordinator(
             w.project,
             other,
             &cf_ledger::Handover {
-                features,
-                rest: Some("chief".to_owned()),
+                to: Some("chief".to_owned()),
             },
         )
         .unwrap();

@@ -533,18 +533,6 @@ impl Ledger {
         tasks::reopen_task(&mut self.store, project_id, number, by, body)
     }
 
-    /// The person sends a finished feature back to its owner with its defect (Send back): a
-    /// task that is no feature is refused `not-a-feature` and nothing moves.
-    pub fn send_back_feature(
-        &mut self,
-        project_id: i64,
-        number: i64,
-        by: &str,
-        body: &str,
-    ) -> Result<TaskMoved, LedgerError> {
-        tasks::send_back_feature(&mut self.store, project_id, number, by, body)
-    }
-
     /// The brief of a task not yet given to a window is replaced; the old one
     /// is kept in the log.
     pub fn edit_task(

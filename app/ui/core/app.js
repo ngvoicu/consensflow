@@ -9,7 +9,6 @@ import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
 import { LeadDialog } from './lead-dialog.js'
 import {
-  boardTasks,
   hueOf,
   isLeadHandle,
   isRetiredChiefHandle,
@@ -17,8 +16,6 @@ import {
   ownerOf,
   ownersShown,
   scopeOf,
-  tasksUnder,
-  underOf,
 } from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
@@ -320,8 +317,6 @@ const drawer = new TaskDrawer($('#task-drawer'), {
   onTryAgain: (participant) => tryAgain(participant),
   // A removed lead's history, from the drawer of a task that was its.
   onHistory: (participant) => void historyViewer.open(participant),
-  // A feature's task, or the feature a task is under, from the drawer.
-  onOpenTask: (number) => act(() => openTask(state.board.project.id, number)),
   onFinish: (task) =>
     act(async () => {
       const { jobs = 0, agents = 0 } = await daemon('task.finish', {
@@ -575,7 +570,8 @@ function terminalOf(task) {
  * (`lead-N`) or a retired chief (`chief-N`, the handle the ledger gave it as it left), by the
  * handle it has now, which its History is read by: `{ handle, how }`, `added` where it gave the
  * task (its `addedBy` once its requester changed, or its own step's requester) and `done` where
- * it held it (a feature that failed with it); else null. A member who left is none of these.
+ * it held it (a task another coordinator gave it, failed with it); else null. A member who
+ * left is none of these.
  */
 function removedLeadOf(task, board) {
   const on = (handle) => (board?.lanes ?? []).some((lane) => lane.participant.handle === handle)
@@ -587,48 +583,32 @@ function removedLeadOf(task, board) {
 }
 
 /**
- * Whose `task` is, for its drawer, where the board shown has leads or features, or the task was a
- * lead's (LEAD-02): the chief's, a lead's or the person's by name, what the lead leads, who
- * oversees a feature, the feature a task is under and the tasks under a feature, the lead that
- * does it where it is not its own, and a lead that was removed, whose history opens from there;
- * and whether its assignee is the chief or a lead, whose own work is neither paused, finished
- * nor reassigned from the drawer.
+ * Whose `task` is, for its drawer, where the board shown has leads, or the task was a lead's
+ * (LEAD-02): its requester's, the chief's, a lead's or the person's by name, what the lead leads,
+ * the lead that does it where it is not its own, and a lead that was removed, whose history
+ * opens from there; and whether its assignee is the chief or a lead, whose own work is neither
+ * paused, finished nor reassigned from the drawer.
  */
 function whoseTask(task) {
   const board = state.board
   const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
-  const said = {
-    coordinated: assignee !== undefined && coordinates(assignee),
-    underIt: task.feature ? tasksUnder(task.number, board) : [],
-  }
+  const said = { coordinated: assignee !== undefined && coordinates(assignee) }
   const removed = removedLeadOf(task, board)
-  if (!ownersShown(board) && removed === null && !task.feature) return said
+  if (!ownersShown(board) && removed === null) return said
   const { handle, lead } = ownerOf(task, board)
   const doer =
-    assignee !== undefined &&
-    isLead(assignee) &&
-    assignee.handle !== lead?.participant.handle &&
-    !task.feature
+    assignee !== undefined && isLead(assignee) && assignee.handle !== lead?.participant.handle
       ? assignee
       : null
-  const number = underOf(task)
-  const feature = number === null ? null : boardTasks(board).find((each) => each.number === number)
   said.owner = {
     name: lead ? leadName(lead.participant) : handle === 'human' ? 'You' : 'The chief',
     hue: (lead ? hueOf(lead.participant.handle, board) : hueOf(handle, board)) ?? 'human',
     scope: lead ? scopeOf(lead.participant) : null,
     doneBy: doer ? leadName(doer) : null,
     removed,
-    feature: Boolean(task.feature),
-    overseer: task.feature ? overseerSaid(task.feature) : null,
-    under: number === null ? null : { number, title: feature?.title ?? '' },
   }
   return said
 }
-
-/** Who oversees a feature, as its drawer says it: the chief, or the person. */
-const overseerSaid = (feature) =>
-  feature.overseer === 'human' ? 'you oversee it' : 'the chief oversees it'
 
 function closeTask() {
   state.openTask = null
@@ -777,7 +757,7 @@ function render() {
   projectTitle.textContent = project?.name ?? 'No project'
   projectDirectory.textContent = project?.directory ?? ''
   // What For you lists for the human, shown or not: their unread notes, the questions put to them
-  // still to answer and a lead's feature results still to read (LEAD-36).
+  // still to answer and the results of a lead's tasks still to read (LEAD-36).
   const waiting = state.inbox.total
   inboxButton.textContent = waiting === 0 ? 'Inbox' : `Inbox (${waiting})`
   inboxButton.dataset.waiting = String(waiting > 0)

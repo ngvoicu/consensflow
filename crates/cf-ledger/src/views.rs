@@ -67,54 +67,12 @@ pub(crate) const TASK_SELECT: &str = concat!(
          CASE WHEN t.state = 'paused'
                AND coalesce(am.left_at, CASE WHEN a.member_id IS NULL THEN a.left_at END)
                    IS NOT NULL
-              THEN coalesce(am.handle, a.handle) END AS member_left,
-         CASE WHEN u.number IS NULL THEN NULL ELSE 'T-' || u.number END AS under,
-         (SELECT json_object('owner', a.handle,
-                  'overseer', coalesce(
-                    (SELECT o.handle FROM participant o
-                      WHERE o.project_id = t.project_id AND o.left_at IS NULL AND o.role = ",
-    cf_proto::chief_role_sql!(),
-    "
-                        AND o.id IS NOT t.assignee_id ORDER BY o.id DESC LIMIT 1),
-                    (SELECT h.handle FROM participant h
-                      WHERE h.project_id = t.project_id AND h.role = 'human')),
-                  'looked', json(CASE WHEN f.looked_head IS NULL THEN NULL
-                     ELSE json_object('head', f.looked_head, 'target', f.looked_target,
-                                      'branch', f.looked_branch, 'at', f.looked_at) END),
-                  'landed', json((SELECT json_group_array(json_object('head', l.head,
-                                    'branch', l.branch, 'targetWas', l.target_was, 'by', l.handle,
-                                    'at', l.at))
-                               FROM (SELECT fl.*, lp.handle FROM feature_landing fl
-                                       JOIN participant lp ON lp.id = fl.by_id
-                                      WHERE fl.feature_id = t.id ORDER BY fl.id) l)),
-                  'checked', json((SELECT json_group_array(json_object(
-                    'head', x.head, 'result', x.result, 'by', x.checker,
-                    'task', x.evidence, 'words', x.words, 'recordedBy', x.recorder,
-                    'at', x.at, 'independent', json(CASE WHEN x.independent THEN 'true' ELSE 'false' END)))
-                    FROM (SELECT ck.*, coalesce(cm.handle, cp.handle) AS checker,
-                          coalesce(rm.handle, rp.handle) AS recorder,
-                          CASE WHEN ev.number IS NULL THEN NULL ELSE 'T-' || ev.number END AS evidence,
-                          (coalesce(cp.member_id, cp.id) IS NOT coalesce(a.member_id, a.id)
-                           AND NOT EXISTS (SELECT 1 FROM task work
-                             JOIN participant worker ON worker.project_id = work.project_id AND (worker.id = work.assignee_id OR EXISTS
-                               (SELECT 1 FROM message wm WHERE wm.task_id = work.id AND wm.kind = 'task' AND wm.recipient_id = worker.id))
-                             WHERE work.feature_id = t.id
-                               AND coalesce(work.pool, worker.role) IN ('worker', 'frontend', 'architect', 'integrator')
-                               AND coalesce(worker.member_id, worker.id) = coalesce(cp.member_id, cp.id))) AS independent
-                          FROM feature_check ck JOIN participant cp ON cp.id = ck.by_id
-                          LEFT JOIN participant cm ON cm.id = cp.member_id
-                          JOIN participant rp ON rp.id = ck.recorded_by_id
-                          LEFT JOIN participant rm ON rm.id = rp.member_id
-                          LEFT JOIN task ev ON ev.id = ck.evidence_task_id
-                          WHERE ck.feature_id = t.id ORDER BY ck.id) x)))
-            FROM feature f
-           WHERE f.task_id = t.id) AS feature_view
+              THEN coalesce(am.handle, a.handle) END AS member_left
   FROM task t
   JOIN participant q ON q.id = t.requester_id
   LEFT JOIN participant a ON a.id = t.assignee_id
   LEFT JOIN participant am ON am.id = a.member_id
-  LEFT JOIN participant ab ON ab.id = t.added_by_id
-  LEFT JOIN task u ON u.id = t.feature_id"
+  LEFT JOIN participant ab ON ab.id = t.added_by_id"
 );
 
 /// A participant with its member's handle, when it is a member's session.
@@ -304,8 +262,6 @@ pub(crate) struct TaskRow {
     pub(crate) paused_at: Option<String>,
     /// How many stops its pauses have asked of its window.
     pub(crate) stop_seq: i64,
-    /// The feature it is under.
-    pub(crate) feature_id: Option<i64>,
 }
 
 impl TaskRow {
@@ -327,7 +283,6 @@ impl TaskRow {
             deleted_at: row.get("deleted_at")?,
             paused_at: row.get("paused_at")?,
             stop_seq: row.get("stop_seq")?,
-            feature_id: row.get("feature_id")?,
         })
     }
 }
@@ -378,8 +333,6 @@ pub(crate) fn task_view(row: &Row<'_>) -> rusqlite::Result<TaskView> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         added_by: row.get("added_by")?,
-        under: row.get("under")?,
-        feature: stored_view(row, "feature_view")?,
         // A paused task whose member left the staff says so, as a new chief's handoff does,
         // never a hold with that member, though its hold is kept to its end (T-1517's note).
         // A hold's first note is typed to the chief, not shown: its line says the hold all
@@ -439,20 +392,6 @@ pub(crate) fn message_view(row: &Row<'_>) -> rusqlite::Result<MessageView> {
         created_at: row.get("created_at")?,
         delivered_at: row.get("delivered_at")?,
     })
-}
-
-/// A view the SELECT built as JSON; NULL is none.
-fn stored_view<T: serde::de::DeserializeOwned>(
-    row: &Row<'_>,
-    column: &str,
-) -> rusqlite::Result<Option<T>> {
-    row.get::<_, Option<String>>(column)?
-        .map(|text| {
-            from_slice_lossy(text.as_bytes())
-                .and_then(serde_json::from_value)
-                .map_err(|cause| unreadable(row, column, cause))
-        })
-        .transpose()
 }
 
 /// A column's JSON text, read as the ledger wrote it: a lone surrogate

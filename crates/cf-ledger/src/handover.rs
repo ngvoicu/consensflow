@@ -1,15 +1,14 @@
 //! A removal is a handover (leads step 10, design `leads-removal-handover`): a removed
-//! coordinator's questions go to the coordinators the person named. `handover` holds one row
-//! for each inheritor of one removal, `inherited` one row a hop for each question whose holder
-//! changed with it. A row a window may have read is never rewritten: its holder is found through
+//! coordinator's questions go to the one coordinator the person named. `handover` holds one row
+//! for its inheritor, `rest = 1` (a removal of 3.0.7 could leave several, one of them the rest:
+//! each is still read), `inherited` one row a hop for each question whose holder changed with
+//! it. A row a window may have read is never rewritten: its holder is found through
 //! `inherited`. A row no window has seen is addressed again in place.
 //!
 //! Every function here runs inside its caller's write, and these are the only statements that
 //! write the two tables (`tests/handover_writers.rs`). Their callers are the removal's one write
 //! (`removal.rs`, step 10b) and the fixture of 10a's tests (`testing::retire_for_tests`); the
 //! engine settles the transport first (step 10c).
-
-use std::collections::BTreeMap;
 
 use rusqlite::{params, OptionalExtension};
 use serde_json::json;
@@ -19,49 +18,14 @@ use crate::store::Store;
 use crate::views::{ParticipantRow, TaskRow};
 use crate::MessageView;
 
-/// One removal, resolved to ids. `features`: each feature `left` owns, by its task id, to its
-/// inheritor. `rest`: the inheritor of what is under no feature, and of what comes late. The
-/// last message id when the removal began is each `handover` row's `after_id`.
+/// One removal, resolved: the coordinator that left, and the one coordinator that inherits all
+/// of its open work and what comes for it late. The last message id when the removal began is
+/// its `handover` row's `after_id`.
 #[derive(Clone)]
 pub(crate) struct Heirs {
     pub(crate) project_id: i64,
     pub(crate) left: ParticipantRow,
-    pub(crate) rest: i64,
-    pub(crate) features: BTreeMap<i64, i64>,
-}
-
-impl Heirs {
-    /// Who inherits `task` (none: a question bound to no task): the feature it is gives that
-    /// feature's inheritor; a task the person requested, the rest's, whatever feature it is
-    /// under; one under a feature `left` owns, that feature's inheritor; anything else the
-    /// rest's. Read before any task row moves.
-    pub(crate) fn of(&self, store: &Store, task: Option<&TaskRow>) -> Result<i64, LedgerError> {
-        let Some(task) = task else {
-            return Ok(self.rest);
-        };
-        if let Some(heir) = self.features.get(&task.id) {
-            return Ok(*heir);
-        }
-        if store.participant_row(task.requester_id)?.seat() == cf_proto::seat::Seat::Human {
-            return Ok(self.rest);
-        }
-        Ok(task
-            .feature_id
-            .and_then(|feature| self.features.get(&feature))
-            .copied()
-            .unwrap_or(self.rest))
-    }
-
-    /// Each inheritor once, the rest's first.
-    pub(crate) fn all(&self) -> Vec<i64> {
-        let mut all = vec![self.rest];
-        for heir in self.features.values() {
-            if !all.contains(heir) {
-                all.push(*heir);
-            }
-        }
-        all
-    }
+    pub(crate) heir: i64,
 }
 
 fn refused(code: &'static str, words: impl Into<String>) -> LedgerError {
@@ -73,60 +37,25 @@ fn broken(words: impl Into<String>) -> LedgerError {
     LedgerError::refused_with("handover-broken", words, 500)
 }
 
-/// The checks of a removal, then one `handover` row for each inheritor. Refuses
-/// `last-coordinator` (no other coordinator would be left) and `unknown-inheritor` (not a
-/// coordinator in this project, or `left` itself). `features` must be exactly the features
-/// `left` owns that are not final (`not-its-feature`, `feature-left-out`). Anything of
-/// `left`'s still `delivering`, claimed or handed is an internal error: the window was not
-/// settled.
+/// The checks of a removal, then its one `handover` row, `rest = 1`. Refuses `last-coordinator`
+/// (no other coordinator would be left) and `unknown-inheritor` (`heir` is no coordinator in
+/// this project, or `left` itself). Anything of `left`'s still `delivering`, claimed or handed
+/// is an internal error: the window was not settled.
 pub(crate) fn open(
     store: &Store,
     project_id: i64,
     left: i64,
-    features: &[(i64, i64)],
-    rest: i64,
+    heir: i64,
 ) -> Result<Heirs, LedgerError> {
     let gone = require_removable(store, project_id, left)?;
-    let heir = |id: i64| -> Result<(), LedgerError> {
-        let row = store.participant_row(id).ok();
-        match row {
-            Some(row)
-                if row.project_id == project_id
-                    && row.id != left
-                    && row.left_at.is_none()
-                    && row.seat().coordinates() =>
-            {
-                Ok(())
-            }
-            Some(row) if row.project_id == project_id => Err(cannot_inherit(&row.handle)),
-            _ => Err(cannot_inherit(&format!("participant {id}"))),
-        }
-    };
-    heir(rest)?;
-    let owned: Vec<i64> = store
-        .db
-        .prepare(
-            "SELECT t.id FROM feature f JOIN task t ON t.id = f.task_id
-             WHERE t.project_id = ?1 AND t.assignee_id = ?2 AND t.deleted_at IS NULL
-               AND t.state NOT IN ('accepted', 'cancelled') ORDER BY t.id",
-        )?
-        .query_map(params![project_id, left], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut map = BTreeMap::new();
-    for (feature, to) in features {
-        if !owned.contains(feature) || map.insert(*feature, *to).is_some() {
-            return Err(refused(
-                "not-its-feature",
-                format!("task {feature} is no feature @{} owns", gone.handle),
-            ));
-        }
-        heir(*to)?;
-    }
-    if let Some(missing) = owned.iter().find(|feature| !map.contains_key(*feature)) {
-        return Err(refused(
-            "feature-left-out",
-            format!("feature task {missing} has no inheritor"),
-        ));
+    match store.participant_row(heir).ok() {
+        Some(row)
+            if row.project_id == project_id
+                && row.id != left
+                && row.left_at.is_none()
+                && row.seat().coordinates() => {}
+        Some(row) if row.project_id == project_id => return Err(cannot_inherit(&row.handle)),
+        _ => return Err(cannot_inherit(&format!("participant {heir}"))),
     }
     let unsettled: bool = store
         .db
@@ -148,19 +77,15 @@ pub(crate) fn open(
             .query_row("SELECT COALESCE(MAX(id), 0) FROM message", [], |row| {
                 row.get(0)
             })?;
-    let heirs = Heirs {
+    store.db.execute(
+        "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, 1, ?3)",
+        params![left, heir, after_id],
+    )?;
+    Ok(Heirs {
         project_id,
         left: gone,
-        rest,
-        features: map,
-    };
-    for to in heirs.all() {
-        store.db.execute(
-            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
-            params![left, to, i64::from(to == rest), after_id],
-        )?;
-    }
-    Ok(heirs)
+        heir,
+    })
 }
 
 /// The checks of a removal before any inheritor is read: `left` is a coordinator still in
@@ -270,7 +195,7 @@ pub(crate) fn hand_questions(store: &mut Store, heirs: &Heirs) -> Result<Vec<Pas
         let Some(way) = way_of(store, &question, task.as_ref(), left)? else {
             continue;
         };
-        let to = heirs.of(store, task.as_ref())?;
+        let to = heirs.heir;
         if way == Way::Readdressed {
             let Some(asked) = store.message(question.id)? else {
                 continue;
@@ -507,8 +432,7 @@ fn forget_reminders(store: &mut Store, heirs: &Heirs, question: i64) -> Result<(
         )?
         .query_map(params![question, heirs.left.id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    // Its own reminders, whatever task they are about: one about another owner's feature is
-    // no copy of that feature's mail (`queue::withdraw` keeps those), and nobody else reads it.
+    // Its own reminders, whatever task they are about: nobody else reads them.
     let why = crate::model::removed_words(&heirs.left);
     for id in pending {
         let cancelled = store.db.execute(
@@ -606,7 +530,7 @@ pub(crate) fn retire(store: &mut Store, heirs: &Heirs) -> Result<(), LedgerError
     store.log(
         heirs.project_id,
         "coordinator.removed",
-        json!({ "participant": left.id, "handle": left.handle, "inheritors": heirs.all(), "rest": heirs.rest }),
+        json!({ "participant": left.id, "handle": left.handle, "inheritors": [heirs.heir], "rest": heirs.heir }),
     )?;
     Ok(())
 }

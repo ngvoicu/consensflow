@@ -124,6 +124,42 @@ fn task_id(ledger: &Ledger, project: i64, number: i64) -> i64 {
         .unwrap_or(-1)
 }
 
+/// A coordinator's task as 3.0.7 wrote one for a feature, its rows alone: `requester` asked it,
+/// `assignee` holds it, in `state`, titled by the first line of `brief`, with no message and no
+/// `feature` row (add one with [`make_feature`]). `cf feature open` wrote requester and assignee
+/// the same coordinator, `working`; the chief's `--lead` wrote the chief and a lead. Its number.
+#[allow(clippy::panic)]
+pub fn put_coordinator_task(
+    ledger: &Ledger,
+    project: i64,
+    requester: &str,
+    assignee: &str,
+    state: &str,
+    brief: &str,
+) -> i64 {
+    let number: i64 = ledger
+        .sqlite()
+        .query_row(
+            "SELECT COALESCE(MAX(number), 0) + 1 FROM task WHERE project_id = ?",
+            [project],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|error| panic!("the next number: {error}"));
+    let title = brief.lines().next().unwrap_or_default();
+    run(
+        ledger,
+        "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
+                           created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, r.id, a.id, ?7,
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           FROM participant r, participant a
+          WHERE r.project_id = ?1 AND r.handle = ?5 AND r.left_at IS NULL
+            AND a.project_id = ?1 AND a.handle = ?6 AND a.left_at IS NULL",
+        params![project, number, title, brief, requester, assignee, state],
+    );
+    number
+}
+
 /// Makes task `number` a feature, with its copy's row (named by nothing) where `with_copy`,
 /// as opening a feature does; the copy's id.
 #[allow(clippy::panic)]

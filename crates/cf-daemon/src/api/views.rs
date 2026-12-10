@@ -207,8 +207,6 @@ mod tests {
             aside: None,
             retry: None,
             added_by: None,
-            under: None,
-            feature: None,
         }
     }
 

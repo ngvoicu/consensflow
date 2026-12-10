@@ -1852,7 +1852,7 @@ tr[data-hue] .row-name { color: var(--seat); }
 .strip-question-head { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .strip-question-text { margin: 2px 0; }
 .strip-question-options { margin: 0; padding-left: 18px; color: var(--muted); }
-/* A lead's feature result, to open and mark read: marked as a result, not a note. */
+/* A lead's task's result, to open and mark read: marked as a result, not a note. */
 .strip-result { border-left: 3px solid var(--ok); }
 /* What only a chief has, off where there is none: why, under its name. */
 .chief-only-why { margin: 0 0 6px; }
@@ -1905,73 +1905,14 @@ tr[data-hue] .row-name { color: var(--seat); }
 .seat-empty .terminal-name { color: var(--muted); }
 .seat-empty .lamp { border-style: dashed; }
 
-/* The handover: a line for each feature and one for the rest, each with who takes it. */
+/* The handover: its open work in a line, with who takes it. */
 .handover-lines { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 .handover-lines > legend { padding: 0 0 6px; font-size: 12px; color: var(--muted); }
 .handover-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
 .handover-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; }
-.handover-line + .handover-line { border-top: 1px solid var(--line-soft); }
 .handover-said { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
 .handover-title { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .handover-takes { font: 11px/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .dialog-form label.handover-heir { display: flex; align-items: center; gap: 8px; }
 .handover-after { display: grid; gap: 6px; padding-left: 18px; line-height: 1.45; }
 #handover-dialog[data-hue]:not([data-hue=""]) h2 { color: var(--seat); }
-
-/* A feature's card: its kind and branch, a chip for each task under it in its state's colour,
-   and its two facts, what landed and what was checked, each with its commit. */
-.card[data-feature] { grid-template-areas: "number title" "number feature" "number route" "number status" "number result"; }
-.card-feature { grid-area: feature; display: grid; gap: 4px; padding: 3px 0 2px; min-width: 0; }
-.feature-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font: 10px/1.4 var(--mono); color: var(--muted); }
-.feature-kind { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--seat, var(--violet)); }
-.feature-branch { overflow-wrap: anywhere; }
-.feature-under { display: flex; flex-wrap: wrap; gap: 3px; }
-.under-chip { --state: var(--slate); --state-ink: var(--text); padding: 0 4px; border-radius: 3px; background: var(--state); color: var(--state-ink); font: 700 10px/1.5 var(--mono); }
-.under-chip:is([data-state="working"]) { --state: var(--violet); --state-ink: var(--ink); }
-.under-chip:is([data-state="waiting"]) { --state: var(--amber); --state-ink: var(--ink); }
-.under-chip:is([data-state="done"]) { --state: var(--ok); --state-ink: var(--ink); }
-.under-chip:is([data-state="accepted"]) { --state: var(--ok-dim); }
-.under-chip:is([data-state="failed"]) { --state: var(--danger); --state-ink: var(--ink); }
-.under-chip:is([data-state="cancelled"]) { opacity: .6; }
-.feature-facts { display: grid; gap: 1px; font: 11px/1.45 var(--mono); }
-.fact { --fact: var(--muted); display: inline-flex; align-items: baseline; gap: 6px; color: var(--fact); overflow-wrap: anywhere; }
-.fact::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--fact); box-sizing: border-box; transform: translateY(-1px); }
-.fact:is([data-state="landed"], [data-state="verified"]) { --fact: var(--ok); }
-.fact:is([data-state="landed"], [data-state="verified"])::before { background: var(--fact); }
-.fact:is([data-state="older"], [data-state="own"]) { --fact: var(--amber); }
-.fact[data-state="failed"] { --fact: var(--danger); }
-.fact[data-state="failed"]::before { background: var(--fact); }
-.card-under { color: var(--seat, var(--text)); font-weight: 600; }
-.card[data-owner] .card-under { color: var(--seat); }
-@container (max-width: 150px) {
-  .card[data-feature] { grid-template-areas: "number" "title" "feature" "route" "status" "result"; }
-  .card-feature { padding-left: 6px; padding-right: 6px; }
-}
-
-/* A feature in its drawer: its branch and folder, its landings and checks, the tasks under it. */
-.drawer-feature { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--strip); font-size: 12px; }
-.drawer-feature dt { font: 700 10px/1.8 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-.drawer-feature dd { margin: 0; min-width: 0; display: grid; gap: 4px; color: var(--text); }
-.feature-code { font: 12px var(--mono); color: var(--accent); overflow-wrap: anywhere; }
-.feature-records { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.feature-record { font: 11px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-.feature-record .feature-code { font-size: 11px; }
-.feature-result { font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: 10px; }
-.feature-record[data-state="verified"] .feature-result { color: var(--ok); }
-.feature-record[data-state="own"] .feature-result { color: var(--amber); }
-.feature-record[data-state="failed"] .feature-result { color: var(--danger); }
-.feature-words { display: block; margin-top: 1px; font: 12px/1.45 var(--ui); color: var(--text); }
-.feature-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.feature-task { --state: var(--slate); --state-ink: var(--text); width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 8px 0 0; border: 1px solid var(--line-soft); border-radius: 5px; background: var(--deep); text-align: left; cursor: pointer; overflow: hidden; }
-.feature-task:hover { border-color: var(--line); }
-.feature-task .card-number { grid-area: auto; align-self: stretch; padding: 3px 6px; }
-.feature-task[data-state="working"] { --state: var(--violet); --state-ink: var(--ink); }
-.feature-task[data-state="waiting"] { --state: var(--amber); --state-ink: var(--ink); }
-.feature-task[data-state="done"] { --state: var(--ok); --state-ink: var(--ink); }
-.feature-task[data-state="accepted"] { --state: var(--ok-dim); }
-.feature-task[data-state="failed"] { --state: var(--danger); --state-ink: var(--ink); }
-.feature-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.feature-task-state { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
-.drawer-owner-under { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 8px 1px 6px; font: 12px var(--ui); }
-.drawer-owner-under .card-number { grid-area: auto; padding: 0 5px; border-radius: 3px; background: var(--slate); color: var(--text); font-size: 10px; }
-.drawer-owner-under-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -89,8 +89,8 @@ pub use chosen_tier::undo_migration_0030;
 pub use compaction::undo_migration_0020;
 pub use copies::{
     before_0051, made_by_0051, made_by_0052, made_by_0053, make_feature, put_brought,
-    put_copy_session, put_held_landing, put_here, put_landed, put_landed_from, put_of, put_under,
-    switch_copies,
+    put_coordinator_task, put_copy_session, put_held_landing, put_here, put_landed,
+    put_landed_from, put_of, put_under, switch_copies,
 };
 pub use drawn_items::undo_migration_0032;
 pub use former_handles::undo_migration_0033;
@@ -114,16 +114,15 @@ pub use slots::{
 };
 pub use staff_rules::undo_migration_0026;
 
-/// Leads step 10a's removal for a test ([`crate::Ledger::retire_for_tests`]): `left` retires,
-/// `features` (feature task id, inheritor) and `rest` inherit. Each inheritor and its note.
+/// Leads step 10a's removal for a test ([`crate::Ledger::retire_for_tests`]): `left` retires and
+/// `to` inherits. The inheritor and its note.
 pub fn retire_for_tests(
     ledger: &mut crate::Ledger,
     project: i64,
     left: i64,
-    features: &[(i64, i64)],
-    rest: i64,
-) -> Result<Vec<(i64, i64)>, crate::LedgerError> {
-    ledger.retire_for_tests(project, left, features, rest)
+    to: i64,
+) -> Result<(i64, i64), crate::LedgerError> {
+    ledger.retire_for_tests(project, left, to)
 }
 
 /// What a test that writes a reminder itself expects of `question`'s wait: its holder and its

@@ -11,12 +11,11 @@ mod boots;
 mod busy;
 mod landings;
 mod sessions;
+mod shapes;
 
 use std::path::{Path, PathBuf};
 
-use cf_ledger::{
-    open_ledger, Ledger, NewChief, NewFeature, NewLead, NewMember, NewProject, NewTask, Options,
-};
+use cf_ledger::{open_ledger, Ledger, NewChief, NewLead, NewMember, NewProject, NewTask, Options};
 
 /// The leads' handles, as `add_lead` names them.
 pub const LEAD: &str = "lead-1";
@@ -162,20 +161,19 @@ impl World {
         )
     }
 
-    /// `owner` opens a feature of its own; its number.
+    /// A feature `owner` opened in 3.0.7, as its rows stand at the upgrade: `owner`'s own task
+    /// at work, and its `feature` row; its number.
     pub fn feature(&mut self, owner: &str) -> i64 {
-        self.ledger
-            .open_feature(
-                self.project,
-                &NewFeature {
-                    owner: owner.into(),
-                    requester: owner.into(),
-                    brief: "Resume".into(),
-                    ..NewFeature::default()
-                },
-            )
-            .expect("opened")
-            .number
+        let number = cf_ledger::testing::put_coordinator_task(
+            &self.ledger,
+            self.project,
+            owner,
+            owner,
+            "working",
+            "Resume",
+        );
+        cf_ledger::testing::make_feature(&self.ledger, self.project, number, false);
+        number
     }
 
     /// A feature of `owner`'s and its landing 3.0.7 held at the gate, with the proposal it

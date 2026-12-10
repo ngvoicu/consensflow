@@ -151,7 +151,7 @@ fn pause_task_inner(
         }
         if let Some(assignee) = task.assignee_id {
             let holder = store.participant_row(assignee)?;
-            if holder.seat().coordinates() && crate::features::is_feature(store, task.id)? {
+            if holder.seat() == cf_proto::seat::Seat::Lead {
                 let owner = holder.handle;
                 return Err(LedgerError::refused_with(
                     "own-work",

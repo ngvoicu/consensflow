@@ -25,14 +25,6 @@ fn a_lead(w: &mut World) -> String {
         .handle
 }
 
-/// `asked`, a lead's under a feature of its own: a lead's task that changes files must.
-fn asked_in(w: &mut World, from: &str, needs: &[i64], before: &[i64]) -> NewTask {
-    NewTask {
-        feature: w.feature_of(from),
-        ..asked(from, needs, before)
-    }
-}
-
 fn asked(from: &str, needs: &[i64], before: &[i64]) -> NewTask {
     let numbers = |list: &[i64]| {
         list.iter()
@@ -52,7 +44,7 @@ fn asked(from: &str, needs: &[i64], before: &[i64]) -> NewTask {
 
 /// A task `from` gives for a standard worker, open, needing `needs`.
 fn open_for(w: &mut World, from: &str, needs: &[i64]) -> i64 {
-    let task = asked_in(w, from, needs, &[]);
+    let task = asked(from, needs, &[]);
     w.ledger
         .create_task(w.project, &task)
         .expect("a task for the tier")
@@ -221,12 +213,12 @@ fn a_before_on_another_s_task_is_refused_when_a_task_is_added_and_when_one_is_ed
     let humans = open_for(&mut w, "human", &[]);
     let mine = open_for(&mut w, &lead, &[]);
     let before = counts(&mut w);
-    let task = asked_in(&mut w, &lead, &[], &[chiefs]);
+    let task = asked(&lead, &[], &[chiefs]);
     assert_eq!(
         refused(w.ledger.create_task(w.project, &task)),
         not_yours(chiefs, "chief", "chief")
     );
-    let task = asked_in(&mut w, &lead, &[], &[humans]);
+    let task = asked(&lead, &[], &[humans]);
     assert_eq!(
         refused(w.ledger.create_task(w.project, &task)),
         not_yours(humans, "human", "chief")
@@ -308,7 +300,6 @@ fn an_after_on_another_s_task_is_refused_and_its_decider_s_is_given() {
 fn a_plan_with_a_before_or_an_after_on_another_s_task_adds_nothing() {
     let mut w = world();
     let lead = a_lead(&mut w);
-    w.feature_of(&lead);
     let chiefs = at_work(&mut w, "chief");
     let open = open_for(&mut w, "chief", &[]);
     let section = |name: &str, task: NewTask| PlanTask {
@@ -320,11 +311,11 @@ fn a_plan_with_a_before_or_an_after_on_another_s_task_adds_nothing() {
     let before = counts(&mut w);
     let plans = [
         vec![
-            section("first", asked_in(&mut w, &lead, &[], &[])),
-            section("second", asked_in(&mut w, &lead, &[], &[open])),
+            section("first", asked(&lead, &[], &[])),
+            section("second", asked(&lead, &[], &[open])),
         ],
         vec![
-            section("first", asked_in(&mut w, &lead, &[], &[])),
+            section("first", asked(&lead, &[], &[])),
             section(
                 "second",
                 NewTask {
@@ -344,10 +335,10 @@ fn a_plan_with_a_before_or_an_after_on_another_s_task_adds_nothing() {
     }
     // Its sections may wait for the chief's task: that orders its own.
     let waits = [
-        section("first", asked_in(&mut w, &lead, &[open], &[])),
+        section("first", asked(&lead, &[open], &[])),
         PlanTask {
             needs: vec!["first".into()],
-            ..section("second", asked_in(&mut w, &lead, &[], &[]))
+            ..section("second", asked(&lead, &[], &[]))
         },
     ];
     let made = w

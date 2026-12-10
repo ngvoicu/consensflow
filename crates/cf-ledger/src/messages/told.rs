@@ -533,11 +533,9 @@ pub(crate) fn drop_queued_but_told(store: &mut Store, task_id: i64) -> Result<()
         &format!(
             "UPDATE message SET state = 'cancelled'
              WHERE task_id = ? AND state IN ('queued', 'gated') AND NOT ({told})
-               AND NOT {others}
                AND NOT (state = 'gated' AND kind = 'answer' AND reply_to IN (SELECT question_id FROM question_binding))
                AND NOT {other}",
             told = told("message"),
-            others = crate::queue::others_feature_mail_sql("message"),
             other = crate::waiting_questions::other_holding_sql("message")
         ),
         [task_id],

@@ -86,8 +86,7 @@ fn copy_rows_of_every_busy_mark_block_nothing() {
                 w.project,
                 lead,
                 &Handover {
-                    features: Vec::new(),
-                    rest: Some("chief".to_owned()),
+                    to: Some("chief".to_owned()),
                 },
             )
             .unwrap_or_else(|failed| panic!("{busy}: {failed}"));

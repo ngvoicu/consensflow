@@ -1,6 +1,6 @@
 //! A source test: ConsensFlow does nothing with git. It spawns no git, writes no row of the
-//! dormant copy and landing tables a 3.0.7 ledger still holds, and deletes nothing on disk in
-//! the name of a copy. The agents manage git themselves; every window opens in the project's
+//! dormant copy, landing and feature tables a 3.0.7 ledger still holds (nor a task's
+//! `feature_id`), and deletes nothing on disk in the name of a copy. The agents manage git themselves; every window opens in the project's
 //! folder.
 //!
 //! Read from the text of the product's sources: inline `#[cfg(test)] mod …` blocks, comment
@@ -29,8 +29,16 @@ const SPAWNING_GIT: [&str; 11] = [
     "\"rev-parse\"",
 ];
 
-/// (b) The tables of a copy and a landing: dormant, never written.
-const DORMANT: [&str; 3] = ["copy", "landing_attempt", "landing_proposal"];
+/// (b) The tables of a copy, a landing and a feature: dormant, never written.
+const DORMANT: [&str; 7] = [
+    "copy",
+    "landing_attempt",
+    "landing_proposal",
+    "feature",
+    "feature_landing",
+    "feature_check",
+    "feature_check_delivery",
+];
 
 /// (c) Where a deletion on disk is the product's own and no copy's, with why.
 const DELETES_ALLOWED: [(&str, &str); 1] = [(
@@ -39,9 +47,8 @@ const DELETES_ALLOWED: [(&str, &str); 1] = [(
      a day: no git copy",
 )];
 
-#[test]
-fn no_product_code_spawns_git() {
-    let root = root();
+/// Every product crate's sources, the end-to-end rig's aside, and the app's.
+fn product_roots(root: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for entry in fs::read_dir(root.join("crates")).expect("the crates") {
         let crate_dir = entry.expect("a crate").path();
@@ -49,7 +56,15 @@ fn no_product_code_spawns_git() {
             roots.push(crate_dir.join("src"));
         }
     }
+    roots.sort();
     roots.push(root.join("app/src-tauri/src"));
+    roots
+}
+
+#[test]
+fn no_product_code_spawns_git() {
+    let root = root();
+    let roots = product_roots(&root);
     let first_argument = Regex::new(r#"\(\s*"git"\s*[,)]"#).expect("a pattern");
     let mut found = Vec::new();
     let read = each_line(&roots, |name, number, line| {
@@ -63,34 +78,46 @@ fn no_product_code_spawns_git() {
     assert_eq!(found, Vec::<String>::new(), "the product spawns no git");
 }
 
+/// No product source writes a dormant row, moves a session's copy or a task's feature; the
+/// ledger's own sources replace no row.
 #[test]
 fn the_ledger_writes_no_copy_or_landing_row() {
     let root = root();
+    let ledger = root.join("crates/cf-ledger/src");
     let copy_id = Regex::new(r"(?i)\bcopy_id\s*=").expect("a pattern");
     let mut found = Vec::new();
     let mut read = 0;
-    for file in sources(&root.join("crates/cf-ledger/src")) {
-        let name = relative(&root, &file);
-        let text = product_text(&fs::read_to_string(&file).expect("a source"));
-        read += 1;
-        for (number, statement) in strings(&text) {
-            let words = words(&statement);
-            let table = written(&words);
-            let dormant = table
-                .as_deref()
-                .is_some_and(|table| DORMANT.contains(&table));
-            let session_moved =
-                table.as_deref() == Some("participant") && copy_id.is_match(&statement);
-            if dormant || session_moved || replacing(&words) {
-                found.push(format!("{name}:{number}: {statement}"));
+    let mut ledger_read = 0;
+    for dir in product_roots(&root) {
+        for file in sources(&dir) {
+            let name = relative(&root, &file);
+            let text = product_text(&fs::read_to_string(&file).expect("a source"));
+            read += 1;
+            let in_ledger = dir == ledger;
+            ledger_read += usize::from(in_ledger);
+            for (number, statement) in strings(&text) {
+                let words = words(&statement);
+                let tables = written(&words);
+                let writes = |table: &str| tables.iter().any(|written| written == table);
+                let dormant = tables.iter().any(|table| DORMANT.contains(&table.as_str()));
+                let session_moved = writes("participant") && copy_id.is_match(&statement);
+                let feature_moved = writes("task") && words.iter().any(|word| word == "FEATURE_ID");
+                if dormant || session_moved || feature_moved || (in_ledger && replacing(&words)) {
+                    found.push(format!("{name}:{number}: {statement}"));
+                }
             }
         }
     }
-    assert!(read > 50, "the ledger's sources were read: {read}");
+    assert!(read > 300, "the product's sources were read: {read}");
+    assert!(
+        ledger_read > 50,
+        "the ledger's sources were read: {ledger_read}"
+    );
     assert_eq!(
         found,
         Vec::<String>::new(),
-        "no row of a copy or a landing is written, no session's copy moved, no row replaced"
+        "no row of a copy, a landing or a feature is written, no session's copy or task's \
+         feature moved, no ledger row replaced"
     );
 }
 
@@ -133,6 +160,59 @@ fn a_test_module_and_a_comment_are_no_product() {
         .is_some_and(|line| line.contains("run_git")));
 }
 
+/// A brace in a string, a byte string, a raw string, a char, a line comment or a nested block
+/// comment of a test module neither ends it early nor keeps it open: the product after it is
+/// read, and the test code in it is not.
+#[test]
+fn a_test_module_ends_at_its_own_brace_whatever_its_text_holds() {
+    for inside in [
+        "let a = \"}\";",
+        "let a = \"{\";",
+        "let a = \"\\\"}\";",
+        "let a = b\"}\";",
+        "let a = r#\"} \"{ \"#;",
+        "let a = br\"}\";",
+        "let a = '}';",
+        "let a = '{';",
+        "let a = '\\'';",
+        "fn f<'a>(x: &'a str) -> &'a str { x }",
+        "// }",
+        "/* } /* { */ } */",
+    ] {
+        let text = format!(
+            "#[cfg(test)]\nmod tests {{\n    {inside}\n    fn b() {{ run_git(); }}\n}}\nfn c() {{ run_git(); }}\n"
+        );
+        let kept = product_text(&text);
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(lines.len(), 6, "{inside}: the lines keep their numbers");
+        assert!(
+            lines[..5].iter().all(|line| line.is_empty()),
+            "{inside}: the module is blanked: {lines:?}"
+        );
+        assert!(
+            lines[5].contains("run_git"),
+            "{inside}: the product after it is read: {lines:?}"
+        );
+    }
+}
+
+/// Every table a source string writes is told, not only its first: a batch of statements in
+/// one string writes each table it names.
+#[test]
+fn each_write_of_a_batch_is_told() {
+    assert_eq!(
+        written(&words(
+            "UPDATE task SET state = 'open' WHERE id = ?1; INSERT INTO feature (task_id) VALUES (?1);
+             DELETE FROM feature_check WHERE feature_id = ?1"
+        )),
+        ["task", "feature", "feature_check"].map(String::from).to_vec()
+    );
+    assert_eq!(
+        written(&words("SELECT * FROM feature")),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn a_statement_is_told_by_its_words_however_it_is_laid_out() {
     for (statement, table) in [
@@ -159,7 +239,11 @@ fn a_statement_is_told_by_its_words_however_it_is_laid_out() {
         ("SELECT * FROM copy", None),
         ("a copy is written once", None),
     ] {
-        assert_eq!(written(&words(statement)).as_deref(), table, "{statement}");
+        assert_eq!(
+            written(&words(statement)).first().map(String::as_str),
+            table,
+            "{statement}"
+        );
     }
     assert!(replacing(&words("INSERT OR REPLACE INTO t VALUES (1)")));
     assert!(replacing(&words("replace into t values (1)")));
@@ -220,25 +304,7 @@ fn product_text(text: &str) -> String {
                 || marked.starts_with("pub mod ")
                 || marked.starts_with("pub(crate) mod ");
             if module && !marked.ends_with(';') {
-                let mut depth = 0i64;
-                let mut opened = false;
-                let mut end = item;
-                while end < lines.len() {
-                    for c in lines[end].chars() {
-                        match c {
-                            '{' => {
-                                depth += 1;
-                                opened = true;
-                            }
-                            '}' => depth -= 1,
-                            _ => {}
-                        }
-                    }
-                    if opened && depth <= 0 {
-                        break;
-                    }
-                    end += 1;
-                }
+                let end = block_end(&lines, item);
                 let blanked = end.min(lines.len() - 1) + 1 - at;
                 kept.resize(kept.len() + blanked, "");
                 at = end + 1;
@@ -255,6 +321,118 @@ fn product_text(text: &str) -> String {
     let mut text = kept.join("\n");
     text.push('\n');
     text
+}
+
+/// The line on which the block that opens on line `from` or after closes: a brace in a string
+/// (plain, byte or raw), a char, a line comment or a block comment (nested) is no brace. A block
+/// never closed ends with the text.
+fn block_end(lines: &[&str], from: usize) -> usize {
+    let text = lines[from..].join("\n");
+    let bytes = text.as_bytes();
+    let line_at = |at: usize| {
+        from + bytes[..at.min(bytes.len())]
+            .iter()
+            .filter(|c| **c == b'\n')
+            .count()
+    };
+    let mut depth = 0i64;
+    let mut opened = false;
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        let after_word = at > 0 && word(bytes[at - 1]);
+        if rest.starts_with(b"//") {
+            at += rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
+        } else if rest.starts_with(b"/*") {
+            let mut nested = 0;
+            while at < bytes.len() {
+                if bytes[at..].starts_with(b"/*") {
+                    nested += 1;
+                    at += 2;
+                } else if bytes[at..].starts_with(b"*/") {
+                    nested -= 1;
+                    at += 2;
+                    if nested == 0 {
+                        break;
+                    }
+                } else {
+                    at += 1;
+                }
+            }
+        } else if let Some(end) = (!after_word).then(|| string_end(bytes, at)).flatten() {
+            at = end;
+        } else if rest[0] == b'\'' {
+            at = char_end(&text, at);
+        } else {
+            match rest[0] {
+                b'{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                b'}' => {
+                    depth -= 1;
+                    if opened && depth <= 0 {
+                        return line_at(at);
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+    lines.len() - 1
+}
+
+/// Where the string literal that starts at `at` ends (just past its closing quote): a plain
+/// `"…"`, a byte `b"…"`, a raw `r#"…"#` or a raw byte `br#"…"#`; none where no string starts.
+fn string_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let mut quote = at;
+    if bytes.get(quote) == Some(&b'b') {
+        quote += 1;
+    }
+    let raw = bytes.get(quote) == Some(&b'r');
+    if raw {
+        quote += 1;
+    }
+    let hashes = if raw {
+        bytes[quote..].iter().take_while(|c| **c == b'#').count()
+    } else {
+        0
+    };
+    quote += hashes;
+    if bytes.get(quote) != Some(&b'"') {
+        return None;
+    }
+    let mut end = quote + 1;
+    if raw {
+        let close: Vec<u8> = std::iter::once(b'"')
+            .chain(std::iter::repeat_n(b'#', hashes))
+            .collect();
+        while end < bytes.len() && !bytes[end..].starts_with(&close) {
+            end += 1;
+        }
+        return Some((end + close.len()).min(bytes.len()));
+    }
+    while end < bytes.len() && bytes[end] != b'"' {
+        end += if bytes[end] == b'\\' { 2 } else { 1 };
+    }
+    Some((end + 1).min(bytes.len()))
+}
+
+/// Past the char literal that starts at `at` (`'x'`, `'\''`, `'\u{7d}'`), or past the quote
+/// alone where it is a lifetime's (`'a`).
+fn char_end(text: &str, at: usize) -> usize {
+    let bytes = text.as_bytes();
+    if bytes.get(at + 1) == Some(&b'\\') {
+        return bytes[at + 3..]
+            .iter()
+            .position(|c| *c == b'\'')
+            .map_or(bytes.len(), |n| at + 3 + n + 1);
+    }
+    match text[at + 1..].chars().next() {
+        Some(c) if bytes.get(at + 1 + c.len_utf8()) == Some(&b'\'') => at + 2 + c.len_utf8(),
+        _ => at + 1,
+    }
 }
 
 /// The product's sources under a folder: not tests or their support.
@@ -294,21 +472,24 @@ fn words(statement: &str) -> Vec<String> {
         .collect()
 }
 
-/// The table the statement writes, lower-cased; none where it writes none.
-fn written(words: &[String]) -> Option<String> {
+/// Each table the statement writes, lower-cased, in the order it writes them: a batch of
+/// statements in one string writes each; none where it writes none.
+fn written(words: &[String]) -> Vec<String> {
     let word = |at: usize| words.get(at).map_or("", String::as_str);
-    (0..words.len()).find_map(|at| {
-        let table = match word(at) {
-            "INSERT" | "REPLACE" if word(at + 1) == "INTO" => at + 2,
-            "INSERT" if word(at + 1) == "OR" && word(at + 3) == "INTO" => at + 4,
-            "UPDATE" if word(at + 1) == "OR" => at + 3,
-            // A trigger's or an upsert's `UPDATE` names no table before its `SET`.
-            "UPDATE" if word(at + 2) == "SET" => at + 1,
-            "DELETE" if word(at + 1) == "FROM" => at + 2,
-            _ => return None,
-        };
-        words.get(table).map(|table| table.to_ascii_lowercase())
-    })
+    (0..words.len())
+        .filter_map(|at| {
+            let table = match word(at) {
+                "INSERT" | "REPLACE" if word(at + 1) == "INTO" => at + 2,
+                "INSERT" if word(at + 1) == "OR" && word(at + 3) == "INTO" => at + 4,
+                "UPDATE" if word(at + 1) == "OR" => at + 3,
+                // A trigger's or an upsert's `UPDATE` names no table before its `SET`.
+                "UPDATE" if word(at + 2) == "SET" => at + 1,
+                "DELETE" if word(at + 1) == "FROM" => at + 2,
+                _ => return None,
+            };
+            words.get(table).map(|table| table.to_ascii_lowercase())
+        })
+        .collect()
 }
 
 /// Whether the statement takes a row away to write one.

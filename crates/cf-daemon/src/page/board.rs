@@ -94,7 +94,7 @@ pub(super) async fn get(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
 
 /// `inbox.get`: as much as one frame carries, newest first, and how many there
 /// are; `unread` is what For you lists: the queued notes, and for the human the questions still
-/// to answer and a lead's feature results still queued.
+/// to answer.
 pub(super) async fn inbox(page: &Page, body: Body<'_>) -> Result<Fields, Said> {
     // `participant = 'human'`: only a field that was not sent is the human; a
     // handle is found by `===`, so only text names one.

@@ -138,8 +138,7 @@ fn a_hand_over_names_an_inherited_held_brief_by_number_only() {
             project,
             lead.id,
             Handover {
-                features: Default::default(),
-                rest: Some("chief".into()),
+                to: Some("chief".into()),
             },
         )
         .expect("removed");
@@ -519,8 +518,7 @@ fn removing_a_lead_cancels_its_queued_ask_note_and_passes_no_switch_on() {
             project,
             lead.id,
             Handover {
-                features: Default::default(),
-                rest: Some("chief".into()),
+                to: Some("chief".into()),
             },
         )
         .expect("removed");
