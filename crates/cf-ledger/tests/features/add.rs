@@ -4,20 +4,15 @@ use cf_ledger::NewTask;
 
 use crate::fixture::{refused, world, LEAD, OTHER};
 
+/// A lead adds a task for any role straight onto the board, as the chief does: no task needs a
+/// feature, and none is put under one unasked.
 #[test]
-fn a_leads_task_that_changes_files_goes_under_a_feature() {
+fn a_leads_task_that_changes_files_needs_no_feature() {
     let mut w = world();
-    for pool in ["worker", "integrator"] {
-        let (code, words) = refused(w.under(LEAD, pool, None));
-        assert_eq!(code, "needs-a-feature", "{pool}");
-        assert_eq!(
-            words,
-            "a task that changes files goes under a feature: add --feature T-9, or open one (cf feature open \"…\")"
-        );
-    }
-    // A role that changes nothing may be under none, and the chief's is as it was.
-    for pool in ["researcher", "reviewer", "tester"] {
-        w.under(LEAD, pool, None).expect(pool);
+    for pool in ["worker", "integrator", "researcher", "reviewer", "tester"] {
+        let added = w.under(LEAD, pool, None).expect(pool);
+        assert!(added.task.under.is_none(), "{pool}");
+        assert_eq!(added.task.pool.as_deref(), Some(pool));
     }
     let chiefs = w.under("chief", "worker", None).expect("the chief's");
     assert!(chiefs.task.under.is_none());

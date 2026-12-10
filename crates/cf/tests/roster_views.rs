@@ -49,8 +49,6 @@ fn printed(body: Value, args: &[&str]) -> (Option<i32>, String) {
 fn no_lead_cases() -> Vec<(String, Value, Vec<&'static str>)> {
     let mut own_hands = answer("chief /api/staff");
     own_hands["ownHands"] = json!(true);
-    let mut in_a_copy = answer("zeus /api/whoami");
-    in_a_copy["copy"] = json!({ "folder": "/copies/1-abcdef/app", "branch": "cf/T-2" });
     let mut cases = Vec::new();
     for (name, body) in [
         ("chief-staff", answer("chief /api/staff")),
@@ -58,7 +56,6 @@ fn no_lead_cases() -> Vec<(String, Value, Vec<&'static str>)> {
         ("own-hands-staff", own_hands),
         ("chief-whoami", answer("chief /api/whoami")),
         ("zeus-whoami", answer("zeus /api/whoami")),
-        ("copy-whoami", in_a_copy),
     ] {
         let command = if name.ends_with("staff") {
             "staff"
@@ -140,14 +137,13 @@ fn a_lead_s_whoami_says_what_it_leads_and_its_own_hands() {
     body["participant"] = json!({
         "handle": "lead-1", "role": "lead", "lead": { "scope": scope, "ownHands": true },
     });
+    // A copy an older daemon named is no part of what the window is told.
     body["copy"] = json!({ "folder": "/copies/1-abcdef/app", "branch": "cf/T-9" });
     let (code, out) = printed(body.clone(), &["whoami"]);
     assert_eq!(code, Some(0));
     assert_eq!(
         out,
-        format!(
-            "@lead-1 (lead) in project app; working in /copies/1-abcdef/app on branch cf/T-9, a copy of the project's folder /work/app\nYou lead: {scope}\nOwn hands: on\n"
-        )
+        format!("@lead-1 (lead) in project app\nYou lead: {scope}\nOwn hands: on\n")
     );
     let (_, out) = printed(body.clone(), &["whoami", "--json"]);
     let said: Value = serde_json::from_str(&out).expect("json");

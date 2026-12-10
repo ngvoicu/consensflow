@@ -134,26 +134,6 @@ find = "        if let Err(failed) = self.settle_stopped_removes().await {"
 replace = "        if let Err(failed) = Ok::<(), EngineError>(()) {"
 
 [[plant]]
-name = "leads remove: copy.remove takes a force"
-meant = "copy_remove_takes_no_force_and_a_refusal_writes_nothing"
-runs = ["page-copies"]
-[[plant.edit]]
-file = "crates/cf-daemon/src/page/copies.rs"
-find = '    if body.get("force").is_some() {'
-replace = '    if body.get("force").is_some_and(|_| false) {'
-
-[[plant]]
-name = "leads remove: copies.list wakes the dispatcher"
-meant = "copies_list_reads_the_ledger_a_page_at_a_time_and_wakes_nothing"
-runs = ["page-copies"]
-[[plant.edit]]
-file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::CopiesList
-                | Self::CopyLook
-                | Self::ChangesList'''
-replace = "                | Self::ChangesList"
-
-[[plant]]
 name = "leads remove: the search for links passes a link or a junction by"
 meant = "a_search_for_links_finds_them_at_any_depth_and_follows_none"
 runs = ["engine-kept"]

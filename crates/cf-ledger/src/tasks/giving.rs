@@ -4,7 +4,6 @@
 //! taken back to the board for another member of its tier.
 
 use cf_proto::ledger::{TaskCreated, TaskMoved, TaskPlaced, TaskReleased, TaskRetiered};
-use cf_proto::seat::Seat;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
@@ -461,7 +460,6 @@ pub(crate) fn create_task(
             (None, None) => None,
         };
         let under = under_which(store, project_id, &requester, request)?;
-        require_a_feature(store, project_id, &requester, request, under)?;
         if let Some(of) = request.of {
             require_of_has_copy(store, project_id, of)?;
         }
@@ -682,39 +680,6 @@ fn under_which(
         features::require_takes_work(store, &feature, requester)?;
     }
     Ok(followed.feature_id)
-}
-
-/// A lead's task for a role that changes files goes under a feature of its own: its work has
-/// to be brought somewhere, and a lead brings nothing into the project's branch but a feature.
-fn require_a_feature(
-    store: &Store,
-    project_id: i64,
-    requester: &ParticipantRow,
-    request: &NewTask,
-    under: Option<i64>,
-) -> Result<(), LedgerError> {
-    if requester.seat() != Seat::Lead || under.is_some() || request.handed {
-        return Ok(());
-    }
-    let role = match (request.after, &request.to) {
-        (Some(after), _) => {
-            let window = store.task_row(project_id, after)?.assignee_id;
-            match window {
-                Some(window) => roles::find(&store.participant_row(window)?.role),
-                None => None,
-            }
-        }
-        (None, Some(_)) => None,
-        (None, None) => request.pool.as_deref().and_then(roles::find),
-    };
-    if !role.is_some_and(|role| role.own_copy) {
-        return Ok(());
-    }
-    Err(LedgerError::refused_with(
-        "needs-a-feature",
-        "a task that changes files goes under a feature: add --feature T-9, or open one (cf feature open \"…\")",
-        409,
-    ))
 }
 
 /// The refusal of a `--before` that names a task which is not on the board: only

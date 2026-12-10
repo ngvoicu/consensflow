@@ -17,16 +17,9 @@ pub fn request_deadline_ms(operation: &str) -> Option<u64> {
         | "backup.add" | "backup.change" | "lead.add" | "chief.add" | "lead.switch" => {
             Some(crate::models::PAGE_MODEL_REQUEST_TIMEOUT_MS)
         }
-        "copy.remove" => Some(crate::copies::COPY_REMOVE_DEADLINE_MS),
-        "copy.look" => Some(crate::copies::COPY_READ_DEADLINE_MS),
-        "changes.list" | "changes.file" => Some(COPY_READ_DEADLINE_MS),
         _ => None,
     }
 }
-
-/// The app-to-daemon deadline of a read of git in one copy (leads step 24): a large copy's
-/// list or diff, past the bridge's own 30 s. A caller that gives up stops nothing.
-pub const COPY_READ_DEADLINE_MS: u64 = 120_000;
 
 /// One of the page's operations, in the order Node's page listed them, and
 /// after them the ones this build added. `ping`, which the daemon also answers,
@@ -150,14 +143,9 @@ pub enum PageOperation {
     LeadReopen,
     /// The person opens the chief's window again on its pane, where the project has a lead.
     ChiefReopen,
-    /// Why a project's features could have no branch and folder of their own, said before a
-    /// lead is made: read and never written.
-    CopiesBecause,
     /// The person adds a chief to a project its leads coordinate (leads step 23b): its harness,
     /// model and effort as a lead's, and its mode where given; its window opens with it.
     ChiefAdd,
-    /// The person sends a finished feature back to its owner with the defect (Send back).
-    FeatureReopen,
     /// The person answers a question put to them, in For you.
     QuestionAnswer,
     /// What removing a coordinator would hand over (leads step 10c): read and never written.
@@ -168,26 +156,12 @@ pub enum PageOperation {
     /// The person runs a lead on another harness, model or effort (leads step 11d): it starts
     /// afresh, keeping its participant, with one note of where its work is.
     LeadSwitch,
-    /// A project's kept copies, for Project settings (leads step 24a): read from the ledger, no
-    /// git, never written.
-    CopiesList,
-    /// What git says of one kept copy, and whether Remove would take it: read and never written.
-    CopyLook,
-    /// The person removes a kept copy: its folder goes, its branch stays.
-    CopyRemove,
-    /// The person names the project's build folders, freed in a cancelled task's copy.
-    ProjectBuildFolders,
-    /// A page of the files a task's or a feature's copy changed (leads step 24b): read and
-    /// never written.
-    ChangesList,
-    /// A part of one changed file's diff (leads step 24b): read and never written.
-    ChangesFile,
 }
 
 impl PageOperation {
     /// Every operation, in the order Node's page listed them, then those this
     /// build added, in the order it added them.
-    pub const ALL: [PageOperation; 74] = [
+    pub const ALL: [PageOperation; 66] = [
         Self::ProjectsList,
         Self::ProjectOpen,
         Self::ProjectResume,
@@ -249,19 +223,11 @@ impl PageOperation {
         Self::LeadChange,
         Self::LeadReopen,
         Self::ChiefReopen,
-        Self::CopiesBecause,
         Self::ChiefAdd,
-        Self::FeatureReopen,
         Self::QuestionAnswer,
         Self::CoordinatorLeaving,
         Self::CoordinatorRemove,
         Self::LeadSwitch,
-        Self::CopiesList,
-        Self::CopyLook,
-        Self::CopyRemove,
-        Self::ProjectBuildFolders,
-        Self::ChangesList,
-        Self::ChangesFile,
     ];
 
     /// The name the page, the app and the bridge say it by (`project.open`).
@@ -328,19 +294,11 @@ impl PageOperation {
             Self::LeadChange => "lead.change",
             Self::LeadReopen => "lead.reopen",
             Self::ChiefReopen => "chief.reopen",
-            Self::CopiesBecause => "copies.because",
             Self::ChiefAdd => "chief.add",
-            Self::FeatureReopen => "feature.reopen",
             Self::QuestionAnswer => "question.answer",
             Self::CoordinatorLeaving => "coordinator.leaving",
             Self::CoordinatorRemove => "coordinator.remove",
             Self::LeadSwitch => "lead.switch",
-            Self::CopiesList => "copies.list",
-            Self::CopyLook => "copy.look",
-            Self::CopyRemove => "copy.remove",
-            Self::ProjectBuildFolders => "project.build_folders",
-            Self::ChangesList => "changes.list",
-            Self::ChangesFile => "changes.file",
         }
     }
 
@@ -376,12 +334,7 @@ impl PageOperation {
                 | Self::ComputerUseGet
                 | Self::ComputerUseOpen
                 | Self::ModelsGet
-                | Self::CopiesBecause
                 | Self::CoordinatorLeaving
-                | Self::CopiesList
-                | Self::CopyLook
-                | Self::ChangesList
-                | Self::ChangesFile
         )
     }
 }
@@ -443,25 +396,6 @@ mod tests {
         assert_eq!(request_deadline_ms("board.get"), None);
     }
 
-    /// Changes read git in a copy: a large one is given two minutes, past the bridge's 30 s
-    /// (leads step 24, section 1).
-    #[test]
-    fn the_reads_of_a_copy_have_two_minutes() {
-        for operation in ["changes.list", "changes.file"] {
-            assert_eq!(request_deadline_ms(operation), Some(120_000), "{operation}");
-        }
-    }
-
-    #[test]
-    fn a_copys_removal_and_its_reads_have_the_time_git_takes() {
-        // Git's ten minutes for a change and a minute of reads; a read's thirty seconds, four
-        // times over.
-        assert_eq!(request_deadline_ms("copy.remove"), Some(660_000));
-        assert_eq!(request_deadline_ms("copy.look"), Some(120_000));
-        assert_eq!(request_deadline_ms("copies.list"), None);
-        assert_eq!(request_deadline_ms("project.build_folders"), None);
-    }
-
     #[test]
     fn the_operations_are_the_ones_the_app_forwards() {
         let source = include_str!("../../../app/src-tauri/src/commands.rs");
@@ -472,7 +406,7 @@ mod tests {
             .unwrap();
         let mut forwarded: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         let mut named: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
-        assert_eq!(named.len(), 74);
+        assert_eq!(named.len(), 66);
         forwarded.sort_unstable();
         named.sort_unstable();
         assert_eq!(named, forwarded);
@@ -528,7 +462,7 @@ mod tests {
             "message.approve",
             "message.decline",
         ];
-        const ADDED: [&str; 46] = [
+        const ADDED: [&str; 38] = [
             "wakeup.get",
             "wakeup.set",
             "project.specs",
@@ -562,19 +496,11 @@ mod tests {
             "lead.change",
             "lead.reopen",
             "chief.reopen",
-            "copies.because",
             "chief.add",
-            "feature.reopen",
             "question.answer",
             "coordinator.leaving",
             "coordinator.remove",
             "lead.switch",
-            "copies.list",
-            "copy.look",
-            "copy.remove",
-            "project.build_folders",
-            "changes.list",
-            "changes.file",
         ];
         let listed: Vec<&str> = PageOperation::ALL.map(PageOperation::as_str).to_vec();
         assert_eq!(listed[..RECORDED.len()], RECORDED);
@@ -609,12 +535,7 @@ mod tests {
                 "computer_use.get",
                 "computer_use.open",
                 "models.get",
-                "copies.because",
                 "coordinator.leaving",
-                "copies.list",
-                "copy.look",
-                "changes.list",
-                "changes.file",
             ]
         );
     }

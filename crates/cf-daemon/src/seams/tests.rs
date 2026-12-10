@@ -735,7 +735,12 @@ fn a_lead_is_given_its_own_text_with_its_scope_and_the_leads_beside_it_and_never
     assert_ne!(text, chief);
     assert!(chief.contains("@lead-1"), "{chief}");
     assert!(chief.contains("the billing service"), "{chief}");
-    assert!(chief.contains("feature check"), "{chief}");
+    assert!(
+        chief.contains("Give a lead work by telling it (`/bundle/bin/cf tell @lead-N \"…\"`)")
+            || cf_engine::roles::PATH_ONCE,
+        "{chief}"
+    );
+    assert!(!chief.contains("feature check"), "{chief}");
     assert!(!chief.contains("the docs"), "{chief}");
     // The chief is taught to reach its leads and their workers, never itself.
     for taught in ["ask @lead-N \"…\"", "tell @lead-N \"…\"", "ask T-31 \"…\""] {

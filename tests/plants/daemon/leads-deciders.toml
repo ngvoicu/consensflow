@@ -212,8 +212,8 @@ meant = "a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing"
 runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--test", "lead_deciders"]]
 [[plant.edit]]
 file = "crates/cf-daemon/src/api/routes/task.rs"
-find = "    let done = context.ledger.borrow_mut().record_feature_result_by(\n        caller.project.id,\n        task.task.number,\n        caller.participant.id,\n        words,\n        change.as_ref(),\n    )?;\n"
-replace = "    let _ = change;\n    let done = context.ledger.borrow_mut().record_result(\n        caller.project.id,\n        task.task.number,\n        words,\n    )?;\n"
+find = "    let done = context.ledger.borrow_mut().record_feature_result_by(\n        caller.project.id,\n        task.task.number,\n        caller.participant.id,\n        words,\n        None,\n    )?;\n"
+replace = "    let done = context.ledger.borrow_mut().record_result(\n        caller.project.id,\n        task.task.number,\n        words,\n    )?;\n"
 
 [[plant]]
 name = "leads deciders: a finish at a word is not checked in the write"
@@ -398,24 +398,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = "if feature_words || notes_waiting(store, assignee, task.id)? {"
 replace = "if (feature_words && false) || notes_waiting(store, assignee, task.id)? {"
-
-[[plant]]
-name = "leads step 21 review: gated checks visible to owner"
-meant = "the_list_shows_features_without_disclosing_a_gated_check"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tasks::tests::features::the_list_shows_features_without_disclosing_a_gated_check"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/features.rs"
-find = "m.state = 'gated') AND c.recorded_by_id != ?"
-replace = "m.state = 'gated' AND 0) AND c.recorded_by_id != ?"
-
-[[plant]]
-name = "leads step 21 review: sibling check notes leak"
-meant = "sibling_check_notes_follow_each_viewers_own_gate"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "api::routes::tasks::tests::features::sibling_check_notes_follow_each_viewers_own_gate"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/ledger/features.rs"
-find = "            } else if gated && (recipient != viewer.id || state == \"gated\") {\n"
-replace = "            } else if false && gated && (recipient != viewer.id || state == \"gated\") {\n"
 
 [[plant]]
 name = "leads step 21 review: migration forgets gated checks"

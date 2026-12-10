@@ -110,8 +110,8 @@ meant = "coordinator_leaving_reads_what_would_be_handed_over_and_wakes_nothing"
 runs = ["removal-page"]
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = "                | Self::CopiesBecause\n                | Self::CoordinatorLeaving\n"
-replace = "                | Self::CopiesBecause\n"
+find = "                | Self::ModelsGet\n                | Self::CoordinatorLeaving\n"
+replace = "                | Self::ModelsGet\n"
 
 [[plant]]
 name = "leads removal engine: a handover's unknown part is let through"

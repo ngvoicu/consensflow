@@ -1,10 +1,10 @@
 //! No chief on the page (leads step 23b, `[LEAD-36]`): New project opens a chief, one to three
 //! leads, or both, in one write, each lead's pick checked as `lead.add` checks one; `chief.add`
-//! adds a chief to a project its leads coordinate; the person sends a finished feature back
-//! (`feature.reopen`) and answers a question put to them (`question.answer`); and how the chief
+//! adds a chief to a project its leads coordinate; the person answers a question put to them
+//! (`question.answer`); and how the chief
 //! works is refused with no chief. A refusal makes nothing, launches nothing and wakes nothing.
 
-use cf_ledger::{NewFeature, NewMember, NewProject, NewQuestion, NewTask, QuestionTo};
+use cf_ledger::{NewMember, NewProject, NewQuestion, NewTask, QuestionTo};
 
 use super::members::{staffing, Staffing, LISTED_PICKS};
 use super::*;
@@ -433,136 +433,6 @@ async fn chief_add_checks_the_pick_and_adds_only_the_chief() {
         .await;
 }
 
-/// `feature.reopen`: a finished feature goes back to its owner, working, with the person's words
-/// as its one defect; a plain task and a task under a feature are no feature and nothing moves;
-/// words that are no text, blank or too long, and a closed project, are refused.
-#[tokio::test]
-async fn human_can_reopen_only_a_feature_and_the_owner_receives_the_defect() {
-    LocalSet::new()
-        .run_until(async {
-            let staffing = staffing();
-            let project = leads_project(&staffing, "app", false);
-            let lead = seat_id(&staffing, project, "lead-1");
-            let (feature, child) = {
-                let mut ledger = staffing.ledger();
-                let feature = ledger
-                    .open_feature(
-                        project,
-                        &NewFeature {
-                            owner: "lead-1".into(),
-                            requester: "lead-1".into(),
-                            brief: "The site".into(),
-                            no_copy_because: Some("no git here".into()),
-                            ..NewFeature::default()
-                        },
-                    )
-                    .unwrap()
-                    .number;
-                let child = ledger
-                    .create_task(
-                        project,
-                        &NewTask {
-                            from: "lead-1".into(),
-                            pool: Some("worker".into()),
-                            tier: Some("standard".into()),
-                            feature: Some(feature),
-                            body: "The header".into(),
-                            ..NewTask::default()
-                        },
-                    )
-                    .unwrap()
-                    .task
-                    .number;
-                ledger.cancel_task(project, child, "lead-1").unwrap();
-                ledger.record_result_by(project, feature, lead, "Built").unwrap();
-                (feature, child)
-            };
-            let (plain, _) = humans_task_at_work(&staffing, project);
-            staffing.ledger().record_result(project, plain, "Parsed").unwrap();
-
-            let thread = |number: i64| {
-                staffing
-                    .rig
-                    .kit
-                    .ledger
-                    .borrow()
-                    .task(project, number)
-                    .unwrap()
-                    .unwrap()
-            };
-            let messages = || staffing.rows("message");
-            // Not a feature: refused in the ledger's words, nothing moves.
-            let kicks = staffing.rig.kicks.get();
-            for number in [plain, child] {
-                let (state, count) = (thread(number).task.state, messages());
-                let refused = staffing
-                    .driven("feature.reopen", json!({ "project": project, "task": number, "words": "Again" }))
-                    .await;
-                assert_eq!(
-                    refused,
-                    json!({ "ok": false, "error": format!("T-{number} is no feature (cf task list shows them)") }),
-                );
-                assert_eq!(thread(number).task.state, state, "T-{number} unchanged");
-                assert_eq!(messages(), count, "T-{number}: no message");
-            }
-            for words in [json!(42), json!("   "), json!("x".repeat(1_000_001)), Value::Null] {
-                let refused = staffing
-                    .driven("feature.reopen", json!({ "project": project, "task": feature, "words": words }))
-                    .await;
-                assert_eq!(refused["ok"], false, "{refused}");
-            }
-            assert_eq!(staffing.rig.kicks.get(), kicks, "a refusal wakes nothing");
-            assert_eq!(thread(feature).task.state, "done");
-
-            let sent = staffing
-                .driven(
-                    "feature.reopen",
-                    json!({ "project": project, "task": feature, "words": "Defect: the footer" }),
-                )
-                .await;
-            assert_eq!(sent["ok"], true, "{sent}");
-            assert_eq!(staffing.rig.kicks.get(), kicks + 1, "woken once");
-            let now = thread(feature);
-            assert_eq!(sent["task"], serde_json::to_value(&now.task).unwrap());
-            assert_eq!((now.task.state.as_str(), now.task.assignee.as_deref()), ("working", Some("lead-1")));
-            let defects: Vec<i64> = staffing
-                .rig
-                .kit
-                .ledger
-                .borrow()
-                .inbox(lead, 100)
-                .unwrap()
-                .into_iter()
-                .filter(|m| m.body.contains("Defect: the footer"))
-                .map(|m| m.id)
-                .collect();
-            assert_eq!(defects.len(), 1, "the owner has the defect once");
-            let again = staffing
-                .driven("feature.reopen", json!({ "project": project, "task": feature, "words": "Again" }))
-                .await;
-            assert_eq!(again["ok"], false, "a working feature is not sent back: {again}");
-
-            // A closed project: refused.
-            {
-                let mut ledger = staffing.ledger();
-                if ledger.message(defects[0]).unwrap().unwrap().state == "queued" {
-                    ledger.begin_delivery(defects[0]).unwrap();
-                    ledger
-                        .confirm_delivery(defects[0], Some(&json!({ "item": "i-9" })))
-                        .unwrap();
-                }
-                ledger.record_result_by(project, feature, lead, "Fixed").unwrap();
-            }
-            staffing.ledger().set_project_state(project, "suspended").unwrap();
-            let closed = staffing
-                .driven("feature.reopen", json!({ "project": project, "task": feature, "words": "Again" }))
-                .await;
-            assert_eq!(closed, json!({ "ok": false, "error": "app is closed: resume it first" }));
-            assert_eq!(thread(feature).task.state, "done");
-        })
-        .await;
-}
-
 /// `question.answer`: the person answers a question put to them, read in For you, from the
 /// project named: `{ok: true}`, one queued answer to the asker on its binding. A question of
 /// another project, no question, someone else's, gated, answered, words that are no text or
@@ -754,77 +624,6 @@ async fn mode_writes_on_the_page_require_a_chief() {
                 )
                 .await;
             assert_eq!(set["ok"], true, "{set}");
-        })
-        .await;
-}
-
-/// Send back takes a feature that is done or failed, as any reopen does; an accepted one is
-/// refused in the ledger's words (an overseer's failed check reopens it, another operation).
-#[tokio::test]
-async fn send_back_takes_a_failed_feature_and_refuses_an_accepted_one() {
-    LocalSet::new()
-        .run_until(async {
-            let staffing = staffing();
-            let project = leads_project(&staffing, "app", false);
-            let lead = seat_id(&staffing, project, "lead-2");
-            let feature = |brief: &str, fails: bool| {
-                let mut ledger = staffing.ledger();
-                let number = ledger
-                    .open_feature(
-                        project,
-                        &NewFeature {
-                            owner: "lead-2".into(),
-                            requester: "lead-2".into(),
-                            brief: brief.into(),
-                            no_copy_because: Some("no git here".into()),
-                            ..NewFeature::default()
-                        },
-                    )
-                    .unwrap()
-                    .number;
-                if fails {
-                    ledger.fail_task(project, number, "it broke").unwrap();
-                } else {
-                    ledger
-                        .record_result_by(project, number, lead, "Built")
-                        .unwrap();
-                }
-                number
-            };
-            let (accepted, failed) = (feature("The api", false), feature("The cli", true));
-            staffing
-                .ledger()
-                .accept_task(project, accepted, "human")
-                .unwrap();
-            let state = |number: i64| {
-                staffing
-                    .rig
-                    .kit
-                    .ledger
-                    .borrow()
-                    .task(project, number)
-                    .unwrap()
-                    .unwrap()
-                    .task
-                    .state
-            };
-            assert_eq!(state(failed), "failed");
-            let refused = staffing
-                .driven(
-                    "feature.reopen",
-                    json!({ "project": project, "task": accepted, "words": "Again" }),
-                )
-                .await;
-            assert_eq!(refused["ok"], false, "{refused}");
-            assert_eq!(state(accepted), "accepted");
-            let sent = staffing
-                .driven(
-                    "feature.reopen",
-                    json!({ "project": project, "task": failed, "words": "Again" }),
-                )
-                .await;
-            assert_eq!(sent["ok"], true, "{sent}");
-            assert_eq!(sent["task"]["state"], "working");
         })
         .await;
 }

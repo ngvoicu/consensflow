@@ -33,25 +33,57 @@ fn lead(cf: &CfWord, others: &[(&str, &str)]) -> String {
     lead_instructions_holding(&staff(), &held(), cf, "the billing service", others).unwrap()
 }
 
+/// Under a lead the integrator is the chief's: it merges, checks and lands as its brief says.
 #[test]
-fn a_lead_can_use_an_integrator() {
+fn a_lead_uses_the_integrator_as_the_chief_does() {
     let text = lead(&CfWord::bare(), &[]);
-    assert!(text.contains("task add --integrate"), "{text}");
-    assert!(text.contains("integrator prepares and checks"), "{text}");
+    assert!(
+        text.contains("task add --integrate --tier <tier> \"…\"   accepted work for the integrator: merged, checked, landed"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The integrator lands accepted work"),
+        "{text}"
+    );
+    assert!(!text.contains("prepares and checks"), "{text}");
+    assert!(!text.contains("you land"), "{text}");
 }
 
+/// A lead is told of no feature, branch or copy of ConsensFlow's: every window opens in the
+/// project's folder, and git is the agents' own.
 #[test]
-fn a_lead_is_told_the_feature_workflow() {
-    let text = lead(&CfWord::bare(), &[]);
-    for command in [
-        "feature open",
-        "feature decide",
-        "--feature T-9",
-        "feature look",
-        "feature land",
-        "feature check",
-    ] {
-        assert!(text.contains(command), "{command}: {text}");
+fn a_lead_is_told_no_feature_workflow_and_that_consensflow_does_nothing_with_git() {
+    for own_hands in [false, true] {
+        for has_chief in [false, true] {
+            let text = lead_instructions_for(
+                &staff(),
+                &held(),
+                &CfWord::bare(),
+                "billing",
+                &[("lead-2", "mobile")],
+                own_hands,
+                has_chief,
+            )
+            .unwrap();
+            for gone in [
+                "feature open",
+                "feature decide",
+                "--feature",
+                "feature look",
+                "feature land",
+                "feature check",
+                "--of T-",
+                "--lead",
+                "handed feature",
+                "your copy",
+            ] {
+                assert!(!text.contains(gone), "{gone}: {text}");
+            }
+            assert!(
+                text.contains("in the project's folder and does nothing with git"),
+                "{text}"
+            );
+        }
     }
 }
 
@@ -126,7 +158,7 @@ fn a_lead_knows_its_mode_and_whether_there_is_a_chief() {
                 has_chief,
                 "{text}"
             );
-            assert!(text.contains("feature land"), "{text}");
+            assert!(text.contains("does nothing with git"), "{text}");
             if own_hands {
                 assert!(text.contains("worktree"), "{text}");
             }
@@ -164,18 +196,13 @@ fn the_lead_mode_goldens_cover_chief_and_siblings() {
 }
 
 #[test]
-fn member_task_goldens_cover_giver_and_copy_on_each_harness() {
+fn member_task_goldens_cover_the_giver_on_each_harness() {
     for harness in Harness::ALL {
         let cf = CfWord::new("cf", harness.shell(false));
         let baseline =
             role_instructions_on(&Env::default(), "worker", &[], &cf, None, false, true).unwrap();
-        for (name, giver, copy) in [
-            ("member-chief", None, false),
-            ("member-lead", Some("lead-1"), false),
-            ("member-copy", None, true),
-            ("member-lead-copy", Some("lead-1"), true),
-        ] {
-            let text = with_member_task(baseline.clone(), giver, copy);
+        for (name, giver) in [("member-chief", None), ("member-lead", Some("lead-1"))] {
+            let text = with_member_task(baseline.clone(), giver);
             assert_same_text(&text, &golden(name), name);
         }
     }
@@ -318,10 +345,7 @@ fn a_lead_on_each_harness_is_given_the_commands_of_its_harness_shell() {
                 text.contains(&format!("{} task done", cf.as_str())),
                 "{text}"
             );
-            assert!(
-                text.contains(&format!("{} feature land", cf.as_str())),
-                "{text}"
-            );
+            assert!(text.contains(&format!("{} history", cf.as_str())), "{text}");
         }
     }
 }
@@ -386,37 +410,34 @@ fn with_roles(roles: &[&str]) -> String {
 }
 
 #[test]
-fn a_lead_s_text_says_its_feature_and_asks_the_person_for_staff() {
+fn a_lead_s_text_says_where_it_works_and_asks_the_person_for_staff() {
     let every: Vec<&str> = cf_ledger::roles::ids().into_iter().collect();
     for roles in [every.as_slice(), &["worker"], &[]] {
         let text = with_roles(roles);
-        assert!(text.contains("handed feature"), "{text}");
-        assert!(text.contains("feature land"), "{text}");
+        assert!(text.contains("from the chief by message"), "{text}");
+        assert!(text.contains("does nothing with git"), "{text}");
         assert!(!text.contains("Where you write a spec"), "{text}");
         assert!(!text.contains("Switch the chief"), "{text}");
     }
     assert!(with_roles(&[]).contains("Ask the person for the members"));
 }
 
+/// The commands a lead is given are the chief's, whole: nothing puts a task under a feature.
 #[test]
-fn a_lead_instructs_feature_integrators_and_uses_complete_commands() {
+fn a_lead_gives_the_staff_the_chiefs_commands_whole() {
     let text = lead(&CfWord::bare(), &[]);
+    assert!(text.contains("task add --tier <tier> \"…\""), "{text}");
     assert!(
-        text.contains("integrator prepares and checks the feature's branch"),
+        text.contains("task add --integrate --tier <tier> \"…\""),
         "{text}"
     );
-    assert!(
-        text.contains("task add --tier <tier> --feature T-9"),
-        "{text}"
-    );
-    assert!(
-        text.contains("task add --integrate --tier <tier> --feature T-9"),
-        "{text}"
-    );
+    assert!(!text.contains("--feature T-9"), "{text}");
 }
 
+/// Every window, the lead's and the staff's, opens in the project's folder; where work needs a
+/// branch or a worktree, its brief says so and whoever does it does it.
 #[test]
-fn a_lead_knows_what_to_do_when_a_feature_has_no_branch() {
+fn a_lead_knows_every_window_opens_in_the_projects_folder() {
     for own_hands in [false, true] {
         let text = lead_instructions_for(
             &staff(),
@@ -428,8 +449,11 @@ fn a_lead_knows_what_to_do_when_a_feature_has_no_branch() {
             true,
         )
         .unwrap();
-        assert!(text.contains("no branch"), "{text}");
-        assert!(text.contains("skip"), "{text}");
-        assert!(text.contains("project's folder"), "{text}");
+        assert!(
+            text.contains("ConsensFlow opens every window, yours and the staff's, in the project's folder and does nothing with git: where work needs a branch, a worktree, a commit or a merge, its brief says so and whoever does the work does it."),
+            "{text}"
+        );
+        assert!(!text.contains("no branch"), "{text}");
+        assert!(!text.contains("skip look and land"), "{text}");
     }
 }

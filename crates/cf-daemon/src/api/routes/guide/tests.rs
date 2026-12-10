@@ -239,12 +239,21 @@ async fn a_lead_gets_its_own_guide_in_each_working_mode() {
             assert_eq!(status, 200, "{said}");
             let text = said["text"].as_str().unwrap();
             assert!(text.contains("the billing service"), "{text}");
-            assert!(text.contains("feature land"), "{text}");
-            assert!(text.contains("no branch"), "{text}");
-            assert!(text.contains("skip look and land"), "{text}");
+            assert!(
+                text.contains("in the project's folder and does nothing with git"),
+                "{text}"
+            );
+            for gone in [
+                "feature land",
+                "no branch",
+                "skip look and land",
+                "--feature",
+            ] {
+                assert!(!text.contains(gone), "{gone}: {text}");
+            }
             if !own_hands {
                 assert!(
-                    text.contains("integrator prepares and checks the feature's branch"),
+                    text.contains("The integrator lands accepted work"),
                     "{text}"
                 );
             }

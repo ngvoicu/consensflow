@@ -64,15 +64,6 @@ replace = """
                 under.filter(|_| false),"""
 
 [[plant]]
-name = "leads board: a lead's writer goes with no feature"
-meant = "a_leads_task_that_changes_files_goes_under_a_feature"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_leads_task_that_changes_files_goes_under_a_feature"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/tasks/giving.rs"
-find = "    if requester.seat() != Seat::Lead || under.is_some() || request.handed {"
-replace = "    if requester.seat() != Seat::Chief || under.is_some() || request.handed {"
-
-[[plant]]
 name = "leads board: --of with no copy is taken"
 meant = "of_a_task_with_no_copy_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "of_a_task_with_no_copy_is_refused"]]
@@ -292,24 +283,6 @@ find = "                if let Some(owner) = owner.filter(|owner| !told_ids.cont
 replace = "                if let Some(owner) = owner.filter(|owner| told_ids.contains(&owner.id)) {"
 
 [[plant]]
-name = "leads board: a flag with no value is no flag"
-meant = "a_placing_flag_with_no_value_is_refused_and_named"
-runs = [["cargo", "test", "--offline", "-p", "cf", "--lib", "a_placing_flag_with_no_value_is_refused_and_named"]]
-[[plant.edit]]
-file = "crates/cf/src/board/task.rs"
-find = "        if !words.given(flag) {"
-replace = "        if !words.given(flag) || words.value(flag)?.is_none() {"
-
-[[plant]]
-name = "leads board: a field that is no task number is dropped"
-meant = "a_placing_field_that_is_no_value_is_refused_and_makes_nothing"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_placing_field_that_is_no_value_is_refused_and_makes_nothing"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = ".is_some_and(|value| value.as_i64().is_none_or(|number| number < 1))"
-replace = ".is_some_and(|value| value.as_i64().is_some_and(|number| number < 1))"
-
-[[plant]]
 name = "leads board: failed reopened work takes the chief's result and notice"
 meant = "reopened_work_that_fails_leaves_the_chiefs_result_and_notice"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "reopened_work_that_fails_leaves_the_chiefs_result_and_notice"]]
@@ -362,3 +335,15 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-ledger/src/tasks/outage.rs"
 find = "    if crate::features::is_feature(store, task.id)? {"
 replace = "    if crate::features::is_feature(store, task.id)? && cause.is_empty() {"
+
+# No-git, NGW-10: a field that once placed a task under a feature, a lead or a copy is refused,
+# never dropped; a dropped `lead` would make a handed brief a task for the pool.
+
+[[plant]]
+name = "leads board: a lead field is dropped and the task goes to the pool"
+meant = "a_field_that_placed_a_task_is_refused_and_makes_nothing"
+runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_field_that_placed_a_task_is_refused_and_makes_nothing"]]
+[[plant.edit]]
+file = "crates/cf-daemon/src/api/routes/tasks.rs"
+find = 'const NO_LONGER_FIELDS: [&str; 5] = ["lead", "feature", "of", "openFeature", "here"];'
+replace = 'const NO_LONGER_FIELDS: [&str; 4] = ["feature", "of", "openFeature", "here"];'

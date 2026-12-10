@@ -70,8 +70,10 @@ async fn a_task_still_arriving_or_waiting_on_the_board_is_not_in_progress() {
     assert_eq!(scene.kicks.get(), 0, "a read wakes nothing");
 }
 
+/// A window whose session a 3.0.7 ledger gave a copy is told no copy: ConsensFlow does nothing
+/// with git, and every window works in the project's folder.
 #[tokio::test]
-async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
+async fn a_window_with_a_copy_from_before_is_told_no_copy() {
     let scene = scene();
     let (window, folder) = {
         let mut ledger = scene.context.ledger.borrow_mut();
@@ -134,14 +136,9 @@ async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
     let (status, said) = api(&scene, Method::GET, "/api/whoami", &token, "").await;
     assert_eq!(status, 200);
     assert_eq!(said["project"]["directory"], json!("/work/app"));
-    assert_eq!(
-        said["copy"],
-        json!({ "folder": folder, "branch": "cf/T-2" }),
-        "{said}"
-    );
-    // A window in the project's folder is told as before: no copy.
-    let (_, said) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
+    // ConsensFlow names no copy: the window is told its project's folder alone.
     assert!(said.get("copy").is_none(), "{said}");
+    assert!(!said.to_string().contains(&folder), "{said}");
 }
 
 /// A lead is told what it leads, whole, and whether it works with its own hands, under its

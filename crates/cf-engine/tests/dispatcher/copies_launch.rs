@@ -2252,7 +2252,7 @@ fn a_handed_features_first_delivery_names_its_folder_where_the_lead_changes_its_
 }
 
 #[test]
-fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
+fn a_leads_worker_is_told_who_gave_the_task_and_nothing_of_a_copy() {
     let world = world();
     let (lead, feature) = world.hand();
     world.pass();
@@ -2281,7 +2281,7 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         "{text}"
     );
     assert!(
-        text.contains("never push or merge unless the brief says"),
+        !text.contains("never push or merge unless the brief says"),
         "{text}"
     );
     world.context.host.exits_showing(Some(0), None, None);
@@ -2290,7 +2290,7 @@ fn a_leads_worker_is_told_who_gave_the_task_and_of_its_copy() {
         let text = prepared["instructions"].as_str().unwrap();
         assert!(text.contains(&format!("@{lead} gave this task")), "{text}");
         assert!(
-            text.contains("never push or merge unless the brief says"),
+            !text.contains("never push or merge unless the brief says"),
             "{text}"
         );
     };

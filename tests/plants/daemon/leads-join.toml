@@ -2,33 +2,6 @@
 # Each plant is a bug the test it names was written for.
 
 [[plant]]
-name = "leads join: a feature a coordinator opens is not asked whether it can have a copy"
-meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = "            no_copy_because,\n"
-replace = "            no_copy_because: no_copy_because.filter(|_| false),\n"
-
-[[plant]]
-name = "leads join: a handed feature is not asked whether it can have a copy"
-meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = "    if given.handed {\n"
-replace = "    if given.handed && given.from.is_empty() {\n"
-
-[[plant]]
-name = "leads join: a plan's handed feature is not asked whether it can have a copy"
-meant = "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_of_a_project_that_can_have_no_copy_says_why_however_it_is_made"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = "                    section.task.no_copy_because.clone_from(&because);\n"
-replace = "                    section.task.no_copy_because = None;\n"
-
-[[plant]]
 name = "leads join: every project is said to have copies"
 meant = "why_a_project_can_have_no_copy_is_what_git_says_of_its_folder"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "why_a_project_can_have_no_copy_is_what_git_says_of_its_folder"]]
@@ -109,20 +82,6 @@ replace = '''            let _ = copy_words(why);
 '''
 
 [[plant]]
-name = "leads join: a refused opening does not tell the board"
-meant = "a_feature_is_opened_by_the_engine_which_makes_its_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_is_opened_by_the_engine_which_makes_its_copy"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = '''    // A refusal too may have written: a feature that failed in its making is on the board.
-    (context.kick)();
-    let task = opened?;
-'''
-replace = '''    let task = opened?;
-    (context.kick)();
-'''
-
-[[plant]]
 name = "leads join: a feature's count takes in what the project did"
 meant = "a_features_result_counts_its_change_against_the_projects_branch"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_features_result_counts_its_change_against_the_projects_branch"]]
@@ -167,17 +126,6 @@ replace = '''        against: "main"
 '''
 
 [[plant]]
-name = "leads join: a feature's result is recorded with no count"
-meant = "a_features_result_says_what_git_counted_of_its_change"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_features_result_says_what_git_counted_of_its_change"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/task.rs"
-find = '''        change.as_ref(),
-'''
-replace = '''        change.as_ref().filter(|_| false),
-'''
-
-[[plant]]
 name = "leads join: a copy's lines are said of every delivery into it"
 meant = "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "the_first_delivery_into_a_copy_names_its_folder_branch_and_carried_files_and_no_later_one"]]
@@ -219,17 +167,6 @@ file = "crates/cf-engine/src/windows.rs"
 find = '''                    Some(copy) => Ok(naming_the_copy(&said, &copy)),
 '''
 replace = '''                    Some(_) => Ok(said),
-'''
-
-[[plant]]
-name = "leads join: an opening says nothing of what was carried"
-meant = "an_opened_feature_answers_with_what_was_carried_into_its_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "an_opened_feature_answers_with_what_was_carried_into_its_copy"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = '''        answer["carried"] = json!(carried);
-'''
-replace = '''        answer["carried"] = json!(carried.len());
 '''
 
 [[plant]]
@@ -370,40 +307,6 @@ find = '''        let kept = |ender| self.processes.keep(ender);
         match capture'''
 replace = '''        let kept = drop;
         match capture'''
-
-[[plant]]
-name = "leads join: cf feature open writes the rows itself"
-meant = "a_feature_is_opened_by_the_engine_which_makes_its_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "a_feature_is_opened_by_the_engine_which_makes_its_copy"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = '''    let opened = (context.opening)(
-        caller.project.id,
-        cf_ledger::NewFeature {
-            owner: handle.clone(),
-            requester: handle,
-            title: text("title"),
-            brief: text("body").unwrap_or_default(),
-            no_copy_because,
-        },
-    )
-    .await;
-'''
-replace = '''    let opened = context
-        .ledger
-        .borrow_mut()
-        .open_feature(
-            caller.project.id,
-            &cf_ledger::NewFeature {
-                owner: handle.clone(),
-                requester: handle,
-                title: text("title"),
-                brief: text("body").unwrap_or_default(),
-                no_copy_because,
-            },
-        )
-        .map_err(Failure::from);
-'''
 
 [[plant]]
 name = "leads join: a named task is not shown waiting for its feature's copy"

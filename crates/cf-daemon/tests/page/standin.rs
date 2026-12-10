@@ -299,10 +299,6 @@ impl Engine for Standin {
         unreachable!("A lead's switch is not part of the recorded page traces")
     }
 
-    fn copies_because(&self, _: i64) -> Work<'_, Result<Option<String>, EngineError>> {
-        unreachable!("Making a lead is not part of the recorded page traces")
-    }
-
     fn remove_coordinator(
         &self,
         _: i64,
@@ -539,43 +535,6 @@ impl Engine for Standin {
             "no recording finishes T-{number} of project {project}"
         ));
         Box::pin(async move { Err(refusal) })
-    }
-
-    fn copy_look(
-        &self,
-        _: i64,
-        _: i64,
-    ) -> Work<'_, Result<cf_proto::copies::CopyLook, EngineError>> {
-        unreachable!("A kept copy is not part of the recorded page traces")
-    }
-
-    fn copy_remove(
-        &self,
-        _: i64,
-        _: i64,
-    ) -> Work<'_, Result<cf_proto::copies::CopyRemoved, EngineError>> {
-        unreachable!("A kept copy is not part of the recorded page traces")
-    }
-
-    fn changes_list(
-        &self,
-        _: i64,
-        _: i64,
-        _: Option<String>,
-        _: bool,
-    ) -> Work<'_, Result<cf_proto::changes::ChangesPage, EngineError>> {
-        unreachable!("Changes are not part of the recorded page traces")
-    }
-
-    fn changes_file(
-        &self,
-        _: i64,
-        _: i64,
-        _: String,
-        _: u64,
-        _: bool,
-    ) -> Work<'_, Result<cf_proto::changes::ChangePart, EngineError>> {
-        unreachable!("Changes are not part of the recorded page traces")
     }
 }
 

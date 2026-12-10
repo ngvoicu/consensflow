@@ -123,24 +123,6 @@ find = "        if now.as_deref() != Some(b.as_str()) || at != h || source_at_me
 replace = "        if now.as_deref() != Some(b.as_str()) || source_at_merge != candidate {"
 
 [[plant]]
-name = "leads accept: the bulk accept with a copy among them is one write"
-meant = "several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "several_accepts_with_a_copy_among_them_go_one_by_one_in_the_order_named"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/tasks.rs"
-find = "        if brings {\n            return accept_each(context, caller, &numbers, words).await;\n        }"
-replace = "        let _ = brings;"
-
-[[plant]]
-name = "leads accept: cf task accept of a task with a copy skips the bring-in"
-meant = "an_accept_of_a_task_with_a_copy_goes_to_the_engines_bring_in_and_says_what_was_brought"
-runs = [["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "an_accept_of_a_task_with_a_copy_goes_to_the_engines_bring_in_and_says_what_was_brought"]]
-[[plant.edit]]
-file = "crates/cf-daemon/src/api/routes/task.rs"
-find = "                .needs_bring_in(caller.project.id, task.task.number)? =>"
-replace = "                .needs_bring_in(caller.project.id, task.task.number)? && false =>"
-
-[[plant]]
 name = "leads accept: a feature target need not be its registered worktree"
 meant = "rv_feature_moved_and_local_clone_at_old_path_is_refused"
 runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "rv_feature_moved_and_local_clone_at_old_path_is_refused"]]

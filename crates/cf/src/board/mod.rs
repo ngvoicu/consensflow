@@ -8,7 +8,6 @@
 
 mod brief;
 mod cut;
-mod feature;
 mod lines;
 mod task;
 mod transcript;
@@ -281,7 +280,6 @@ fn command(
     match verb {
         "help" | "--help" | "-h" => Ok(Said::usage(usage().to_string())),
         "task" => task::command(rest, given, board, input),
-        "feature" => feature::command(rest, given, board, input),
         "inbox" => inbox(rest, board),
         "note" => note(rest, given, board, input),
         "ask" => ask(rest, given, board, input),
@@ -999,19 +997,8 @@ fn whoami(rest: &[String], board: &Board) -> Result<Said, Failure> {
         }
         None => return Err(answer.lacks("task").into()),
     };
-    // A window in a copy is told the copy beside the project's folder; one in the project's
-    // folder reads as before.
-    let copy = match me.get("copy") {
-        Some(copy) => format!(
-            "; working in {} on branch {}, a copy of the project's folder {}",
-            js::text(copy.get("folder")),
-            js::text(copy.get("branch")),
-            js::text(me.get("project").and_then(|it| it.get("directory"))),
-        ),
-        None => String::new(),
-    };
     let mut text = format!(
-        "@{} ({}) in project {}{task}{copy}",
+        "@{} ({}) in project {}{task}",
         js::text(participant.and_then(|it| it.get("handle"))),
         js::text(participant.and_then(|it| it.get("role"))),
         js::text(me.get("project").and_then(|it| it.get("name"))),

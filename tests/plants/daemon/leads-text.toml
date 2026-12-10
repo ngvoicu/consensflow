@@ -21,8 +21,8 @@ replace = "if !participant.seat().coordinates() {"
 
 [[plant]]
 name = "leads text: a lead cannot use the integrator"
-meant = "a_lead_can_use_an_integrator"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "a_lead_can_use_an_integrator"]]
+meant = "a_lead_uses_the_integrator_as_the_chief_does"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "a_lead_uses_the_integrator_as_the_chief_does"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
 find = "const NOT_A_LEADS: [&str; 0] = [];"
@@ -239,30 +239,12 @@ replace = '            let hands = if participant.seat().is_chief() && false {'
 
 [[plant]]
 name = "leads text: the member loses its lead giver"
-meant = "member_task_goldens_cover_giver_and_copy_on_each_harness"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "member_task_goldens_cover_giver_and_copy_on_each_harness"]]
+meant = "member_task_goldens_cover_the_giver_on_each_harness"
+runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "member_task_goldens_cover_the_giver_on_each_harness"]]
 [[plant.edit]]
 file = "crates/cf-engine/src/roles.rs"
 find = "    if let Some(lead) = lead {"
 replace = "    if let Some(lead) = lead.filter(|_| false) {"
-
-[[plant]]
-name = "leads text: the copy sentence is missing"
-meant = "member_task_goldens_cover_giver_and_copy_on_each_harness"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "text", "member_task_goldens_cover_giver_and_copy_on_each_harness"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/roles.rs"
-find = "    if has_copy {"
-replace = "    if has_copy && false {"
-
-[[plant]]
-name = "leads text: the feature copy is treated as an integrator's own"
-meant = "a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_leads_integrator_in_the_feature_copy_is_not_told_it_is_the_tasks_copy"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/specs.rs"
-find = "            let own_copy = task.as_ref().is_some_and(|task| task.task.copy.is_some());"
-replace = "            let own_copy = participant.copy.is_some();"
 
 [[plant]]
 name = "leads text: the ledger sends a lead to the chiefs terminal"
@@ -291,20 +273,3 @@ file = "crates/cf-engine/src/role_news.rs"
 find = "leads.push((p.handle.clone(), lead.scope.clone(), hands));"
 replace = "leads.push((p.handle.clone(), lead.scope.chars().take(300).collect(), hands));"
 
-[[plant]]
-name = "leads text: feature integrator receives no feature instruction"
-meant = "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "under_a_feature_a_writer_starts_from_the_features_branch_and_the_rest_work_in_its_folder"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/specs.rs"
-find = '            if participant.role == "integrator"'
-replace = '            if participant.role == "integrator" && false'
-
-[[plant]]
-name = "leads text: feature integrator assigned a copy is told to use the feature worktree"
-meant = "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "a_feature_integrator_assigned_a_workers_copy_prepares_that_copy"]]
-[[plant.edit]]
-file = "crates/cf-engine/src/specs.rs"
-find = "crate::roles::with_feature_integrator(instructions, own_copy)"
-replace = "crate::roles::with_feature_integrator(instructions, false)"

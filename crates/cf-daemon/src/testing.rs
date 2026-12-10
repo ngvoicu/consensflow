@@ -135,22 +135,6 @@ pub struct Scene {
     /// Where the scene's engine says the project's specs are kept for its chief: none, where
     /// it has them off.
     pub specs_folder: Rc<RefCell<Option<String>>>,
-    /// Why the scene's engine says a feature can have no copy: none, where it can.
-    pub no_copy_because: Rc<RefCell<Option<String>>>,
-    /// What the scene's engine carries into a feature it opens: where a test gives paths, the
-    /// copy is named and made with them.
-    pub carries: Rc<RefCell<Vec<String>>>,
-    /// What the scene's engine counts of any feature's change: none, until a test says.
-    pub change: Rc<RefCell<Option<cf_ledger::FeatureChange>>>,
-    /// The features the scene's engine was asked to open, and the refusal it answers with
-    /// where a test gives one.
-    pub openings: Rc<RefCell<Vec<cf_ledger::NewFeature>>>,
-    /// Each accept the API asked of the engine, as the task's number and who accepts; the
-    /// scene's engine brings the copy in as the ledger's own two writes, at the head
-    /// `brought-head`, or refuses with the refusal it is given.
-    pub accepts: Rc<RefCell<Vec<(i64, String)>>>,
-    pub accept_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
-    pub opening_refusal: Rc<RefCell<Option<cf_base::refusal::Refusal>>>,
     /// The complete ordinary specs section the scene's engine supplies.
     pub ordinary_specs: Rc<RefCell<Option<String>>>,
     /// The chief's window's token.
@@ -541,13 +525,6 @@ pub fn scene() -> Scene {
         changes,
         finishings,
         specs_folder,
-        no_copy_because,
-        openings,
-        accepts,
-        accept_refusal,
-        change,
-        carries,
-        opening_refusal,
         ordinary_specs,
         project,
         chief,

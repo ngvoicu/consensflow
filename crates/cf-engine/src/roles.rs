@@ -273,7 +273,7 @@ pub fn lead_instructions_for(
         relation.push_str(chief::lead_part("facts")?);
     }
     let relation = relation.replace("{{cf}}", word);
-    let feature = chief::lead_part("feature")?.replace("{{cf}}", word);
+    let folder = chief::lead_part("folder")?.replace("{{cf}}", word);
     // The rest goes in by one pass over the template: a model's name, a scope or a path may
     // say anything, and nothing in it is read as a slot.
     member::fill(&template, |slot| match slot {
@@ -284,7 +284,7 @@ pub fn lead_instructions_for(
         "others" => Ok(&others),
         "others_line" => Ok(&others_line),
         "relation" => Ok(&relation),
-        "feature" => Ok(&feature),
+        "folder" => Ok(&folder),
         _ => Err(RoleError::MissingChiefPart(format!("lead: {slot}"))),
     })
 }
@@ -329,59 +329,24 @@ pub fn with_chief_leads(
 }
 
 /// A task-specific addition to a member's role, absent for an ordinary task.
-pub fn with_member_task(mut text: String, lead: Option<&str>, has_copy: bool) -> String {
+pub fn with_member_task(mut text: String, lead: Option<&str>) -> String {
     if let Some(lead) = lead {
         text.push_str(&format!(
             "\n@{lead} gave this task; ‘the chief’ in your instructions means @{lead} for this task.\n"
         ));
     }
-    if has_copy {
-        text.push_str("\nWork in your copy's folder on its branch, commit there, and never push or merge unless the brief says.\n");
-    }
     text
-}
-
-/// A feature integrator prepares its owner's branch; the owner lands it.
-pub fn with_feature_integrator(mut text: String, own_copy: bool) -> Result<String, RoleError> {
-    text.push('\n');
-    let part = if own_copy {
-        "feature_integrator_copy"
-    } else {
-        "feature_integrator"
-    };
-    text.push_str(chief::lead_part(part)?);
-    text.push('\n');
-    Ok(text)
 }
 
 /// What a lead's text says of the roles `held` under "Choose the role, not the member", with its
 /// `{{cf}}` still in it: the chief's without the architect's words on the chief's specs,
 /// and asking the person for a member where nobody holds a role.
 fn lead_commands(held: &[&str]) -> Result<String, RoleError> {
-    let mut commands = skill::role_commands_without(held, &NOT_A_LEADS)?;
-    for role in ["worker", "frontend", "architect", "integrator"] {
-        if held.contains(&role) {
-            let command = chief::role_part(role, "command")
-                .ok_or_else(|| RoleError::MissingChiefPart(format!("{role}: command")))?;
-            let replacement = command.replacen("--tier <tier>", "--tier <tier> --feature T-9", 1);
-            let replacement = if role == "integrator" {
-                replacement.replace("merged, checked, landed", "prepared and checked; you land")
-            } else {
-                replacement
-            };
-            commands = commands.replacen(command, &replacement, 1);
-        }
-    }
-    Ok(commands)
+    skill::role_commands_without(held, &NOT_A_LEADS)
 }
 
 fn lead_work(held: &[&str]) -> Result<String, RoleError> {
-    let mut work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
-    if held.contains(&"integrator") {
-        let original = chief::role_part("integrator", "work")
-            .ok_or_else(|| RoleError::MissingChiefPart("integrator: work".to_owned()))?;
-        work = work.replacen(original, chief::lead_part("integrator_work")?, 1);
-    }
+    let work = skill::role_work_without(held, &NOT_A_LEADS, chief::lead_part("unheld")?)?;
     if !held.contains(&"architect") {
         return Ok(work);
     }
