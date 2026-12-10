@@ -45,11 +45,6 @@ import { coordinates, holdsMemberSeat, isChief, isLead } from './seat.js'
 const ACTIVE = ['working', 'waiting', 'queued', 'paused', 'open']
 /** What the chief (or the human) may stop: a task on the board or in a window. */
 const PAUSABLE = ['open', 'queued', 'working', 'waiting']
-/**
- * A feature the person may send back to its owner (`feature.reopen`): done or failed, as any
- * reopen takes one. An accepted feature goes back by an overseer's failed check, not from here.
- */
-const SENDABLE = ['done', 'failed']
 /** What the human may give back to the board for another member of its tier. */
 const REASSIGNABLE = ['queued', 'working', 'waiting', 'paused']
 /** The states in which the human may take what a worker said last as the task's result. */
@@ -710,11 +705,9 @@ function sessionsNote(lane, board) {
 /** "T-3, T-4": task numbers in a sentence. */
 const taskNumbers = (numbers) => numbers.map((number) => `T-${number}`).join(', ')
 
-/** What a task waits for before a window is given it: the tasks it needs, and the copy of
- * the handed feature it is under while that is not made. Each ends with its " · ". */
+/** What a task waits for before a window is given it: the tasks it needs, ending with " · ". */
 const waits = (task) =>
-  (task.blockedBy.length === 0 ? '' : `blocked by ${taskNumbers(task.blockedBy)} · `) +
-  (task.awaitsCopy ? `waits for T-${task.awaitsCopy}'s copy · ` : '')
+  task.blockedBy.length === 0 ? '' : `blocked by ${taskNumbers(task.blockedBy)} · `
 
 /**
  * Where a task is going or came from, on its card; what it waits for first. A task held until
@@ -1355,17 +1348,6 @@ export class BoardView {
     item.append(line)
     const actions = element('div', 'strip-actions')
     if (gated && acts(board)) actions.append(...this.#gateActions(message))
-    // A landing held at the gate: what it would land, read before it is approved.
-    if (gated && message.kind === 'note' && message.reason === 'landing' && message.taskNumber) {
-      actions.append(
-        button(
-          'Changes',
-          'quiet-button',
-          () => this.#actions.onChanges(message.taskNumber),
-          `Changes: what T-${message.taskNumber} would land`,
-        ),
-      )
-    }
     if (message.taskNumber) {
       actions.append(
         button('Open task', 'quiet-button', () => this.#actions.onOpenTask(message.taskNumber)),
@@ -1450,7 +1432,7 @@ export class BoardView {
 
   /**
    * What the human may do with a message that waits for approval: pass it on,
-   * or decline a task, an answer, or a landing (its sender is told). The human writes to
+   * or decline a task or an answer (its sender is told). The human writes to
    * no agent from here: a result or a question goes on to the chief, who
    * decides and answers in its terminal.
    */
@@ -1463,11 +1445,7 @@ export class BoardView {
         `Approve m-${message.id} for ${who(message.recipient)}`,
       ),
     ]
-    if (
-      message.kind === 'task' ||
-      message.kind === 'answer' ||
-      (message.kind === 'note' && message.reason === 'landing')
-    ) {
+    if (message.kind === 'task' || message.kind === 'answer') {
       actions.push(
         button(
           'Decline',
@@ -2084,11 +2062,6 @@ export class TaskDrawer {
   /** Whether the task's assignee coordinates: the chief's or a lead's own work. */
   #coordinated = false
   /**
-   * Send back opened on a feature, with what was typed into it: `{ projectId, number, words }`,
-   * kept across the drawer's redraws while the board refreshes; null where none is open.
-   */
-  #sendBackOpen = null
-  /**
    * What the task is, how it stands and what the human may do with it, at the drawer's
    * top however long its story: acting on a task never takes reading down it.
    */
@@ -2183,19 +2156,7 @@ export class TaskDrawer {
       top.push(featureFacts(task, underIt, (number) => this.#actions.onOpenTask(number), now))
     }
     const actions = element('div', 'drawer-actions')
-    // What it changed, or what a feature would land: read only, so a closed project's task has it too.
-    const changes = this.#changes(task)
-    if (changes !== null) actions.append(changes)
     if (!closed) actions.append(...this.#taskActions(task, wait))
-    // The person's Send back is `feature.reopen`, step 23b's (`lead-steps.js`).
-    const sendable =
-      LATER.featureReopen &&
-      !closed &&
-      task.feature &&
-      !task.deletedAt &&
-      SENDABLE.includes(task.state)
-    if (sendable) actions.append(this.#sendBack(task, owner))
-    else if (this.#sendingBack(task)) this.#sendBackOpen = null
     if (actions.childElementCount > 0) top.push(actions)
     const sections = [this.#story(task, same, now)]
     // What its window wrote is read only when asked for, folded until then.
@@ -2218,81 +2179,6 @@ export class TaskDrawer {
       this.#body.scrollTop = 0
     }
     if (same && changed && this.#fold?.open) this.#actions.onTranscript(task)
-  }
-
-  /**
-   * The person sends a feature back to its owner (design section 4: from the page, the person
-   * sends one back), with what is wrong in their words: `feature.reopen`. A press opens the
-   * words in place; the feature's owner reads them as the reopen's message.
-   */
-  #sendBack(task, owner) {
-    const to = owner?.name ?? 'its owner'
-    const wrap = element('div', 'send-back')
-    const open = button('Send back…', 'quiet-button', () => {
-      wrap.dataset.open = 'true'
-      this.#sendBackOpen = { projectId: task.projectId, number: task.number, words: words.value }
-      words.focus()
-    })
-    open.title = `Send T-${task.number} back to ${to} with what is wrong: it is at work again`
-    const form = element('div', 'send-back-form')
-    const words = element('textarea', 'send-back-words')
-    words.rows = 3
-    words.setAttribute('aria-label', `What is wrong with T-${task.number}`)
-    words.placeholder = `What is wrong, for ${to} to fix: what you ran, what you saw`
-    // Open, with what was typed, as it was before the board was drawn again.
-    if (this.#sendingBack(task)) {
-      wrap.dataset.open = 'true'
-      words.value = this.#sendBackOpen.words
-    }
-    words.addEventListener('input', () => {
-      if (this.#sendingBack(task)) this.#sendBackOpen.words = words.value
-    })
-    const send = button('', 'primary-button', () => {
-      const said = words.value.trim()
-      if (said === '') {
-        words.focus()
-        return
-      }
-      this.#actions.onSendBack(task, said)
-    })
-    send.textContent = `Send back to ${to}`
-    const cancel = button('Cancel', 'quiet-button', () => {
-      delete wrap.dataset.open
-      words.value = ''
-      this.#sendBackOpen = null
-    })
-    const buttons = element('div', 'send-back-buttons')
-    buttons.append(cancel, send)
-    form.append(words, buttons)
-    wrap.append(open, form)
-    return wrap
-  }
-
-  /**
-   * Changes (CPT-10), where the task's view has a copy that was made, or is a feature with one:
-   * what it changed there, or what the feature would land, read in the Changes viewer. The copy
-   * may be an earlier task's that a follow-up works on in (`--of`, `--after`): the follow-up's
-   * changes are its own. A task that works in the project's folder, or whose copy was never
-   * made, has none.
-   */
-  #changes(task) {
-    const copy = task.feature ? task.feature.copy : task.copy
-    if (!copy?.madeAt) return null
-    return button(
-      'Changes',
-      'quiet-button',
-      () => this.#actions.onChanges(this.#task),
-      task.feature
-        ? `Changes: what T-${task.number} would land`
-        : `Changes: what T-${task.number} changed`,
-    )
-  }
-
-  /** Whether Send back is open on `task`. */
-  #sendingBack(task) {
-    return (
-      this.#sendBackOpen?.projectId === task.projectId && this.#sendBackOpen?.number === task.number
-    )
   }
 
   /** Why a task waiting for its member cannot run, and whether the member can be tried now. */

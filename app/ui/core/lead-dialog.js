@@ -17,30 +17,18 @@ export const runsSaid = ({ harness, model, effort }) =>
  */
 const LEAD_IS = {
   chief:
-    "A lead owns features beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. The chief reads its evidence and may send a feature back to it.",
+    "A lead owns features beside the chief. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. The chief reads its evidence and may send a feature back to it.",
   chiefless:
-    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself. This project has no chief: what needs a decision comes to you.",
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. This project has no chief: what needs a decision comes to you.",
   draft:
-    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself.",
-}
-
-/**
- * Where a lead's features are built (the feature's page, section 2), said before the lead is
- * made: a branch and a folder each, a git worktree of the project's repository outside its
- * folder. A project that can have none (`noCopyBecause`, as the daemon read it) says why.
- */
-export function featuresSaid(noCopyBecause = null) {
-  return noCopyBecause
-    ? `Its features get no branch or folder of their own here: ${noCopyBecause}. It and its tasks work in the project's folder, and ConsensFlow lands nothing for it.`
-    : "Each feature it takes on gets its own branch and its own folder: a git worktree of the project's repository, outside the project's folder. Its tasks are built there, and it lands the feature on the project's branch from there, after it has looked at what would land."
+    "A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it.",
 }
 
 /**
  * The coordinator's dialog (LEAD-02): everything a lead has, in one dialog, to make one or to
  * change one. What it leads, in the person's own words of any length; its harness, model and
  * effort, from that harness's own lists read as the dialog opens, as the chief's and the
- * members' are; and whether it works with its own hands. Before a lead is made, it says that
- * each feature gets its own branch and folder.
+ * members' are; and whether it works with its own hands.
  *
  * - **Add** (the chief's card, the empty chief's place, Project settings): `lead.add` makes the
  *   lead, and its terminal opens beside the chief's place. A fourth is never asked for.
@@ -66,8 +54,6 @@ export class LeadDialog {
   #picker
   #title
   #help
-  #features
-  #featuresWords
   #scope
   #ownHands
   #afresh
@@ -101,8 +87,6 @@ export class LeadDialog {
     this.#page = page
     this.#title = dialog.querySelector('h2')
     this.#help = dialog.querySelector('.lead-dialog-help')
-    this.#features = dialog.querySelector('.lead-features')
-    this.#featuresWords = dialog.querySelector('.lead-features-words')
     this.#scope = dialog.querySelector('.lead-scope')
     this.#pick = dialog.querySelector('.lead-pick')
     this.#ownHands = dialog.querySelector('.lead-own-hands')
@@ -161,14 +145,7 @@ export class LeadDialog {
 
   async #open(opened) {
     const { kind, lead } = opened
-    // Where its features will be built, as git says it for this project (`copies.because`):
-    // asked only to make a lead of a project that exists.
-    const [{ missing }, { noCopyBecause = null }] = await Promise.all([
-      this.#page.daemon('harnesses.missing'),
-      kind === 'add'
-        ? this.#page.daemon('copies.because', { project: opened.project })
-        : Promise.resolve({}),
-    ])
+    const { missing } = await this.#page.daemon('harnesses.missing')
     const board = this.#page.board()
     // Asked for a project the person has gone on from while it read (another chosen, its board
     // loaded yet or not): it is not opened over the other project, where its Save would go to
@@ -189,9 +166,6 @@ export class LeadDialog {
           : chiefLane(shown) === null && shown !== null
             ? LEAD_IS.chiefless
             : LEAD_IS.chief
-    // Before a lead is made: where each of its features will be built.
-    this.#features.hidden = chief || kind === 'edit'
-    this.#featuresWords.textContent = featuresSaid(noCopyBecause)
     this.#scope.hidden = chief
     this.#ownHands.textContent = chief
       ? 'Do with your own hands: the chief does the work itself and uses the board only when you ask'
