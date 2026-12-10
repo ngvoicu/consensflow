@@ -368,31 +368,21 @@ fn a_request_the_write_would_refuse_closes_no_window_and_writes_nothing() {
     let refusals = [
         (
             Handover {
-                features: Vec::new(),
-                rest: Some("lead-9".to_owned()),
+                to: Some("lead-9".to_owned()),
             },
             "unknown-inheritor",
         ),
         (
             Handover {
-                features: Vec::new(),
-                rest: Some("lead-1".to_owned()),
+                to: Some("lead-1".to_owned()),
             },
             "unknown-inheritor",
         ),
         (
             Handover {
-                features: Vec::new(),
-                rest: Some("zeus".to_owned()),
+                to: Some("zeus".to_owned()),
             },
             "unknown-inheritor",
-        ),
-        (
-            Handover {
-                features: vec![(99, "chief".to_owned())],
-                rest: None,
-            },
-            "not-its-feature",
         ),
     ];
     for (handover, code) in refusals {

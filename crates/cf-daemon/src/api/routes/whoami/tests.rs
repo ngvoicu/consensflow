@@ -70,62 +70,20 @@ async fn a_task_still_arriving_or_waiting_on_the_board_is_not_in_progress() {
     assert_eq!(scene.kicks.get(), 0, "a read wakes nothing");
 }
 
+/// A window whose session a 3.0.7 ledger gave a copy is told no copy: ConsensFlow does nothing
+/// with git, and every window works in the project's folder.
 #[tokio::test]
-async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
+async fn a_window_with_a_copy_from_before_is_told_no_copy() {
     let scene = scene();
-    let (window, folder) = {
-        let mut ledger = scene.context.ledger.borrow_mut();
-        cf_ledger::testing::switch_copies(&ledger, scene.project.id, true);
-        let created = ledger
-            .create_task(
-                scene.project.id,
-                &cf_ledger::NewTask {
-                    from: "chief".to_owned(),
-                    pool: Some("worker".to_owned()),
-                    tier: Some("standard".to_owned()),
-                    body: "In a copy".to_owned(),
-                    ..cf_ledger::NewTask::default()
-                },
-            )
-            .unwrap();
-        let id_of = |ledger: &cf_ledger::Ledger, handle: &str| {
-            ledger
-                .project(scene.project.id)
-                .unwrap()
-                .unwrap()
-                .participants
-                .into_iter()
-                .find(|participant| participant.handle == handle)
-                .unwrap()
-                .id
-        };
-        let zeus = id_of(&ledger, "zeus");
-        ledger
-            .assign_task(scene.project.id, created.task.number, zeus)
-            .unwrap();
-        let session = ledger
-            .task(scene.project.id, created.task.number)
-            .unwrap()
-            .unwrap()
-            .task
-            .assignee
-            .unwrap();
-        let window = id_of(&ledger, &session);
-        let copy = ledger.participant_copy(window).unwrap().expect("its copy");
-        let folder = "/copies/1-abcdef/app".to_owned();
-        ledger
-            .copy_named(
-                copy,
-                &cf_ledger::Named {
-                    folder: folder.clone(),
-                    branch: "cf/T-2".to_owned(),
-                    base: "0".repeat(40),
-                },
-            )
-            .unwrap();
-        ledger.copy_made(copy, &[]).unwrap();
-        (window, folder)
-    };
+    let folder = "/copies/1-abcdef/app";
+    let (window, _) = cf_ledger::testing::put_copy_session(
+        &scene.context.ledger.borrow(),
+        scene.project.id,
+        "zeus",
+        "amber-pine",
+        2,
+        folder,
+    );
     let token = scene
         .context
         .credentials
@@ -134,14 +92,9 @@ async fn a_window_in_a_copy_is_told_the_copys_folder_beside_the_projects() {
     let (status, said) = api(&scene, Method::GET, "/api/whoami", &token, "").await;
     assert_eq!(status, 200);
     assert_eq!(said["project"]["directory"], json!("/work/app"));
-    assert_eq!(
-        said["copy"],
-        json!({ "folder": folder, "branch": "cf/T-2" }),
-        "{said}"
-    );
-    // A window in the project's folder is told as before: no copy.
-    let (_, said) = api(&scene, Method::GET, "/api/whoami", &scene.zeus, "").await;
+    // ConsensFlow names no copy: the window is told its project's folder alone.
     assert!(said.get("copy").is_none(), "{said}");
+    assert!(!said.to_string().contains(folder), "{said}");
 }
 
 /// A lead is told what it leads, whole, and whether it works with its own hands, under its

@@ -53,14 +53,6 @@ pub enum TaskAction {
     Finish,
     Tell,
     Transcript,
-    /// A decision of a feature's owner, noted on its thread (`cf feature decide`).
-    Decide,
-    /// What a feature's landing would bring (`cf feature look`).
-    Look,
-    /// A feature landed on the project's branch (`cf feature land`).
-    Land,
-    /// Record a check of a feature's commit.
-    Check,
 }
 
 impl TaskAction {
@@ -76,10 +68,6 @@ impl TaskAction {
             "finish" => Self::Finish,
             "tell" => Self::Tell,
             "transcript" => Self::Transcript,
-            "decide" => Self::Decide,
-            "look" => Self::Look,
-            "land" => Self::Land,
-            "check" => Self::Check,
             _ => return None,
         })
     }

@@ -106,19 +106,6 @@
       </div>
     </form>
   </dialog>
-  <!-- What a deleted project leaves on disk (core/copies.js, D11): its copies' folders and their
-       branches, which a delete never takes. Shown only where it leaves one. -->
-  <dialog id="deleted-dialog" class="settings" aria-labelledby="deleted-title">
-    <form class="dialog-form" method="dialog">
-      <h2 id="deleted-title">The project is deleted</h2>
-      <p class="dialog-help deleted-said"></p>
-      <ul class="deleted-copies" aria-label="Left on disk"></ul>
-      <p class="dialog-help deleted-how">Remove them with git once you no longer need them: ConsensFlow deletes no folder and no branch of a deleted project.</p>
-      <div class="dialog-actions">
-        <button class="primary-button" type="submit">OK</button>
-      </div>
-    </form>
-  </dialog>
   <dialog id="delete-tasks-dialog" class="settings" aria-labelledby="delete-tasks-title">
     <form class="dialog-form" method="dialog">
       <h2 id="delete-tasks-title">Delete these tasks?</h2>
@@ -228,8 +215,8 @@
         <legend>Who coordinates</legend>
         <div class="setup-options">
           <label class="setup-option"><input type="radio" name="setup" value="solo" checked aria-labelledby="setup-chief-name" aria-describedby="setup-chief-about"><span class="setup-name" id="setup-chief-name">A chief</span><span class="setup-about" id="setup-chief-about">One conversation leads all the work, as it always has.</span></label>
-          <label class="setup-option"><input type="radio" name="setup" value="leads" aria-labelledby="setup-leads-name" aria-describedby="setup-leads-about"><span class="setup-name" id="setup-leads-name">Leads</span><span class="setup-about" id="setup-leads-about">One to three leads, each owning its features. What needs a decision comes to you.</span></label>
-          <label class="setup-option"><input type="radio" name="setup" value="both" aria-labelledby="setup-both-name" aria-describedby="setup-both-about"><span class="setup-name" id="setup-both-name">A chief and leads</span><span class="setup-about" id="setup-both-about">The leads own features and land them; the chief keeps the whole picture and checks their work.</span></label>
+          <label class="setup-option"><input type="radio" name="setup" value="leads" aria-labelledby="setup-leads-name" aria-describedby="setup-leads-about"><span class="setup-name" id="setup-leads-name">Leads</span><span class="setup-about" id="setup-leads-about">One to three leads, each leading one part of the work. What needs a decision comes to you.</span></label>
+          <label class="setup-option"><input type="radio" name="setup" value="both" aria-labelledby="setup-both-name" aria-describedby="setup-both-about"><span class="setup-name" id="setup-both-name">A chief and leads</span><span class="setup-about" id="setup-both-about">Each lead leads one part of the work; the chief keeps the whole picture and checks their work.</span></label>
         </div>
       </fieldset>
       <fieldset class="chief-pick">
@@ -318,10 +305,6 @@
     <form class="dialog-form" novalidate>
       <h2 id="lead-title">Add a lead</h2>
       <p class="dialog-help lead-dialog-help"></p>
-      <div class="lead-features" role="note" aria-label="Its features">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-        <p class="lead-features-words"></p>
-      </div>
       <label class="lead-scope">What it leads
         <textarea name="leadScope" rows="3" autocomplete="off" placeholder="In your own words, as long as it needs: the checkout, from the cart to the receipt, and the payment provider's side of it"></textarea>
       </label>
@@ -357,8 +340,8 @@
       </div>
     </form>
   </dialog>
-  <!-- Removing a coordinator is a handover (core/handover-dialog.js): who inherits each feature
-       it owns and the rest of its work, before the person confirms. -->
+  <!-- Removing a coordinator is a handover (core/handover-dialog.js): who inherits its open
+       work, before the person confirms. -->
   <dialog id="handover-dialog" class="settings" aria-labelledby="handover-title">
     <form class="dialog-form" method="dialog">
       <h2 id="handover-title">Remove the lead?</h2>
@@ -421,68 +404,6 @@
     </form>
   </dialog>
 
-  <!-- Removing a copy (core/copies.js, CPT-11): what goes and what stays, from a look read as it
-       opens, before its button can be pressed; then what came of it. -->
-  <dialog id="copy-remove-dialog" class="settings" aria-labelledby="copy-remove-title">
-    <form class="dialog-form" method="dialog">
-      <h2 id="copy-remove-title">Remove a copy</h2>
-      <p class="copy-remove-where"></p>
-      <div class="copy-remove-body"></div>
-      <div class="dialog-actions">
-        <button class="quiet-button" type="button" name="copy-keep">Keep it</button>
-        <button class="danger-button" type="button" name="copy-remove" disabled>Remove copy</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- Changes (core/changes.js, CPT-10): what a task changed, or what a feature would land, file by
-       file, each file's diff read when it is opened, part by part. -->
-  <dialog id="changes-dialog" class="changes-viewer" aria-labelledby="changes-title">
-    <header class="changes-head">
-      <h2 id="changes-title">Changes</h2>
-      <span class="changes-task"></span>
-      <div class="changes-whole" role="group" aria-label="Which change of the feature" hidden>
-        <button class="changes-whole-button" type="button" name="changes-now" aria-pressed="true">Would land now</button>
-        <button class="changes-whole-button" type="button" name="changes-whole" aria-pressed="false">The whole feature</button>
-      </div>
-      <form method="dialog"><button class="quiet-button" type="submit">Close</button></form>
-    </header>
-    <div class="changes-against" role="status"></div>
-    <div class="changes-panes">
-      <section class="changes-files" aria-label="Files changed"></section>
-      <section class="changes-diff" aria-label="The file's change"></section>
-    </div>
-  </dialog>
-
-  <!-- The copies of a project's code (core/copies.js, CPT-11), last in Project settings: each a
-       folder and a branch a task or a feature works in, kept until the person removes it, and the
-       build folders a cancel frees. Put in only where the project has a copy or names a build
-       folder: a project that never had one has no such section at all. -->
-  <template id="copies-section">
-    <fieldset class="project-section copies-section">
-      <legend>Copies</legend>
-      <p class="dialog-help">A task or a feature that changes files works in a copy of the project's code: a folder of its own, on a branch of its own. A copy stays on disk until you remove it here, and its branch stays in the repository after that.</p>
-      <div class="copies-bar">
-        <p class="copies-count" role="status"></p>
-        <button class="quiet-button" type="button" name="copies-read">Read again</button>
-      </div>
-      <p class="staff-hint copies-refusal" role="alert" hidden></p>
-      <div class="copies-outcome" role="status" hidden></div>
-      <ol class="copies-list" aria-label="Copies on disk"></ol>
-      <div class="copies-more" hidden><button class="quiet-button" type="button" name="copies-more"></button></div>
-      <div class="build-folders">
-        <h3 class="build-folders-head">Build folders</h3>
-        <p class="dialog-help">What a build makes in a copy, such as node_modules or target: when a task or a feature is cancelled, ConsensFlow frees these folders in its copy, once. A folder is freed only where it is a real folder of the copy, with no link or junction on the way, git ignores it, and git tracks no file in it. One it cannot free is told to you once, and not tried again.</p>
-        <label>Folders inside the project, one a line<textarea name="build-folders" rows="3" spellcheck="false" autocomplete="off" placeholder="node_modules&#10;target"></textarea></label>
-        <p class="staff-hint build-folders-hint" role="alert" hidden></p>
-        <div class="dialog-actions">
-          <span class="build-folders-saved" role="status"></span>
-          <button class="primary-button" type="button" name="build-folders-save">Save build folders</button>
-        </div>
-      </div>
-    </fieldset>
-  </template>
-
   <!-- The sections of a project's settings that Project settings and New project share, one markup
        for both: each dialog has a copy (core/project-sections.js), and a section is added here or
        nowhere (T-1268). What only a saved project has (a Save, and when a change reaches the chief)
@@ -493,7 +414,7 @@
          dialog, the one the chief's card opens. New project holds its first ones until it starts. -->
     <fieldset class="project-section leads-section">
       <legend>Leads</legend>
-      <p class="dialog-help">A lead owns features. You talk to it in its own terminal; it gives tasks to the project's staff, their results come back to it, and it lands each feature on the project's branch itself, from a branch and a folder of the feature's own. A project has at most 3 leads. <span data-live>Removing a lead or the chief hands its work over: you say who takes each feature and the rest.</span></p>
+      <p class="dialog-help">A lead leads one part of the work. You talk to it in its own terminal; it gives tasks to the project's staff, and their results come back to it. A project has at most 3 leads. <span data-live>Removing a lead or the chief hands its open work to the one coordinator you choose.</span></p>
       <p class="leads-setup" data-live role="status"></p>
       <ul class="leads-list" aria-label="Coordinators" hidden></ul>
       <p class="leads-none">No lead: the chief leads all the work.</p>

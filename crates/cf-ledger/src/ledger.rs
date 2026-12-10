@@ -4,8 +4,6 @@
 //! conversations, tasks, messages, wake-up calls, and what the page reads.
 
 mod conversations;
-mod copies;
-mod features;
 mod messages;
 mod model_lists;
 mod page_reads;
@@ -445,41 +443,36 @@ impl Ledger {
     }
 
     /// The removal's write with nothing of step 10b in it (leads step 10a's fixture): the
-    /// checks and the `handover` rows, the questions handed over, one plain note of ConsensFlow's
-    /// for each inheritor linked as its summary, and the retirement, in one write that leaves
-    /// nothing where any step refuses. Each inheritor and the id of its note, the rest's first.
+    /// checks and the `handover` row, the questions handed over, one plain note of ConsensFlow's
+    /// for the inheritor linked as its summary, and the retirement, in one write that leaves
+    /// nothing where any step refuses. The inheritor and the id of its note.
     #[cfg(feature = "test-support")]
     pub fn retire_for_tests(
         &mut self,
         project: i64,
         left: i64,
-        features: &[(i64, i64)],
-        rest: i64,
-    ) -> Result<Vec<(i64, i64)>, LedgerError> {
+        to: i64,
+    ) -> Result<(i64, i64), LedgerError> {
         self.store.write(|store| {
-            let heirs = crate::handover::open(store, project, left, features, rest)?;
+            let heirs = crate::handover::open(store, project, left, to)?;
             crate::handover::hand_questions(store, &heirs)?;
-            let mut notes = Vec::new();
-            for to in heirs.all() {
-                let body = format!(
-                    "(test) participant {} was removed; you inherit some of its work.",
-                    heirs.left.id
-                );
-                let note = crate::queue::queue(
-                    store,
-                    project,
-                    &crate::queue::Queued {
-                        to,
-                        kind: "note",
-                        body: &body,
-                        ..crate::queue::Queued::default()
-                    },
-                )?;
-                crate::handover::link_summary(store, heirs.left.id, to, note)?;
-                notes.push((to, note));
-            }
+            let body = format!(
+                "(test) participant {} was removed; you inherit its work.",
+                heirs.left.id
+            );
+            let note = crate::queue::queue(
+                store,
+                project,
+                &crate::queue::Queued {
+                    to,
+                    kind: "note",
+                    body: &body,
+                    ..crate::queue::Queued::default()
+                },
+            )?;
+            crate::handover::link_summary(store, heirs.left.id, to, note)?;
             crate::handover::retire(store, &heirs)?;
-            Ok(notes)
+            Ok((to, note))
         })
     }
 
@@ -487,12 +480,6 @@ impl Ledger {
     #[cfg(test)]
     pub(crate) fn store_for_tests(&self) -> &crate::store::Store {
         &self.store
-    }
-
-    /// The store, written by a unit test of the crate's own functions.
-    #[cfg(test)]
-    pub(crate) fn store_for_tests_mut(&mut self) -> &mut crate::store::Store {
-        &mut self.store
     }
 
     /// The SQLite connection itself: what a test counts the pages and steps a

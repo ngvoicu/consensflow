@@ -1474,10 +1474,6 @@ impl Adapter for Asked {
             })),
             "instructions": launch.instructions,
         });
-        // Said only where a window was given further folders, which no trace of Node's has.
-        if !launch.also.is_empty() {
-            asked["also"] = json!(launch.also);
-        }
         // Said only where the project chose a size for its members' windows to compact
         // at, which no trace of Node's has.
         if let Some(size) = launch.compaction {

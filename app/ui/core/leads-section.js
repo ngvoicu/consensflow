@@ -19,7 +19,7 @@ function setupSaid(chief, leads) {
   const many = leads === 1 ? '1 lead' : `${leads} leads`
   if (leads === 0) return 'This project has a chief alone: the chief leads all the work.'
   return chief
-    ? `This project has a chief and ${many}: the leads own their features, and the chief checks their work.`
+    ? `This project has a chief and ${many}: each lead leads one part of the work, and the chief checks their work.`
     : `This project has ${many} and no chief: what needs a decision comes to you.`
 }
 

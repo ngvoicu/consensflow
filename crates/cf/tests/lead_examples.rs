@@ -1,4 +1,4 @@
-//! The commands shown to coordinators reach the task route with their placement and tier.
+//! The commands shown to coordinators reach the task route with their role, tier and order.
 #![allow(clippy::expect_used)]
 mod common;
 use cf_board::scripted::{reply, scripted};
@@ -7,29 +7,26 @@ use serde_json::json;
 #[test]
 fn lead_and_chief_examples_send_complete_tasks() {
     for (flags, fields) in [
+        (vec!["--tier", "standard"], json!({})),
         (
-            vec!["--tier", "standard", "--feature", "T-9"],
-            json!({"feature": 9}),
+            vec!["--frontend", "--tier", "standard"],
+            json!({"frontend": true}),
         ),
         (
-            vec!["--frontend", "--tier", "standard", "--feature", "T-9"],
-            json!({"frontend": true, "feature": 9}),
+            vec!["--architect", "--tier", "standard"],
+            json!({"architect": true}),
         ),
         (
-            vec!["--architect", "--tier", "standard", "--feature", "T-9"],
-            json!({"architect": true, "feature": 9}),
+            vec!["--integrate", "--tier", "standard"],
+            json!({"integrate": true}),
         ),
         (
-            vec!["--integrate", "--tier", "standard", "--feature", "T-9"],
-            json!({"integrate": true, "feature": 9}),
+            vec!["--review", "--tier", "standard", "--needs", "T-9"],
+            json!({"review": true, "needs": [9]}),
         ),
         (
-            vec!["--review", "--tier", "standard", "--of", "T-9"],
-            json!({"review": true, "of": 9}),
-        ),
-        (
-            vec!["--test", "--tier", "standard", "--of", "T-9"],
-            json!({"test": true, "of": 9}),
+            vec!["--test", "--tier", "standard", "--needs", "T-9"],
+            json!({"test": true, "needs": [9]}),
         ),
     ] {
         let api = scripted(vec![reply(
@@ -58,6 +55,9 @@ fn lead_and_chief_examples_send_complete_tasks() {
         assert_eq!(body["body"], "Check it");
         for (key, value) in fields.as_object().unwrap() {
             assert_eq!(&body[key], value);
+        }
+        for placing in ["feature", "of", "lead"] {
+            assert!(body.get(placing).is_none(), "{placing}: {body}");
         }
     }
 }

@@ -281,7 +281,8 @@ fn id_of(db: &Connection, project: i64, handle: &str) -> i64 {
     .expect(handle)
 }
 
-/// M2: a project with a split handover, a chained one and inherited questions is deleted whole,
+/// M2: a project with a split handover (as a 3.0.7 removal wrote one: a row for each
+/// inheritor, one of them the rest), a chained one and inherited questions is deleted whole,
 /// foreign keys on.
 #[test]
 fn a_project_with_split_and_chained_handovers_is_deleted_whole() {
@@ -289,30 +290,16 @@ fn a_project_with_split_and_chained_handovers_is_deleted_whole() {
     let mut ledger =
         open_ledger(&home.path().join("consensflow.db"), Options::default()).expect("a ledger");
     let (project, one, two, question) = populated(&mut ledger);
-    let feature = ledger
-        .open_feature(
-            project,
-            &cf_ledger::NewFeature {
-                owner: "lead-1".into(),
-                requester: "lead-1".into(),
-                brief: "The site".into(),
-                no_copy_because: Some("no git".into()),
-                ..cf_ledger::NewFeature::default()
-            },
-        )
-        .expect("a feature")
-        .number;
     let db = ledger.sqlite();
-    let feature: i64 = db
-        .query_row(
-            "SELECT id FROM task WHERE project_id = ? AND number = ?",
-            [project, feature],
-            |row| row.get(0),
-        )
-        .expect("its id");
     let chief = id_of(db, project, "chief");
-    retire_for_tests(&mut ledger, project, one, &[(feature, chief)], two).expect("a split");
-    retire_for_tests(&mut ledger, project, two, &[], chief).expect("a chain");
+    db.execute_batch(&format!(
+        "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES ({one}, {chief}, 0, {question});
+         INSERT INTO handover (left_id, to_id, rest, after_id) VALUES ({one}, {two}, 1, {question});
+         INSERT INTO inherited (question_id, hop, left_id, to_id) VALUES ({question}, 1, {one}, {two});
+         UPDATE participant SET left_at = '2026-12-08T00:00:00.000Z' WHERE id = {one};"
+    ))
+    .expect("a split, as 3.0.7 wrote one");
+    retire_for_tests(&mut ledger, project, two, chief).expect("a chain");
     let db = ledger.sqlite();
     assert_eq!(count(db, "handover"), 3);
     let hops: i64 = db
@@ -347,7 +334,7 @@ fn the_triggers_keep_a_handover_as_it_happened() {
         open_ledger(&home.path().join("consensflow.db"), Options::default()).expect("a ledger");
     let (project, one, two, question) = populated(&mut ledger);
     let other = no_chief(&mut ledger);
-    retire_for_tests(&mut ledger, project, one, &[], two).expect("retired");
+    retire_for_tests(&mut ledger, project, one, two).expect("retired");
     let db = ledger.sqlite();
     let (chief, zeus) = (id_of(db, project, "chief"), id_of(db, project, "zeus"));
     let elsewhere = id_of(db, other, "lead-1");

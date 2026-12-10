@@ -21,8 +21,8 @@ async fn asked(app: &Bridge, kit: &Context, operation: &str, body: Value) -> Val
     }
 }
 
-/// A task a lead gave for the standard workers, under a feature of its own, at work in zeus's
-/// session's window: the project, the lead and the task.
+/// A task a lead gave for the standard workers, at work in zeus's session's window: the
+/// project, the lead and the task.
 fn at_work(context: &Context) -> (i64, String, i64) {
     let project = context.with_tiers(&["zeus"]).id;
     let lead = context
@@ -41,26 +41,9 @@ fn at_work(context: &Context) -> (i64, String, i64) {
         )
         .expect("a lead")
         .handle;
-    let feature = context
-        .ledger
-        .borrow_mut()
-        .open_feature(
-            project,
-            &cf_ledger::NewFeature {
-                owner: lead.clone(),
-                requester: lead.clone(),
-                brief: "The docs".into(),
-                // The kit's project is no repository: its features have no copy.
-                no_copy_because: Some("the project's folder is no git repository's root".into()),
-                ..cf_ledger::NewFeature::default()
-            },
-        )
-        .expect("its feature")
-        .number;
     let created = context.create_task(
         project,
         NewTask {
-            feature: Some(feature),
             from: lead.clone(),
             pool: Some("worker".to_owned()),
             tier: Some("standard".to_owned()),

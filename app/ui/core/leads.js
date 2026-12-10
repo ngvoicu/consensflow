@@ -1,16 +1,15 @@
 /**
- * Leads (LEAD-02, `architecture/leads.md`, revised 2026-11-29): a project's coordinators are a
- * chief, one to three leads, or both. A lead owns features: the person makes it and talks to it
- * in its own terminal, beside the chief's place; it gives tasks to the project's one staff, their
- * results come back to it, and it lands each feature on the project's branch itself. The chief,
- * where the project has one, keeps the whole picture and checks any of it from the evidence.
+ * Leads (LEAD-02, `architecture/leads.md`): a project's coordinators are a chief, one to three
+ * leads, or both. A lead leads one part of the work: the person makes it and talks to it in its
+ * own terminal, beside the chief's place; it gives tasks to the project's one staff, and their
+ * results come back to it. The chief, where the project has one, keeps the whole picture and
+ * checks any of it from the evidence.
  *
  * What the page reads is what a board gives (`architecture/leads-contracts.md`, section 2): a
  * lane whose participant has `role: 'lead'`, a handle `lead-N`, the harness, model and effort a
- * chief has, and `lead: { scope, ownHands }`; a task's `addedBy`, where its requester changed; a
- * feature's `feature` (its owner, its overseer, its folder and branch, what landed and what was
- * checked) and a task's `under` (`T-9`, the feature it is under). A project with no lead and no
- * feature has none of these, and every place here answers as the page did before leads.
+ * chief has, and `lead: { scope, ownHands }`; and a task's `addedBy`, where its requester
+ * changed. A project with no lead has none of these, and every place here answers as the page
+ * did before leads.
  */
 
 import { isChief, isLead } from './seat.js'
@@ -115,7 +114,7 @@ export function hueOf(handle, board) {
 }
 
 /** Every task a board holds once: its lanes' and those waiting for a member (`open`). */
-export function boardTasks(board) {
+function boardTasks(board) {
   const seen = new Map()
   for (const task of [
     ...(board?.lanes ?? []).flatMap((lane) => lane.tasks ?? []),
@@ -126,23 +125,10 @@ export function boardTasks(board) {
   return [...seen.values()]
 }
 
-/** The feature `task` is under, by number (`under: 'T-9'` is 9), or null. */
-export const underOf = (task) => {
-  const number = Number(/^T-([1-9][0-9]*)$/.exec(task?.under ?? '')?.[1] ?? 0)
-  return number === 0 ? null : number
-}
-
-/** The tasks under the feature numbered `number` on `board`, by number. */
-export const tasksUnder = (number, board) =>
-  boardTasks(board)
-    .filter((task) => underOf(task) === number)
-    .sort((a, b) => a.number - b.number)
-
 /**
- * Whose `task` is (design section 1): a feature's owner; for a task under a feature, that
- * feature's owner, who gave it; else its decider, the requester while it is a coordinator on the
- * board, otherwise the chief, and with no chief the person. `{ handle, lead }`, `lead` being the
- * lead's lane where it is one, and `handle` the human's where the person decides.
+ * Whose `task` is (design section 1): its decider, the requester while it is a coordinator on
+ * the board, otherwise the chief, and with no chief the person. `{ handle, lead }`, `lead` being
+ * the lead's lane where it is one, and `handle` the human's where the person decides.
  */
 export function ownerOf(task, board) {
   const lanes = board?.lanes ?? []
@@ -150,9 +136,7 @@ export function ownerOf(task, board) {
     lanes.find((lane) => lane.participant.handle === handle && isLead(lane.participant)) ??
     lanes.find((lane) => lane.participant.handle === handle && isChief(lane.participant)) ??
     null
-  const under = underOf(task)
-  const feature = under === null ? null : boardTasks(board).find((each) => each.number === under)
-  const handle = task.feature?.owner ?? feature?.feature?.owner ?? task.requester
+  const handle = task.requester
   const lane = coordinator(handle)
   if (lane !== null) {
     return { handle, lead: isLead(lane.participant) ? lane : null }
@@ -161,98 +145,9 @@ export function ownerOf(task, board) {
   return { handle: chief?.participant.handle ?? 'human', lead: null }
 }
 
-/**
- * Whether a board's tasks say whose they are: its project has a lead, a task was a lead's, or a
- * task is a feature or under one.
- */
+/** Whether a board's tasks say whose they are: its project has a lead, or a task was a lead's. */
 export const ownersShown = (board) =>
-  hasLeads(board) ||
-  boardTasks(board).some(
-    (task) =>
-      typeof task.addedBy === 'string' || task.feature !== undefined || underOf(task) !== null,
-  )
-
-/** A commit as the board names it: its first seven characters. */
-export const commitShown = (commit) => String(commit ?? '').slice(0, 7)
-
-/** The feature's last landing, or null: `{ commit, branch, by, at, was }`. */
-export function landingOf(feature) {
-  const last = feature?.landed?.at(-1)
-  if (last === undefined) return null
-  return {
-    commit: commitShown(last.head),
-    branch: last.branch,
-    by: last.by,
-    at: last.at,
-    was: commitShown(last.targetWas),
-  }
-}
-
-/** Whether a check passed: the view's `result` is `passed` or `failed`. */
-const passed = (check) => check.result === 'passed'
-
-/**
- * What the board says of a feature's checks (the feature's page, section 5): the last check
- * and the last independent pass, against the last landing. `{ state, commit, by }`:
- * - `verified`: an independent check passed on the commit that last landed (or, before any
- *   landing, the last one checked);
- * - `older`: the last independent pass is of an earlier commit than the one that last landed;
- * - `own`: only checks by its owner or by who wrote under it passed, never called verified;
- * - `failed`: the last check failed;
- * - `none`: nothing was checked.
- */
-export function checkOf(feature) {
-  const checks = feature?.checked ?? []
-  const last = checks.at(-1)
-  if (last === undefined) return { state: 'none', commit: null, by: null }
-  if (!passed(last)) return { state: 'failed', commit: commitShown(last.head), by: last.by }
-  const independent = checks.filter((check) => passed(check) && check.independent === true).at(-1)
-  if (independent === undefined) {
-    return {
-      state: 'own',
-      commit: commitShown(last.head),
-      by: last.by === feature.owner ? 'its owner' : 'who wrote it',
-    }
-  }
-  const landed = feature?.landed?.at(-1)
-  const same = landed === undefined || independent.head === landed.head
-  return {
-    state: same ? 'verified' : 'older',
-    commit: commitShown(independent.head),
-    by: independent.by,
-  }
-}
-
-/** The landing fact, short, as a feature's card says it: "landed e4f5a6b", "not landed". */
-export const landedShort = (feature) => {
-  const landed = landingOf(feature)
-  return landed === null ? 'not landed' : `landed ${landed.commit}`
-}
-
-/** The check fact, short, as a feature's card says it. */
-export function checkedShort(feature) {
-  const { state, commit } = checkOf(feature)
-  return {
-    verified: `verified ${commit}`,
-    older: `last verified ${commit}`,
-    own: `checked ${commit}`,
-    failed: `check failed ${commit}`,
-    none: 'not verified',
-  }[state]
-}
-
-/** The check fact in full, as the drawer and a card's label say it (`by` a handle or words). */
-export function checkedSaid(feature) {
-  const { state, commit, by } = checkOf(feature)
-  const named = by === null ? '' : by.includes(' ') ? ` by ${by}` : ` by @${by}`
-  return {
-    verified: `verified ${commit}${named}`,
-    older: `last verified ${commit}${named}`,
-    own: `checked ${commit}${named}, not independently`,
-    failed: `check failed at ${commit}${named}`,
-    none: 'not verified',
-  }[state]
-}
+  hasLeads(board) || boardTasks(board).some((task) => typeof task.addedBy === 'string')
 
 /** "T-3", "T-3 and T-4", "T-3, T-4 and T-7": task numbers in a sentence. */
 export const tasksSaid = (numbers) => {

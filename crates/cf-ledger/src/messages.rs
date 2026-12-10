@@ -19,7 +19,7 @@ mod again;
 mod carrying;
 mod continuations;
 mod delivery;
-mod gate;
+pub(crate) mod gate;
 mod holds;
 mod mail;
 mod paused_answers;
@@ -68,7 +68,7 @@ pub(crate) use delivery::{
     owed_unless_read, paste_into, pasted_into, received_of, retry_delivery, with_work,
 };
 pub use delivery::{HandOver, Owed, WITHDRAWN_AFTER_HANDED};
-pub(crate) use gate::{approve_message, decline_message, mark_read};
+pub(crate) use gate::{approve_message, decline_message, mark_read, withdraw_held_landings, Which};
 pub use holds::is_busy_note;
 pub(crate) use holds::{
     note_bound_hold, note_hold, note_hold_busy, note_hold_moved, note_hold_unavailable,

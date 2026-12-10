@@ -22,7 +22,7 @@ use cf_daemon::{
     files::{Log, Trace},
 };
 use cf_engine::seams::QuestionWindowStart;
-use cf_ledger::{HandOver, NewFeature, NewLead, NewTask};
+use cf_ledger::{HandOver, NewLead, NewTask};
 use fixture::{gated_world, leads_only_world, World};
 use hyper::Method;
 use serde_json::{json, Value};
@@ -44,12 +44,6 @@ fn into_context(w: World) -> (Context, i64, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
-        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
-        opening: Rc::new(|_, _| panic!("unused opening")),
-        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
-        accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
-        landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
-        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         fact_window: Rc::new(|_, _| None),
         closing: Default::default(),
@@ -133,33 +127,14 @@ fn handed(c: &Context, brief: i64) {
     l.question_brief_handed_over(brief).unwrap();
 }
 
-/// lead-1's feature, with no copy: who a message goes to is asked here, not git.
-fn feature(w: &mut World) -> i64 {
-    w.ledger
-        .open_feature(
-            w.project,
-            &NewFeature {
-                owner: LEAD.into(),
-                requester: LEAD.into(),
-                brief: "The site".into(),
-                no_copy_because: Some("this project's folder is no git repository's root".into()),
-                ..NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number
-}
-
 /// A task `from` gives the standard workers, at work in a new session of zeus once the person
 /// lets a gated brief go: the task, the session and its brief.
 fn given_by(w: &mut World, from: &str) -> (i64, String, i64) {
-    let under = (from == LEAD).then(|| feature(w));
     let t = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
-                feature: under,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
@@ -179,14 +154,13 @@ fn given_by(w: &mut World, from: &str) -> (i64, String, i64) {
 }
 
 /// `from`'s next task for the same session, its brief on its way: the task and the brief.
-fn follow_up(c: &Context, p: i64, from: &str, session: &str, under: Option<i64>) -> (i64, i64) {
+fn follow_up(c: &Context, p: i64, from: &str, session: &str) -> (i64, i64) {
     let next = c
         .ledger
         .borrow_mut()
         .create_task(
             p,
             &NewTask {
-                feature: under,
                 from: from.into(),
                 to: Some(session.into()),
                 body: "Distinct next brief".into(),
@@ -263,14 +237,13 @@ async fn a_hand_over_called_off_moves_a_question_and_its_gate_both_ways() {
     for (first, second) in [(LEAD, "human"), ("human", LEAD)] {
         let mut w = leads_only_world(true);
         let (old, session, brief) = given_by(&mut w, first);
-        let under = (second == LEAD).then(|| feature(&mut w));
         let (c, p, _dir) = into_context(w);
         take(&c, brief);
         c.ledger
             .borrow_mut()
             .record_result(p, old, "Result")
             .unwrap();
-        let (next, brief) = follow_up(&c, p, second, &session, under);
+        let (next, brief) = follow_up(&c, p, second, &session);
         let auth = issued(&c, p, id(&c, p, &session));
         handed(&c, brief);
         let (status, body) = post(
@@ -375,14 +348,13 @@ async fn a_question_let_go_between_two_coordinators_stays_let_go_when_it_moves()
             )
             .unwrap();
         let (old, session, brief) = given_by(&mut w, first);
-        let under = (second == LEAD).then(|| feature(&mut w));
         let (c, p, _dir) = into_context(w);
         take(&c, brief);
         c.ledger
             .borrow_mut()
             .record_result(p, old, "Result")
             .unwrap();
-        let (next, brief) = follow_up(&c, p, second, &session, under);
+        let (next, brief) = follow_up(&c, p, second, &session);
         let auth = issued(&c, p, id(&c, p, &session));
         handed(&c, brief);
         let (status, body) = post(
@@ -424,14 +396,13 @@ async fn a_read_question_across_a_called_off_hand_over_stays_with_its_reader_on_
     for (first, second) in [(LEAD, "human"), ("human", LEAD)] {
         let mut w = leads_only_world(false);
         let (old, session, brief) = given_by(&mut w, first);
-        let under = (second == LEAD).then(|| feature(&mut w));
         let (c, p, _dir) = into_context(w);
         take(&c, brief);
         c.ledger
             .borrow_mut()
             .record_result(p, old, "Result")
             .unwrap();
-        let (_next, brief) = follow_up(&c, p, second, &session, under);
+        let (_next, brief) = follow_up(&c, p, second, &session);
         let auth = issued(&c, p, id(&c, p, &session));
         handed(&c, brief);
         let (status, body) = post(
@@ -488,7 +459,6 @@ async fn a_late_note_is_filed_on_the_task_held_at_arrival_and_goes_to_its_decide
     for (first, second) in [(LEAD, "human"), ("human", LEAD)] {
         let mut w = leads_only_world(false);
         let (old, session, brief) = given_by(&mut w, first);
-        let under = (second == LEAD).then(|| feature(&mut w));
         let (c, p, _dir) = into_context(w);
         take(&c, brief);
         let auth = issued(&c, p, id(&c, p, &session));
@@ -510,7 +480,7 @@ async fn a_late_note_is_filed_on_the_task_held_at_arrival_and_goes_to_its_decide
                 .borrow_mut()
                 .record_result(p, old, "Result")
                 .unwrap();
-            let (next, brief) = follow_up(&c, p, second, &session, under);
+            let (next, brief) = follow_up(&c, p, second, &session);
             take(&c, brief);
             send.send(bytes::Bytes::from(
                 json!({ "body": "Late words" }).to_string(),

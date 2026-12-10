@@ -23,7 +23,6 @@ impl Dispatcher {
             pane,
             window,
             folder,
-            copy,
             chosen,
             into_servers,
             using,
@@ -67,18 +66,13 @@ impl Dispatcher {
             _ => (Vec::new(), false),
         };
         if into_servers && !servers && !refused.is_empty() {
-            self.tell_left_out(
-                project,
-                copy.as_deref().unwrap_or(&folder),
-                participant,
-                &refused,
-            )?;
+            self.tell_left_out(project, &folder, participant, &refused)?;
         }
         // The servers ConsensFlow's Enter used, once the window's folder says it used them
         // (the window may be gone by then, its task done): each told of once, in the words
         // the dialog named it in.
         if let (Some(named), true, true) = (using, used, refused.is_empty()) {
-            self.tell_used(project, &folder, copy.as_deref(), participant, named)?;
+            self.tell_used(project, &folder, participant, named)?;
         }
         if !self.shows(record, pane) {
             return Ok(());

@@ -7,7 +7,6 @@ import {
   LAST_COORDINATOR,
   leadName,
   scopeOf,
-  tasksUnder,
 } from './leads.js'
 import { isLead } from './seat.js'
 
@@ -32,10 +31,10 @@ const named = (participant) => (isLead(participant) ? leadName(participant) : 't
  * Removing a coordinator is a handover (LEAD-02, design section 7). Only the person removes one,
  * from the page: a lead, or the chief of a project that has a lead; the last coordinator stays.
  * One with nothing open leaves at once. One with open work leaves through this dialog, which
- * names who inherits each feature it owns (its tasks, its folder and its branch with it) and the
- * rest together (its tasks under no feature, its own steps, its questions and what waits to be
- * decided), each by default the chief where there is one, otherwise the oldest other lead, and
- * says that its own conversation stays private, readable in its History.
+ * names the one coordinator who takes all of it (the tasks it gave the staff, its own steps, its
+ * questions and what waits to be decided), by default the chief where there is one, otherwise
+ * the oldest other lead, and says that its own conversation stays private, readable in its
+ * History.
  *
  * `coordinator.leaving` reads what would be handed over; `coordinator.remove` does it all or
  * nothing, and a refusal is said here, with the dialog kept.
@@ -79,12 +78,10 @@ export class HandoverDialog {
       project: who.projectId,
       who: who.id,
     })
-    const open =
-      (leaving.features ?? []).length +
-      ['tasks', 'ownSteps', 'questions', 'toDecide'].reduce(
-        (sum, part) => sum + (leaving[part] ?? 0),
-        0,
-      )
+    const open = ['tasks', 'ownSteps', 'questions', 'toDecide'].reduce(
+      (sum, part) => sum + (leaving[part] ?? 0),
+      0,
+    )
     if (open === 0) {
       await this.#page.act(async () => {
         await this.#page.daemon('coordinator.remove', { project: who.projectId, who: who.id })
@@ -104,30 +101,19 @@ export class HandoverDialog {
       .filter((participant) => participant.handle !== who.handle)
     this.#who = who
     this.#title.textContent = isLead(who) ? `Remove ${name}?` : 'Remove the chief?'
-    this.#about.textContent = `${aboutOf(who)} It has open work: say who takes each part of it. Nothing is discarded.`
+    this.#about.textContent = `${aboutOf(who)} It has open work: say who takes it. Nothing is discarded.`
     this.#dialog.dataset.hue = String(hueOf(who.handle, board) ?? '')
     this.#confirm.textContent = `Hand over and remove ${isLead(who) ? name : 'the chief'}`
-    const lines = (leaving.features ?? []).map((feature) =>
-      this.#line(
-        `T-${feature.number}`,
-        `T-${feature.number} · ${feature.title}`,
-        featureTakes(feature, board),
-        inheritors,
-        leaving.default,
-      ),
-    )
-    const rest = restSaid(leaving)
-    if (rest !== null) {
-      lines.push(this.#line('rest', 'The rest of its work', rest, inheritors, leaving.default))
-    }
-    redraw(this.#list, lines)
+    redraw(this.#list, [
+      this.#line('Its open work', restSaid(leaving), inheritors, leaving.default),
+    ])
     const heir = inheritors.find((participant) => participant.handle === leaving.default)
     redraw(
       this.#after,
       [
         `Its window closes first, and what was on its way to it is settled.`,
-        `Its own conversation stays private: you can read it in its History. Whoever takes its work gets what is on the board (each feature's brief, its decisions, its thread and its code), not the conversation.`,
-        `Each who takes something is told once, by number: the features with their folders and branches, the tasks, the results to read and the questions to answer.`,
+        `Its own conversation stays private: you can read it in its History. Whoever takes its work gets what is on the board (each task's brief, its thread and its results), not the conversation.`,
+        `Whoever takes it is told once, by number: the tasks, the results to read and the questions to answer.`,
         heir === undefined ? null : `What reaches ${named(who)} later goes to ${named(heir)}.`,
       ]
         .filter(Boolean)
@@ -137,17 +123,17 @@ export class HandoverDialog {
     this.#dialog.showModal()
   }
 
-  /** One line of the handover: what it is, what goes with it, and who takes it. */
-  #line(key, title, takes, inheritors, chosen) {
+  /** The handover's line: what it is, what goes with it, and who takes it. */
+  #line(title, takes, inheritors, chosen) {
     const item = element('li', 'handover-line')
-    item.dataset.key = key
+    item.dataset.key = 'rest'
     const said = element('div', 'handover-said')
     said.append(element('span', 'handover-title', title), element('span', 'handover-takes', takes))
     const label = element('label', 'handover-heir')
     label.append('Goes to')
     const select = element('select')
-    select.name = `heir-${key}`
-    select.setAttribute('aria-label', `Who takes ${key === 'rest' ? 'the rest of its work' : key}`)
+    select.name = 'heir-rest'
+    select.setAttribute('aria-label', 'Who takes its work')
     for (const participant of inheritors) {
       const option = new Option(coordinatorName(participant), participant.handle)
       select.append(option)
@@ -163,24 +149,15 @@ export class HandoverDialog {
     this.#refusal.hidden = words === ''
   }
 
-  /** Who the person named for each line: `{ features: { 'T-9': 'lead-2' }, rest }`. */
-  #handover() {
-    const handover = {}
-    for (const select of this.#list.querySelectorAll('select')) {
-      const key = select.name.slice('heir-'.length)
-      if (key === 'rest') handover.rest = select.value
-      else {
-        handover.features ??= {}
-        handover.features[key] = select.value
-      }
-    }
-    return handover
+  /** Who the person named to take its work: a coordinator's handle, `lead-2`. */
+  #to() {
+    return this.#list.querySelector('select').value
   }
 
   async #remove() {
     if (this.#removing || this.#who === null) return
     const who = this.#who
-    const handover = this.#handover()
+    const to = this.#to()
     this.#removing = true
     let refused = null
     try {
@@ -189,9 +166,9 @@ export class HandoverDialog {
           await this.#page.daemon('coordinator.remove', {
             project: who.projectId,
             who: who.id,
-            handover,
+            to,
           })
-          this.#page.note(handedSaid(who, handover, this.#page.board()))
+          this.#page.note(handedSaid(who, to, this.#page.board()))
           if (this.#who === who) this.#dialog.close()
         } catch (cause) {
           if (!this.#dialog.open || this.#who !== who) throw cause
@@ -205,17 +182,7 @@ export class HandoverDialog {
   }
 }
 
-/** What goes with a feature to whoever takes it: its tasks, its branch and its folder. */
-function featureTakes(feature, board) {
-  const under = tasksUnder(feature.number, board).length
-  const branch = feature.feature?.copy?.branch
-  return [
-    under === 0 ? 'no task under it' : `${counted(under, 'task')} under it`,
-    branch ? `its branch ${branch} and its folder` : 'no branch of its own',
-  ].join(' · ')
-}
-
-/** The rest of a coordinator's work in a line, or null where it has none. */
+/** A coordinator's open work in a line: only asked about where it has some. */
 function restSaid({ tasks = 0, ownSteps = 0, questions = 0, toDecide = 0 }) {
   const parts = [
     tasks === 0 ? null : `${counted(tasks, 'task')} it gave the staff`,
@@ -223,18 +190,12 @@ function restSaid({ tasks = 0, ownSteps = 0, questions = 0, toDecide = 0 }) {
     questions === 0 ? null : `${counted(questions, 'question')} to answer`,
     toDecide === 0 ? null : `${counted(toDecide, 'result')} to decide`,
   ].filter(Boolean)
-  return parts.length === 0 ? null : parts.join(' · ')
+  return parts.join(' · ')
 }
 
-/** What the status line says once the removal is done: where each part went. */
-function handedSaid(who, { features = {}, rest }, board) {
-  const nameOf = (handle) => {
-    const lane = coordinatorLanes(board).find((each) => each.participant.handle === handle)
-    return lane ? named(lane.participant) : `@${handle}`
-  }
-  const parts = [
-    ...Object.entries(features).map(([task, heir]) => `${task} is ${nameOf(heir)}'s now`),
-    rest === undefined ? null : `the rest is ${nameOf(rest)}'s`,
-  ].filter(Boolean)
-  return `${coordinatorName(who)} is removed: ${parts.join(', ')}.`
+/** What the status line says once the removal is done: whose its work is now. */
+function handedSaid(who, to, board) {
+  const lane = coordinatorLanes(board).find((each) => each.participant.handle === to)
+  const nameOf = lane ? named(lane.participant) : `@${to}`
+  return `${coordinatorName(who)} is removed: its work is ${nameOf}'s now.`
 }

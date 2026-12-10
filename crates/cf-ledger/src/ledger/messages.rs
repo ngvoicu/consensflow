@@ -1592,6 +1592,12 @@ impl Ledger {
         messages::decline_message(&mut self.store, message_id, by)
     }
 
+    /// Every landing a 3.0.7 feature still holds at the gate, withdrawn at the startup: its owner
+    /// is told once, and a second startup finds none. The ids withdrawn.
+    pub fn withdraw_held_landings(&mut self) -> Result<Vec<i64>, LedgerError> {
+        messages::withdraw_held_landings(&mut self.store, messages::Which::All)
+    }
+
     /// The newest note ConsensFlow itself left the participant whose body opens with
     /// `opening`.
     pub fn newest_own_note(

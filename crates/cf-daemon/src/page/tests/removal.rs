@@ -1,9 +1,9 @@
 //! Removing a coordinator from the page (leads step 10c, `[LEAD-18]`; contracts section 2's
 //! page operations): `coordinator.leaving` reads what a removal would hand over and wakes
-//! nothing; `coordinator.remove` takes a handover only of its shape, refuses with nothing written,
-//! and answers the coordinator as it left. The chief's removal is proven with a chief added
-//! after it: two participants, the old one's token revoked and its handle archived, the new one
-//! with a window of its own and none of the old one's mail.
+//! nothing; `coordinator.remove` takes only `to`, the one coordinator that inherits, refuses with
+//! nothing written, and answers the coordinator as it left. The chief's removal is proven with a
+//! chief added after it: two participants, the old one's token revoked and its handle archived,
+//! the new one with a window of its own and none of the old one's mail.
 
 use super::members::{staffing, Staffing};
 use super::*;
@@ -107,7 +107,7 @@ async fn coordinator_leaving_reads_what_would_be_handed_over_and_wakes_nothing()
                 .await;
             assert_eq!(
                 read,
-                json!({ "ok": true, "features": [], "tasks": 0, "ownSteps": 0, "questions": 0,
+                json!({ "ok": true, "tasks": 0, "ownSteps": 0, "questions": 0,
                         "toDecide": 0, "default": "chief" })
             );
             let chief_leaving = staffing
@@ -134,65 +134,71 @@ async fn coordinator_leaving_reads_what_would_be_handed_over_and_wakes_nothing()
         .await;
 }
 
-/// `coordinator.remove` takes a handover only of its shape; a handover the ledger refuses
-/// (an inheritor that is no coordinator, itself, a feature not its own) is refused too. Each
-/// refusal writes nothing, closes no window and wakes nothing.
+/// `coordinator.remove` takes `to`, a coordinator's handle as it is written, and no handover;
+/// an inheritor the ledger refuses (one that is no coordinator, itself, a handle with its `@`) is
+/// refused too. Each refusal writes nothing, closes no window and wakes nothing.
 #[tokio::test]
-async fn coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_writes_nothing() {
+async fn coordinator_remove_takes_only_to_and_a_refusal_writes_nothing() {
     LocalSet::new()
         .run_until(async {
             let staffing = staffing();
             let lead = staffing.with_a_lead().await;
-            let task = staffing
-                .rig
-                .kit
-                .give(staffing.project, "chief", "Not lead-1's feature")
-                .task
-                .number;
-            let shape = "handover is { features: { \"T-9\": \"lead-2\" }, rest: \"lead-1\" }, each part left out or given";
-            let malformed: Vec<(Value, String)> = vec![
-                (json!(null), format!("{shape}, not null")),
-                (json!("chief"), format!("{shape}, not \"chief\"")),
-                (json!([]), format!("{shape}, not []")),
-                (json!({ "heir": "chief" }), format!("{shape}: heir is no part of it")),
-                (json!({ "rest": 5 }), format!("{shape}: rest names a coordinator, not 5")),
-                (json!({ "rest": "" }), format!("{shape}: rest names a coordinator, not \"\"")),
-                (json!({ "rest": null }), format!("{shape}: rest names a coordinator, not null")),
-                (json!({ "features": [] }), format!("{shape}: features is an object, not []")),
-                (json!({ "features": { "9": "chief" } }), format!("{shape}: 9 is no task, as T-9 is")),
-                (json!({ "features": { "T-09": "chief" } }), format!("{shape}: T-09 is no task, as T-9 is")),
-                (json!({ "features": { "T-": "chief" } }), format!("{shape}: T- is no task, as T-9 is")),
-                (json!({ "features": { "t-9": "chief" } }), format!("{shape}: t-9 is no task, as T-9 is")),
-                (json!({ "features": { "T-9": null } }), format!("{shape}: T-9 goes to a coordinator, not null")),
-                (json!({ "features": { "T-9": 3 } }), format!("{shape}: T-9 goes to a coordinator, not 3")),
-                (json!({ "rest": "lead-7" }), "@lead-7 can't inherit: it is no coordinator of this project".to_owned()),
-                (json!({ "rest": "lead-1" }), "@lead-1 can't inherit: it is no coordinator of this project".to_owned()),
+            let handover = "coordinator.remove takes to: \"lead-1\", not a handover";
+            let shape = "to names a coordinator, as \"lead-1\", not";
+            let unknown = "can't inherit: it is no coordinator of this project";
+            let refusals: Vec<(Value, String)> = vec![
                 (
-                    json!({ "features": { format!("T-{task}"): "chief" } }),
-                    format!("T-{task} is no feature of @lead-1's"),
+                    json!({ "handover": { "rest": "chief" } }),
+                    handover.to_owned(),
                 ),
+                (json!({ "handover": null }), handover.to_owned()),
+                (
+                    json!({ "handover": {}, "to": "chief" }),
+                    handover.to_owned(),
+                ),
+                (json!({ "to": null }), format!("{shape} null")),
+                (json!({ "to": 5 }), format!("{shape} 5")),
+                (json!({ "to": "" }), format!("{shape} \"\"")),
+                (json!({ "to": [] }), format!("{shape} []")),
+                (
+                    json!({ "to": { "rest": "chief" } }),
+                    format!("{shape} {{\"rest\":\"chief\"}}"),
+                ),
+                (json!({ "to": "lead-7" }), format!("@lead-7 {unknown}")),
+                (json!({ "to": "lead-1" }), format!("@lead-1 {unknown}")),
+                (json!({ "to": "@lead-2" }), format!("@@lead-2 {unknown}")),
+                (json!({ "to": "@chief" }), format!("@@chief {unknown}")),
             ];
             let kicks = staffing.rig.kicks.get();
             let killed = staffing.rig.kit.host.killed().len();
-            for (handover, error) in malformed {
-                let refused = staffing
-                    .driven(
-                        "coordinator.remove",
-                        json!({ "project": staffing.project, "who": lead, "handover": handover }),
-                    )
-                    .await;
-                assert_eq!(refused, json!({ "ok": false, "error": error }), "{handover}");
+            for (asked, error) in refusals {
+                let mut body = json!({ "project": staffing.project, "who": lead });
+                body.as_object_mut()
+                    .unwrap()
+                    .extend(asked.as_object().unwrap().clone());
+                let refused = staffing.driven("coordinator.remove", body.clone()).await;
+                assert_eq!(refused, json!({ "ok": false, "error": error }), "{body}");
             }
             for (body, error) in [
-                (json!({ "project": staffing.project, "who": null }), "who is a whole number, not null"),
-                (json!({ "project": "one", "who": lead }), "project is a whole number, not one"),
+                (
+                    json!({ "project": staffing.project, "who": null }),
+                    "who is a whole number, not null",
+                ),
+                (
+                    json!({ "project": "one", "who": lead }),
+                    "project is a whole number, not one",
+                ),
                 (json!({ "project": 999, "who": lead }), "no project 999"),
             ] {
                 let refused = staffing.driven("coordinator.remove", body.clone()).await;
                 assert_eq!(refused, json!({ "ok": false, "error": error }), "{body}");
             }
             assert_eq!(staffing.rig.kicks.get(), kicks, "a refusal wakes nothing");
-            assert_eq!(staffing.rig.kit.host.killed().len(), killed, "no window closed");
+            assert_eq!(
+                staffing.rig.kit.host.killed().len(),
+                killed,
+                "no window closed"
+            );
             assert_eq!(staffing.removal_rows(), (0, 0));
             assert!(staffing.seat_now("lead-1").is_some());
         })
@@ -211,7 +217,7 @@ async fn a_lead_removed_from_the_page_is_answered_as_it_left_and_a_second_remova
             let removed = staffing
                 .driven(
                     "coordinator.remove",
-                    json!({ "project": staffing.project, "who": lead, "handover": { "rest": "chief" } }),
+                    json!({ "project": staffing.project, "who": lead, "to": "chief" }),
                 )
                 .await;
             assert_eq!(removed["ok"], true, "{removed}");
@@ -225,7 +231,10 @@ async fn a_lead_removed_from_the_page_is_answered_as_it_left_and_a_second_remova
             assert_eq!(staffing.removal_rows(), (1, 1));
             for operation in ["coordinator.remove", "coordinator.leaving"] {
                 let again = staffing
-                    .driven(operation, json!({ "project": staffing.project, "who": lead }))
+                    .driven(
+                        operation,
+                        json!({ "project": staffing.project, "who": lead }),
+                    )
                     .await;
                 assert_eq!(
                     again,

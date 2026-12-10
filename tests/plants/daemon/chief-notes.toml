@@ -315,10 +315,10 @@ runs = ["chief-notes-ledger"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/views.rs"
 find = '''
-              THEN coalesce(am.handle, a.handle) END AS member_left,
+              THEN coalesce(am.handle, a.handle) END AS member_left
 '''
 replace = '''
-              THEN NULL END AS member_left,
+              THEN NULL END AS member_left
 '''
 
 [[plant]]

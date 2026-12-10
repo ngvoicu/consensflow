@@ -6,9 +6,7 @@
 //! what they were asked.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 use cf_base::env::Env;
 use cf_base::refusal::Refusal;
@@ -437,44 +435,6 @@ pub enum CommandsSeen {
     Unanswered,
 }
 
-/// What git answered: the code it ended with, and what it wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitSaid {
-    pub code: i32,
-    pub out: String,
-    pub err: String,
-}
-
-/// What making a copy asks of the machine (`copies`): where copies are kept, git, and a
-/// thread for what waits on the disk.
-pub trait CopyHost {
-    /// The folder every project's copies are kept under (`copies` in ConsensFlow's home);
-    /// none where nothing names a home.
-    fn root(&self) -> Option<PathBuf>;
-
-    /// Runs git with `args` in `folder`, waited `limit` at most, with none of the variables
-    /// that would aim it elsewhere and none that would have it write on a read. `Err` where
-    /// it did not run or did not end in its time, with why, for the log.
-    fn git<'a>(
-        &'a self,
-        folder: &'a Path,
-        args: &'a [&'a str],
-        limit: Duration,
-    ) -> Work<'a, Result<GitSaid, String>>;
-
-    /// Runs git with this operation's reflog action, without changing the daemon's environment.
-    fn git_with_reflog<'a>(
-        &'a self,
-        folder: &'a Path,
-        args: &'a [&'a str],
-        action: &'a str,
-        limit: Duration,
-    ) -> Work<'a, Result<GitSaid, String>>;
-
-    /// `job`, which waits on the disk, done off the engine's thread.
-    fn off_thread(&self, job: Box<dyn FnOnce() + Send>) -> Work<'static, Result<(), String>>;
-}
-
 /// Everything the engine is made with: each seam shared, so a second
 /// engine can be made with the same ones (a restart's).
 #[derive(Clone)]
@@ -497,7 +457,6 @@ pub struct Seams {
     pub launch_files: Rc<dyn LaunchFiles>,
     pub spawn: Rc<dyn Spawn>,
     pub computer_use: Rc<dyn ComputerUse>,
-    pub copies: Rc<dyn CopyHost>,
     pub limits: Limits,
 }
 

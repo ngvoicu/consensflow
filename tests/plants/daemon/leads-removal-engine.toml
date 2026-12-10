@@ -29,7 +29,7 @@ meant = "a_request_the_write_would_refuse_closes_no_window_and_writes_nothing"
 runs = ["removal-engine"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "    let (left, _, _) = resolve(store, project, who, handover)?;\n    crate::handover::require_work_settled(store, project, &left)\n"
+find = "    resolve(store, project, who, handover)?;\n    Ok(())\n"
 replace = "    let _ = (store, project, who, handover);\n    Ok(())\n"
 
 [[plant]]
@@ -110,23 +110,23 @@ meant = "coordinator_leaving_reads_what_would_be_handed_over_and_wakes_nothing"
 runs = ["removal-page"]
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = "                | Self::CopiesBecause\n                | Self::CoordinatorLeaving\n"
-replace = "                | Self::CopiesBecause\n"
+find = "                | Self::ModelsGet\n                | Self::CoordinatorLeaving\n"
+replace = "                | Self::ModelsGet\n"
 
 [[plant]]
-name = "leads removal engine: a handover's unknown part is let through"
-meant = "coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_writes_nothing"
+name = "leads removal engine: coordinator.remove lets a handover key through"
+meant = "coordinator_remove_takes_only_to_and_a_refusal_writes_nothing"
 runs = ["removal-page"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = '''        .find(|key| !["features", "rest"].contains(&key.as_str()))'''
-replace = '''        .find(|key| key.is_empty())'''
+find = "    if body.get(\"handover\").is_some() {\n"
+replace = "    if false && body.get(\"handover\").is_some() {\n"
 
 [[plant]]
-name = "leads removal engine: a feature is named by a number with a leading zero"
-meant = "coordinator_remove_takes_a_handover_only_of_its_shape_and_a_refusal_writes_nothing"
+name = "leads removal engine: coordinator.remove lets an empty to through"
+meant = "coordinator_remove_takes_only_to_and_a_refusal_writes_nothing"
 runs = ["removal-page"]
 [[plant.edit]]
 file = "crates/cf-daemon/src/page/leads.rs"
-find = "                        && !digits.starts_with('0')\n"
-replace = "                        && !digits.starts_with('x')\n"
+find = "    let Some(handle) = to.as_str().filter(|handle| !handle.is_empty()) else {\n"
+replace = "    let Some(handle) = to.as_str() else {\n"

@@ -12,7 +12,7 @@ use crate::model::LedgerError;
 use crate::queue::{send, withdraw, Sent};
 use crate::store::Store;
 use crate::tasks::{call_off, Ending};
-use crate::views::ParticipantRow;
+use crate::views::{ParticipantRow, TaskRow};
 
 /// The human read a message in the app.
 pub(crate) fn mark_read(store: &mut Store, message_id: i64) -> Result<MessageView, LedgerError> {
@@ -55,13 +55,10 @@ pub(crate) fn approve_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
-        if crate::copies::land::is_held_landing(store, message_id)? {
-            // Its approval lands the feature, which the engine alone does.
-            return Err(LedgerError::refused_with(
-                "a-landing",
-                format!("message {message_id} is a landing: the engine lands it"),
-                409,
-            ));
+        // A landing a 3.0.7 feature held for the person: ConsensFlow lands nothing, so it is
+        // withdrawn, whichever of this and the startup comes first.
+        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {
+            return known_message(store, message_id);
         }
         store.db.execute(
             "UPDATE message SET state = 'queued' WHERE id = ?",
@@ -111,8 +108,8 @@ pub(crate) fn decline_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
-        if crate::copies::land::is_held_landing(store, message_id)? {
-            return crate::copies::land::decline_landing(store, message_id, by);
+        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {
+            return known_message(store, message_id);
         }
         if message.kind != "task" && message.kind != "answer" {
             return Err(LedgerError::refused_with(
@@ -124,7 +121,7 @@ pub(crate) fn decline_message(
         // Read before the decline withdraws it: a brief at the gate is held, whatever became of
         // the gate meanwhile, and the withdrawal would hide that.
         let held = match (message.kind.as_str(), message_task(store, message_id)?) {
-            ("task", Some(task)) => crate::features::any_brief_held(store, &task)?,
+            ("task", Some(task)) => brief_held(store, &task)?,
             _ => false,
         };
         withdraw(store, message_id, &format!("declined by @{by}"))?;
@@ -191,16 +188,6 @@ pub(crate) fn decline_message(
                 let requester_row = store.participant_row(task.requester_id)?;
                 let reader = crate::actor::addressee(store, &requester_row)?;
                 let requester = reader.handle.clone();
-                // A handed feature's owner that was given it hears of the end too; a held
-                // brief's title is its author's (`held`, read before the withdrawal).
-                let owner = if crate::features::is_feature(store, task.id)?
-                    && crate::features::owner_was_given(store, task)?
-                {
-                    let owner = crate::features::owner_of(store, task)?;
-                    Some(crate::actor::addressee(store, &owner)?)
-                } else {
-                    None
-                };
                 let off = call_off(store, message.project_id, task.number, by, Ending::Declined)?;
                 let titled = format!(
                     "@{by} declined T-{} ({}). It is cancelled.",
@@ -228,64 +215,9 @@ pub(crate) fn decline_message(
                     words_for(store, &reader)?,
                     off.dropped.said_to_reader(store, &reader)?
                 );
-                let by_row = store.participant_by_handle(message.project_id, by)?;
-                let mut told_ids: Vec<i64> = vec![by_row.id, reader.id];
                 let mut others: Vec<String> = vec![by.to_owned(), requester.clone()];
                 if requester_row.handle != requester {
                     others.push(requester_row.handle.clone());
-                }
-                // A feature can be sent back by its overseer rather than its requester.
-                // The person declining that message must tell its sender as well.
-                if crate::features::is_feature(store, task.id)? {
-                    let sender: Option<i64> = store.db.query_row(
-                        "SELECT sender_id FROM message WHERE id = ?",
-                        [message_id],
-                        |row| row.get(0),
-                    )?;
-                    if let Some(sender) = sender.filter(|sender| *sender != message.recipient_id) {
-                        let sender_row = store.participant_row(sender)?;
-                        let to = crate::actor::addressee(store, &sender_row)?;
-                        if !told_ids.contains(&to.id) {
-                            send(
-                                store,
-                                message.project_id,
-                                &Sent {
-                                    from: Some(by),
-                                    to: &to.handle,
-                                    to_id: Some(to.id),
-                                    task: Some(task.number),
-                                    body: &untitled,
-                                    kind: "note",
-                                    ..Sent::default()
-                                },
-                            )?;
-                            told_ids.push(to.id);
-                            others.push(to.handle.clone());
-                        }
-                        others.push(sender_row.handle);
-                    }
-                }
-                if let Some(owner) = owner.filter(|owner| !told_ids.contains(&owner.id)) {
-                    let declined = format!(
-                        "@{by} declined what @{} sent you on T-{}. It is cancelled.{}",
-                        requester_row.handle,
-                        task.number,
-                        off.dropped.said_to_reader(store, &owner)?
-                    );
-                    send(
-                        store,
-                        message.project_id,
-                        &Sent {
-                            to: &owner.handle,
-                            to_id: Some(owner.id),
-                            task: Some(task.number),
-                            body: &declined,
-                            kind: "note",
-                            ..Sent::default()
-                        },
-                    )?;
-                    told_ids.push(owner.id);
-                    others.push(owner.handle);
                 }
                 let others: Vec<&str> = others.iter().map(String::as_str).collect();
                 off.dropped
@@ -381,4 +313,122 @@ fn tell_by_id(
         json!({ "message": id, "kind": "note", "from": sender.handle, "to": to.handle }),
     )?;
     Ok(id)
+}
+
+/// Which held landings [`withdraw_held_landings`] withdraws.
+pub(crate) enum Which {
+    /// Every one: the startup's.
+    All,
+    /// The one message, where it is one: the person's approve or decline of it.
+    Message(i64),
+    /// Each of a coordinator's (sender and recipient): its removal's, which tells nobody.
+    Of(i64),
+}
+
+/// Why a held landing was withdrawn.
+const NO_LANDING: &str = "ConsensFlow no longer lands features";
+
+/// The landings a 3.0.7 feature held for the person (a note of its owner's to itself, at the
+/// gate for the landing), withdrawn: ConsensFlow lands nothing, and merges nothing. Each is
+/// cancelled once, its event read as withdrawn at the gate (`messages::may_read`), and its
+/// owner, while it is in the project, is told once, but at a removal. A second call finds none
+/// and writes nothing. The ids withdrawn.
+pub(crate) fn withdraw_held_landings(
+    store: &mut Store,
+    which: Which,
+) -> Result<Vec<i64>, LedgerError> {
+    store.write(|store| {
+        let (only, value) = match which {
+            Which::All => ("", None),
+            Which::Message(id) => (" AND m.id = ?1", Some(id)),
+            Which::Of(id) => (" AND m.sender_id = ?1", Some(id)),
+        };
+        let held: Vec<(i64, i64, Option<i64>, i64)> = store
+            .db
+            .prepare(&format!(
+                "SELECT m.id, m.project_id, t.number, m.sender_id FROM message m
+                   LEFT JOIN task t ON t.id = m.task_id
+                  WHERE m.kind = 'note' AND m.state = 'gated' AND m.reason = 'landing'
+                    AND m.sender_id = m.recipient_id{only}
+                  ORDER BY m.id"
+            ))?
+            .query_map(rusqlite::params_from_iter(value), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut withdrawn = Vec::new();
+        for (id, project, number, owner) in held {
+            let changed = store.db.execute(
+                "UPDATE message SET state = 'cancelled', reason = ?2
+                  WHERE id = ?1 AND state = 'gated' AND reason = 'landing'",
+                params![id, NO_LANDING],
+            )?;
+            if changed == 0 {
+                continue;
+            }
+            store.log(
+                project,
+                "message.cancelled",
+                json!({ "message": id, "reason": NO_LANDING, "gated": true }),
+            )?;
+            withdrawn.push(id);
+            if matches!(which, Which::Of(_)) {
+                continue;
+            }
+            let owner = store.participant_row(owner)?;
+            if let (None, Some(number)) = (owner.left_at.as_ref(), number) {
+                send(
+                    store,
+                    project,
+                    &Sent {
+                        to: &owner.handle,
+                        to_id: Some(owner.id),
+                        task: Some(number),
+                        kind: "note",
+                        body: &landing_withdrawn(number),
+                        ..Sent::default()
+                    },
+                )?;
+            }
+        }
+        Ok(withdrawn)
+    })
+}
+
+/// What the owner of a withdrawn landing is told: of that one landing, never of what is left
+/// on disk.
+fn landing_withdrawn(number: i64) -> String {
+    format!(
+        "A held landing for T-{number} was withdrawn: ConsensFlow no longer lands features, and nothing was merged. Its branch and its folder are as they were; merge it yourself if it is still wanted."
+    )
+}
+
+/// Whether `task`'s brief is still its author's alone, read before a step takes the brief away:
+/// one at the gate is held; one that reached a window (delivered, read, or on its way with its
+/// hand-over let go, `handed_at`) is not; one queued, or on its way and not handed yet, passed
+/// the gate but reached nothing, held only while the project is suspended; with none, nothing
+/// has passed the gate, and the project's gate says.
+pub(crate) fn brief_held(store: &Store, task: &TaskRow) -> Result<bool, LedgerError> {
+    let states: Vec<String> = store
+        .db
+        .prepare(
+            "SELECT CASE WHEN state = 'delivering' AND handed_at IS NULL THEN 'queued'
+                         ELSE state END
+             FROM message WHERE task_id = ?1 AND kind = 'task'",
+        )?
+        .query_map(params![task.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if states.iter().any(|state| state == "gated") {
+        return Ok(true);
+    }
+    let project = store.project_row(task.project_id)?;
+    if states
+        .iter()
+        .any(|state| matches!(state.as_str(), "delivering" | "delivered" | "read"))
+    {
+        return Ok(false);
+    }
+    // Queued, it passed the gate; with no message yet, nothing has.
+    let waits = states.iter().any(|state| state == "queued");
+    Ok(project.state == "suspended" || (!waits && project.gate == 1))
 }

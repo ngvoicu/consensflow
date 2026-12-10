@@ -116,16 +116,7 @@ impl Dispatcher {
                     })
                     .map(|p| p.handle.as_str())
             });
-            let own_copy = task.as_ref().is_some_and(|task| task.task.copy.is_some());
-            let instructions = crate::roles::with_member_task(instructions, lead, own_copy);
-            if participant.role == "integrator"
-                && task.as_ref().is_some_and(|task| task.task.under.is_some())
-            {
-                crate::roles::with_feature_integrator(instructions, own_copy)
-                    .map_err(|cause| EngineError::said("no-role-text", cause.to_string()))?
-            } else {
-                instructions
-            }
+            crate::roles::with_member_task(instructions, lead)
         } else {
             instructions
         };

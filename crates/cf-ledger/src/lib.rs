@@ -18,8 +18,6 @@
 mod actor;
 mod board;
 mod conversations;
-mod copies;
-mod features;
 pub mod handles;
 mod handover;
 mod holding;
@@ -69,13 +67,6 @@ pub use conversations::{
     ChiefSwitch, HistoryAsk, TranscriptBoundary, FIELD_MAX, HISTORY_FIND_MAX, HISTORY_PART,
     HISTORY_SCAN_BYTES, ID_SHOWN, NATIVE_SESSION_MAX, TRANSCRIPT_ITEM_MAX,
 };
-pub use copies::ChangesBasis;
-pub use copies::{
-    AcceptPlan, ApprovedLanding, Bring, Brought, Carried, CopyDelivery, CopyRow, CopyWords, Freed,
-    Kept, Landed, LandingAttempt, LandingPlan, Look, Named, RemovePlan, RemovedCopy, Seen,
-    StoppedRemove, ToLook, KEPT_PAGE, LANDING,
-};
-pub use features::{ChangeBasis, FeatureChange, NewCheck, NewFeature};
 pub use handover::{SummaryOf, SummaryState};
 pub use holding::{QuestionStamp, WindowHolding};
 pub use lead_switch::{LEAD_AFRESH, LEAD_HANDOVER, LEAD_SWITCH_ASKED};
@@ -96,10 +87,10 @@ pub use messages::{
 pub use model::LedgerError;
 pub use page_reads::PAGE_BYTES;
 pub use projects::{
-    launch_size, parse_advisor_tool, parse_build_folders, parse_compaction, parse_description,
-    parse_name, parse_own_hands, parse_prompt_suggestion, parse_staff_rules, works_with_own_hands,
-    NewChief, NewMember, NewProject, BUILD_FOLDERS_MOST, COMPACTION_DEFAULT, COMPACTION_MAX,
-    COMPACTION_MIN, STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
+    launch_size, parse_advisor_tool, parse_compaction, parse_description, parse_name,
+    parse_own_hands, parse_prompt_suggestion, parse_staff_rules, works_with_own_hands, NewChief,
+    NewMember, NewProject, COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN,
+    STAFF_RULES_MAX_BYTES, STAFF_RULES_MAX_LINES,
 };
 pub use queue::{OVER, SHOWN};
 pub use removal::{Handover, Leaving, Removed};
@@ -110,8 +101,8 @@ pub use specs::SpecsChange;
 pub use staff::MemberEdit;
 pub use staff::{BackupCandidate, Candidate, HoldKind, StaffMember};
 pub use tasks::{
-    asked_role, lead_takes_new_work, reopen_or_accept, window_closed, NewTask, PlanCreated,
-    PlanSection, PlanTask, OF_TAKES_A_NEW_WINDOW, RESUME_WORDS, SAME_ERROR_WITHIN_MS,
+    asked_role, reopen_or_accept, window_closed, NewTask, PlanCreated, PlanSection, PlanTask,
+    RESUME_WORDS, SAME_ERROR_WITHIN_MS,
 };
 pub use tasks::{resumed_in_vain, RetryFact, RetryHold, RetryPlan, NEVER_BEGAN};
 pub use waiting_questions::{Expected, QuestionWait, Withheld};

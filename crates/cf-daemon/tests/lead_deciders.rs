@@ -34,12 +34,6 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
-        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
-        opening: Rc::new(|_, _| panic!("unused opening")),
-        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
-        accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
-        landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
-        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         fact_window: Rc::new(|_, _| None),
         closing: Default::default(),
@@ -71,25 +65,11 @@ async fn a_window_removed_while_its_cf_task_done_is_on_its_way_finishes_nothing(
         )
         .unwrap()
         .handle;
-    let feature = w
-        .ledger
-        .open_feature(
-            w.project,
-            &cf_ledger::NewFeature {
-                owner: lead.clone(),
-                requester: lead.clone(),
-                brief: "The site".into(),
-                ..cf_ledger::NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number;
     let task = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
-                feature: Some(feature),
                 from: lead,
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

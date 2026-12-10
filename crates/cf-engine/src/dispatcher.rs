@@ -43,7 +43,6 @@ use crate::background::leaving;
 use crate::chief_model::held_for_no_default;
 use crate::chief_switch::{SwitchTo, Switched};
 use crate::computer_use::ComputerUseState;
-use crate::copies::CopiesState;
 use crate::pacing::{self, Frontier};
 use crate::privacy::PrivacyState;
 use crate::record::Record;
@@ -132,8 +131,6 @@ pub struct Dispatcher {
     pub(crate) steps: StepsState,
     /// What was told of macOS privacy dialogs raised in the app's name (`privacy`).
     pub(crate) privacy: PrivacyState,
-    /// The turns the makings of each project's copies take (`copies`).
-    pub(crate) copies: CopiesState,
     /// The pane each message handed once (`Window::sent_once`) was written into, by this
     /// process: a hand-over into a pane its recipient has no more is over (`deliveries`,
     /// T-2587).
@@ -159,7 +156,6 @@ impl Dispatcher {
             computer_use: ComputerUseState::default(),
             steps: StepsState::default(),
             privacy: PrivacyState::default(),
-            copies: CopiesState::default(),
             handed_into: RefCell::new(HashMap::new()),
         })
     }
@@ -1118,7 +1114,6 @@ impl Dispatcher {
             self.forget_retired(&retired);
             self.changed();
         }
-        self.free_builds_due().await?;
         let listed = self.seams.ledger.borrow().projects()?;
         let mut projects = Vec::with_capacity(listed.len());
         for project in listed {
@@ -1268,7 +1263,7 @@ impl Dispatcher {
         // such a task on only where the turn that got through marks the member back first; the
         // exit does not.
         // A lead's window is never collected, here or at a pass: only its own `cf task done`
-        // ends a feature, and words it said to the person before it went are no result.
+        // ends its task, and words it said to the person before it went are no result.
         // The chief's too, once the project has a lead: its exit closes its lane alone.
         if lane_alone(&project, participant) {
             return Ok(());

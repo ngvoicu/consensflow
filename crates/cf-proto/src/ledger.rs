@@ -86,146 +86,6 @@ pub struct ParticipantView {
     /// that every other participant reads as it always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<LeadView>,
-    /// The copy a session's window works in: none, and the project's folder. Said only where
-    /// there is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub copy: Option<CopyView>,
-}
-
-/// A copy of the project's code, a line of work's folder and branch, as far as it is named and
-/// made. Each field after the task is said once it is known.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CopyView {
-    /// The number of the task it was made for.
-    pub task: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    /// The commit it began at.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub made_at: Option<String>,
-    /// When the person removed its folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub removed_at: Option<String>,
-}
-
-/// A project's switch of copies and the paths freed in a cancelled task's copy.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectCopies {
-    pub on: bool,
-    pub build_folders: Vec<String>,
-}
-
-/// What an accept brought: the commit, the branch it is in, and when.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BroughtView {
-    pub head: String,
-    pub into: String,
-    pub at: String,
-}
-
-/// A feature's owner's last look at what a landing would bring.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Looked {
-    pub head: String,
-    pub target: String,
-    pub branch: String,
-    pub at: String,
-}
-
-/// What a task that is a feature says besides its task.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureView {
-    pub owner: String,
-    /// Who oversees it, read as the view is: the chief where there is one and it is not the
-    /// owner, else the person.
-    pub overseer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copy: Option<CopyView>,
-    /// Why it has no copy, where the project can have none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_copy_because: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub looked: Option<Looked>,
-    /// Each landing, oldest first: left out where it never landed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub landed: Vec<Landing>,
-    /// Checks recorded for the feature, oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checked: Vec<Check>,
-}
-
-/// A check of a particular commit; independence is read from the board.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Check {
-    pub head: String,
-    pub result: String,
-    pub by: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    pub words: String,
-    pub recorded_by: String,
-    pub at: String,
-    pub independent: bool,
-}
-
-/// What `cf feature look` saw: what a landing would bring onto the project's branch as it is
-/// now (`target..head`), and what is not accepted under the feature yet.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureLook {
-    /// The feature's number.
-    pub task: i64,
-    /// The feature's branch head, which would land.
-    pub head: String,
-    /// The project's branch head now.
-    pub target: String,
-    /// The project's branch.
-    pub branch: String,
-    /// The feature's own branch and folder.
-    pub feature_branch: String,
-    pub folder: String,
-    /// How many commits would land, and the subjects of the first 30, oldest first.
-    pub commits: u64,
-    pub subjects: Vec<String>,
-    /// Each file that would change, with its lines added and removed (none for a binary).
-    pub files: Vec<LookFile>,
-    /// The tasks under the feature not accepted yet: number and state.
-    pub unaccepted: Vec<UnderTask>,
-}
-
-/// A file a landing would change.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LookFile {
-    pub path: String,
-    pub added: Option<u64>,
-    pub removed: Option<u64>,
-}
-
-/// A task under a feature, by number and state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UnderTask {
-    pub number: i64,
-    pub state: String,
-}
-
-/// A feature's landing: the commit that landed, on which branch, what the branch was before,
-/// who landed it and when. Written once, by the landing alone.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Landing {
-    pub head: String,
-    pub branch: String,
-    pub target_was: String,
-    pub by: String,
-    pub at: String,
 }
 
 /// What a lead leads, and whether it works with its own hands.
@@ -296,9 +156,6 @@ pub struct ProjectView {
     /// The person has the chief work itself; omitted while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub own_hands: bool,
-    /// The switch of copies and its build folders: said only where either is set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub copies: Option<ProjectCopies>,
 }
 
 impl ProjectView {
@@ -330,10 +187,6 @@ pub struct DeletedProject {
     pub sessions: i64,
     pub tasks: i64,
     pub messages: i64,
-    /// The copies it leaves on disk: deleting a project removes no folder and no branch (D1a
-    /// decision 42).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub copies: Vec<CopyView>,
 }
 
 /// One event of a project's log.
@@ -664,25 +517,6 @@ pub struct TaskView {
     /// which is every task a project with no lead holds, so those read as they always did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
-    /// The copy whose work its accept brings in. Said only where there is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub copy: Option<CopyView>,
-    /// Whether it was asked to work in the project's folder (`--here`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub here: bool,
-    /// What its accept brought. Said only once one did.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub brought: Option<BroughtView>,
-    /// The feature it is under (`T-9`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub under: Option<String>,
-    /// What it says as a feature, where it is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<FeatureView>,
-    /// The handed feature it is under whose copy is not made yet: it waits on the board, as
-    /// for a need, and no window is given it until the feature's brief has made the copy.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub awaits_copy: Option<i64>,
 }
 
 /// A retry on its way for a task's window.
@@ -930,19 +764,9 @@ pub struct TaskCard {
     /// The retry its window has on its way ([`TaskView::retry`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry: Option<TaskRetry>,
-    /// The feature whose copy it waits for ([`TaskView::awaits_copy`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub awaits_copy: Option<i64>,
     /// Who added it, where its requester changed since ([`TaskView::added_by`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_by: Option<String>,
-    /// The feature it is under, `T-9` ([`TaskView::under`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub under: Option<String>,
-    /// What it says as a feature, where it is one: its owner, overseer, branch, what landed
-    /// and what was checked ([`TaskView::feature`]). The board tells whose a feature is by it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<FeatureView>,
 }
 
 impl TaskCard {
@@ -971,10 +795,7 @@ impl TaskCard {
             result,
             aside: task.aside,
             retry: task.retry,
-            awaits_copy: task.awaits_copy,
             added_by: task.added_by,
-            under: task.under,
-            feature: task.feature,
         }
     }
 }
@@ -1116,7 +937,6 @@ mod tests {
             member: Some("zeus".into()),
             session: Some("amber-pine".into()),
             lead: None,
-            copy: None,
         };
         assert_eq!(
             serde_json::to_string(&view).unwrap(),
@@ -1158,7 +978,6 @@ mod tests {
             member: None,
             session: None,
             lead: None,
-            copy: None,
         };
         assert_eq!(
             serde_json::to_string(&chief).unwrap(),

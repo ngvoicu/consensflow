@@ -1,9 +1,7 @@
 import { button, element, redraw } from '../dom.js'
 import { initializeUpdates } from '../updates.js'
 import { BoardView, TaskDrawer } from './board.js'
-import { ChangesViewer } from './changes.js'
 import { focusWhatIsClicked } from './click-focus.js'
-import { leftOnDisk, showDeleted } from './copies.js'
 import { NewProjectDialog, ProjectSettingsDialog, SwitchChiefDialog } from './dialogs.js'
 import { listenForFileDrops } from './file-drop.js'
 import { HandoverDialog } from './handover-dialog.js'
@@ -11,7 +9,6 @@ import { HistoryViewer } from './history-viewer.js'
 import { Layout } from './layout.js'
 import { LeadDialog } from './lead-dialog.js'
 import {
-  boardTasks,
   hueOf,
   isLeadHandle,
   isRetiredChiefHandle,
@@ -19,8 +16,6 @@ import {
   ownerOf,
   ownersShown,
   scopeOf,
-  tasksUnder,
-  underOf,
 } from './leads.js'
 import { ProjectMenu } from './project-menu.js'
 import { poolName, readRoles } from './roles.js'
@@ -231,31 +226,6 @@ const tryAgain = (participant) =>
     note(`Trying @${participant.handle} again: what waited for it goes on.`)
   })
 
-// Changes (CPT-10): what a task changed in its copy, or what a feature would land, for the project
-// it was opened in while that is the one chosen.
-const changesViewer = new ChangesViewer($('#changes-dialog'), {
-  daemon,
-  selected: () => state.selected,
-})
-
-/**
- * The Changes viewer opened on task `number` of `project`, as `task` says it (its drawer's view,
- * or its card on the board): its title, whether it is a feature and has landed, and its copy's
- * folder, beside the project's own.
- */
-function openChanges(project, number, task) {
-  const copy = task?.feature?.copy ?? task?.copy
-  changesViewer.open({
-    project,
-    task: number,
-    title: task?.title ?? '',
-    feature: Boolean(task?.feature),
-    landed: (task?.feature?.landed?.length ?? 0) > 0,
-    folder: copy?.folder ?? null,
-    directory: state.projects.find((one) => one.id === project)?.directory ?? null,
-  })
-}
-
 // A crowded cell's cards are listed in the stack dialog, the board's own.
 const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onRead: (message) => act(() => daemon('message.read', { message: message.id })),
@@ -279,11 +249,7 @@ const board = new BoardView(boardRoot, $('#stack-dialog'), {
   onApprove: (message) =>
     act(async () => {
       await daemon('message.approve', { message: message.id })
-      note(
-        message.kind === 'note' && message.reason === 'landing'
-          ? `m-${message.id} approved; @${message.sender} is told what happened.`
-          : `m-${message.id} goes on to @${message.recipient}.`,
-      )
+      note(`m-${message.id} goes on to @${message.recipient}.`)
     }),
   onDecline: (message) =>
     act(async () => {
@@ -293,13 +259,6 @@ const board = new BoardView(boardRoot, $('#stack-dialog'), {
   // Each control acts on the project of the board it is on: not yet the one
   // the human just chose, while that one's board is on its way.
   onOpenTask: (number) => act(() => openTask(state.board.project.id, number)),
-  // A landing held at the gate: what its feature would land.
-  onChanges: (number) =>
-    openChanges(
-      state.board.project.id,
-      number,
-      boardTasks(state.board).find((task) => task.number === number),
-    ),
   onShowTerminal: (participant, opened) => showSession(participant, opened),
   onHideTerminal: (participant) => hideSession(participant),
   onTryAgain: (participant) => tryAgain(participant),
@@ -358,14 +317,6 @@ const drawer = new TaskDrawer($('#task-drawer'), {
   onTryAgain: (participant) => tryAgain(participant),
   // A removed lead's history, from the drawer of a task that was its.
   onHistory: (participant) => void historyViewer.open(participant),
-  // A feature's task, or the feature a task is under, from the drawer.
-  onOpenTask: (number) => act(() => openTask(state.board.project.id, number)),
-  // A feature sent back to its owner by the person, with what is wrong (`feature.reopen`).
-  onSendBack: (task, words) =>
-    act(async () => {
-      await daemon('feature.reopen', { project: task.projectId, task: task.number, words })
-      note(`T-${task.number} is sent back to its owner, with your words: it is at work again.`)
-    }),
   onFinish: (task) =>
     act(async () => {
       const { jobs = 0, agents = 0 } = await daemon('task.finish', {
@@ -394,8 +345,6 @@ const drawer = new TaskDrawer($('#task-drawer'), {
       note(resumed.state === 'open' ? back : `T-${task.number} resumes in @${resumed.assignee}.`)
     }),
   onDelete: (task) => askToDeleteTasks(task.projectId, [task.number], `Delete T-${task.number}?`),
-  // What the task changed in its copy, or what the feature would land.
-  onChanges: (task) => openChanges(task.projectId, task.number, task),
   // The drawer covers the dock: it closes, and the task's window is in front.
   onShowTerminal: (participant, opened) => {
     closeTask()
@@ -621,7 +570,8 @@ function terminalOf(task) {
  * (`lead-N`) or a retired chief (`chief-N`, the handle the ledger gave it as it left), by the
  * handle it has now, which its History is read by: `{ handle, how }`, `added` where it gave the
  * task (its `addedBy` once its requester changed, or its own step's requester) and `done` where
- * it held it (a feature that failed with it); else null. A member who left is none of these.
+ * it held it (a task another coordinator gave it, failed with it); else null. A member who
+ * left is none of these.
  */
 function removedLeadOf(task, board) {
   const on = (handle) => (board?.lanes ?? []).some((lane) => lane.participant.handle === handle)
@@ -633,48 +583,32 @@ function removedLeadOf(task, board) {
 }
 
 /**
- * Whose `task` is, for its drawer, where the board shown has leads or features, or the task was a
- * lead's (LEAD-02): the chief's, a lead's or the person's by name, what the lead leads, who
- * oversees a feature, the feature a task is under and the tasks under a feature, the lead that
- * does it where it is not its own, and a lead that was removed, whose history opens from there;
- * and whether its assignee is the chief or a lead, whose own work is neither paused, finished
- * nor reassigned from the drawer.
+ * Whose `task` is, for its drawer, where the board shown has leads, or the task was a lead's
+ * (LEAD-02): its requester's, the chief's, a lead's or the person's by name, what the lead leads,
+ * the lead that does it where it is not its own, and a lead that was removed, whose history
+ * opens from there; and whether its assignee is the chief or a lead, whose own work is neither
+ * paused, finished nor reassigned from the drawer.
  */
 function whoseTask(task) {
   const board = state.board
   const assignee = board?.lanes.find((l) => l.participant.handle === task.assignee)?.participant
-  const said = {
-    coordinated: assignee !== undefined && coordinates(assignee),
-    underIt: task.feature ? tasksUnder(task.number, board) : [],
-  }
+  const said = { coordinated: assignee !== undefined && coordinates(assignee) }
   const removed = removedLeadOf(task, board)
-  if (!ownersShown(board) && removed === null && !task.feature) return said
+  if (!ownersShown(board) && removed === null) return said
   const { handle, lead } = ownerOf(task, board)
   const doer =
-    assignee !== undefined &&
-    isLead(assignee) &&
-    assignee.handle !== lead?.participant.handle &&
-    !task.feature
+    assignee !== undefined && isLead(assignee) && assignee.handle !== lead?.participant.handle
       ? assignee
       : null
-  const number = underOf(task)
-  const feature = number === null ? null : boardTasks(board).find((each) => each.number === number)
   said.owner = {
     name: lead ? leadName(lead.participant) : handle === 'human' ? 'You' : 'The chief',
     hue: (lead ? hueOf(lead.participant.handle, board) : hueOf(handle, board)) ?? 'human',
     scope: lead ? scopeOf(lead.participant) : null,
     doneBy: doer ? leadName(doer) : null,
     removed,
-    feature: Boolean(task.feature),
-    overseer: task.feature ? overseerSaid(task.feature) : null,
-    under: number === null ? null : { number, title: feature?.title ?? '' },
   }
   return said
 }
-
-/** Who oversees a feature, as its drawer says it: the chief, or the person. */
-const overseerSaid = (feature) =>
-  feature.overseer === 'human' ? 'you oversee it' : 'the chief oversees it'
 
 function closeTask() {
   state.openTask = null
@@ -823,7 +757,7 @@ function render() {
   projectTitle.textContent = project?.name ?? 'No project'
   projectDirectory.textContent = project?.directory ?? ''
   // What For you lists for the human, shown or not: their unread notes, the questions put to them
-  // still to answer and a lead's feature results still to read (LEAD-36).
+  // still to answer and the results of a lead's tasks still to read (LEAD-36).
   const waiting = state.inbox.total
   inboxButton.textContent = waiting === 0 ? 'Inbox' : `Inbox (${waiting})`
   inboxButton.dataset.waiting = String(waiting > 0)
@@ -875,21 +809,9 @@ $('#delete-confirm').addEventListener('click', () => {
   deleteDialog.close()
   if (project === null) return
   void act(async () => {
-    const { project: deleted } = await daemon('project.delete', { project: project.id })
+    await daemon('project.delete', { project: project.id })
     if (state.selected === project.id) state.selected = null
-    // A delete removes no copy's folder and no branch: what it left on disk is said, and where.
-    const copies = deleted?.copies ?? []
-    const left = leftOnDisk(project.name, copies)
-    if (left === null) {
-      note(`${project.name} is deleted.`)
-      return
-    }
-    note(left)
-    showDeleted(
-      $('#deleted-dialog'),
-      { ...project, directory: deleted.directory ?? project.directory },
-      copies,
-    )
+    note(`${project.name} is deleted.`)
   })
 })
 deleteDialog.addEventListener('close', () => {

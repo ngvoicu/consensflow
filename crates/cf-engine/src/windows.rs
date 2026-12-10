@@ -26,9 +26,8 @@ use serde_json::{json, Value};
 
 use crate::at_work::OnWork;
 use crate::chief_model::ChiefRuns;
-use crate::copies::{CopyFailure, Unready};
 use crate::deliveries::Delivering;
-use crate::delivery_text::{brief_first, naming_the_copy};
+use crate::delivery_text::brief_first;
 use crate::dispatcher::{is_lead, Dispatcher};
 use crate::host::{EngineHost, Killed, OpenPane, Opened};
 use crate::ownership::Kept;
@@ -556,7 +555,7 @@ fn owe(mut delivering: Delivering, planned: &Planned) -> Delivering {
 /// had asked when the first message was begun, which the new window owes nothing
 /// for.
 struct Planned {
-    /// The folder the window works in (`copies`).
+    /// The folder the window works in: the project's (`folder::project_folder`).
     directory: String,
     window: Rc<dyn Window>,
     keys: Interrupt,
@@ -721,11 +720,6 @@ impl Dispatcher {
         participant: &ParticipantView,
         message: Option<MessageView>,
     ) -> Result<(), EngineError> {
-        if let Some(first) = &message {
-            if !self.ready_for_feature(participant, first).await? {
-                return Ok(());
-            }
-        }
         // A window whose open went unanswered is ended before another opens; until the
         // host says it has, the launch waits for the next step.
         if !self.end_abandoned(record).await? {
@@ -868,8 +862,6 @@ impl Dispatcher {
         // The stops the plan read as it began its first message, which a failed plan tells a
         // later pause by: none where it failed before that.
         let mut asked_before = None;
-        // Why its copy could not be had, where the plan failed so.
-        let mut uncopied = None;
         // Boxed, so that the work of an operation that launches stays small
         // (`dispatcher::tests`): the plan asks the harness and prepares the window,
         // and what it comes to is held on the heap through the waits after it.
@@ -884,7 +876,6 @@ impl Dispatcher {
             role,
             prelude,
             &mut asked_before,
-            &mut uncopied,
         ))
         .await
         {
@@ -906,22 +897,18 @@ impl Dispatcher {
                     );
                 }
                 // What the adapter said is its own: the log has it, and a note says the stage.
-                let stage = if uncopied.is_some() {
-                    Stage::Copy
-                } else {
-                    Stage::Prepare
-                };
-                let why = if let Some(failure) = uncopied {
-                    Why::Copy(failure)
-                } else if cause.refusal().code == "no-adapter" {
+                let why = if cause.refusal().code == "no-adapter" {
                     Why::NoAdapter
                 } else if let Some((step, seconds)) = cf_harness::late_step(&cause.to_string()) {
                     Why::Late(step, seconds)
                 } else {
                     Why::Unsaid
                 };
-                let said =
-                    self.startup_words(participant, Startup::new(stage, why), &cause.to_string());
+                let said = self.startup_words(
+                    participant,
+                    Startup::new(Stage::Prepare, why),
+                    &cause.to_string(),
+                );
                 // A pause or a withdrawal while the plan was made ends the launch with no
                 // failure, as where the plan was made (T-2263); a project closed meanwhile
                 // is `launch_failed`'s to see.
@@ -1380,7 +1367,6 @@ impl Dispatcher {
         role: Option<RoleText>,
         prelude: Option<Prelude>,
         asked_before: &mut Option<Option<Stop>>,
-        uncopied: &mut Option<CopyFailure>,
     ) -> Result<Option<Planned>, EngineError> {
         // A member the update could not run on what it ran on (T-1202) opens no window on
         // its harness's default: its work goes back to the board, and the human hears why.
@@ -1420,6 +1406,16 @@ impl Dispatcher {
         let conversation = if participant.seat().coordinates() {
             conversation
         } else {
+            // A session that ran in a 3.0.7 copy opens in the project's folder afresh, once:
+            // its conversation there is ended before one is looked for (no-git §5.4).
+            if self
+                .seams
+                .ledger
+                .borrow_mut()
+                .leave_old_copy(participant.id)?
+            {
+                self.changed();
+            }
             let found = self.conversation_to_go_on_with(participant).await?;
             if self.launch_over(
                 record,
@@ -1527,21 +1523,10 @@ impl Dispatcher {
         } else {
             ChiefRuns::picked(participant)
         };
-        // The folder the window works in, as the system names it: its copy, made ready, or
-        // the project's. Chosen once, before its first use (D1a decision 20).
-        let directory = match self.window_folder(project, participant, owner).await {
-            Ok(folder) => folder.to_string_lossy().into_owned(),
-            Err(Unready::Copy(failed)) => {
-                *uncopied = Some(failed.why);
-                return Err(EngineError::said("copy-failed", failed.said));
-            }
-            Err(Unready::Engine(cause)) => return Err(cause),
-        };
-        // A feature's folder may have been switched to another branch since it was made:
-        // the first message says which it is on.
-        if let Some(begun) = &begun {
-            self.note_the_branch(begun.message.id).await?;
-        }
+        // The folder the window works in: the project's, as the system names it.
+        let directory = crate::folder::project_folder(project)
+            .to_string_lossy()
+            .into_owned();
         // A session plays the role of the task it was started for; a member
         // or the chief its own.
         let text = begun
@@ -1570,8 +1555,6 @@ impl Dispatcher {
                 specs.as_ref().map(ChiefSpecs::setting),
             )
         });
-        let also = self.also_for(project, participant).await?;
-        let also: Vec<&str> = also.iter().map(String::as_str).collect();
         // The program of the last window on its conversation was proven gone: nothing
         // of it writes on.
         let previous_gone = match &conversation {
@@ -1584,7 +1567,6 @@ impl Dispatcher {
             handle: &participant.handle,
             role: &participant.role,
             directory: &directory,
-            also: &also,
             resume,
             previous_gone,
             message: text.as_deref().filter(|_| !delivered),
@@ -1858,14 +1840,7 @@ impl Dispatcher {
         };
         Ok(ledger
             .first_received(message.recipient_id, thread.task.id)?
-            .map(|brief| {
-                let said = brief_first(&brief.message, &brief.carried, &cf);
-                match ledger.copy_words(brief.message.id)? {
-                    Some(copy) => Ok(naming_the_copy(&said, &copy)),
-                    None => Ok::<_, cf_ledger::LedgerError>(said),
-                }
-            })
-            .transpose()?)
+            .map(|brief| brief_first(&brief.message, &brief.carried, &cf)))
     }
 
     /// A launch that did not come up. A member's first message fails with

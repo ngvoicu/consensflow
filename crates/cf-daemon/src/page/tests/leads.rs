@@ -2,8 +2,7 @@
 //! operations): `lead.add` checks its pick as Add member and Switch chief check one, holds what
 //! it leads and its own hands, and launches its window; `lead.change` changes what it leads and
 //! its own hands; `lead.reopen` opens its window again; `member.back` brings a lead out of quota
-//! back as it brings the chief; `copies.because` says, before a lead is made, why its features
-//! could have no branch and folder of their own. A removed lead is refused `lead-removed`.
+//! back as it brings the chief. A removed lead is refused `lead-removed`.
 
 use super::members::{staffing, Staffing, LISTED_PICKS};
 use super::*;
@@ -291,35 +290,6 @@ async fn member_back_brings_a_lead_that_is_out_back_as_it_brings_the_chief() {
             assert_eq!(back["ok"], true, "{back}");
             assert_eq!(back["member"]["handle"], "lead-1");
             assert!(staffing.lead("lead-1").unwrap().out_until.is_none(), "back");
-        })
-        .await;
-}
-
-/// Before a lead is made the dialog says where its features will be built: a project whose
-/// folder is no git repository's root can have no copy, and `copies.because` says why in the
-/// feature record's words; one that can answers nothing.
-#[tokio::test]
-async fn copies_because_says_why_a_project_s_features_can_have_no_branch_of_their_own() {
-    LocalSet::new()
-        .run_until(async {
-            let staffing = staffing();
-            let answer = staffing
-                .driven("copies.because", json!({ "project": staffing.project }))
-                .await;
-            assert_eq!(answer["ok"], true, "{answer}");
-            let because = answer["noCopyBecause"].as_str().unwrap_or_default();
-            assert!(!because.is_empty(), "{answer}");
-            assert_eq!(
-                Some(because.to_owned()),
-                staffing
-                    .rig
-                    .kit
-                    .dispatcher
-                    .copies_because(staffing.project)
-                    .await
-                    .unwrap(),
-                "the engine's own words"
-            );
         })
         .await;
 }

@@ -82,7 +82,7 @@ fn a_removed_lead_s_history_is_read_by_its_handle_its_conversations_and_none() {
         let read = w.ledger.read_history(w.project, LEAD, &ask()).unwrap();
         read.entries[0].key
     };
-    remove(&mut w, LEAD, &[], None);
+    remove(&mut w, LEAD, None);
     assert_eq!(texts(&w, LEAD), ["first plan", "second plan"]);
     let part = w
         .ledger
@@ -90,7 +90,7 @@ fn a_removed_lead_s_history_is_read_by_its_handle_its_conversations_and_none() {
         .expect("a part of a removed lead's item");
     assert_eq!(part.text, "second plan");
     // lead-2 is removed with no conversation at all: an empty history, not a refusal.
-    remove(&mut w, "lead-2", &[], None);
+    remove(&mut w, "lead-2", None);
     assert_eq!(texts(&w, "lead-2"), Vec::<String>::new());
 }
 
@@ -99,7 +99,7 @@ fn a_retired_chief_s_history_is_its_own_and_the_new_chief_s_is_the_new_one_s() {
     let mut w = world();
     said(&mut w, "chief", "the old chief's plan");
     let old = pid(&w, "chief");
-    let removed = remove(&mut w, "chief", &[], Some(LEAD));
+    let removed = remove(&mut w, "chief", Some(LEAD));
     assert_eq!(removed.who.handle, "chief-1");
     assert_eq!(removed.who.id, old);
     assert_eq!(texts(&w, "chief-1"), ["the old chief's plan"]);
@@ -149,7 +149,7 @@ fn meeting_events(w: &World) -> Vec<serde_json::Value> {
 fn a_chief_s_removal_ends_the_meeting_and_a_chief_added_after_has_its_mail_at_once() {
     let mut w = world();
     w.ledger.set_meeting(w.project, true).expect("a meeting");
-    remove(&mut w, "chief", &[], Some(LEAD));
+    remove(&mut w, "chief", Some(LEAD));
     let project = w.ledger.project(w.project).unwrap().unwrap();
     assert_eq!(project.meeting, None, "the meeting ended with its chief");
     assert_eq!(
@@ -184,7 +184,7 @@ fn a_chief_s_removal_ends_the_meeting_and_a_chief_added_after_has_its_mail_at_on
 fn a_lead_s_removal_keeps_the_chief_s_meeting() {
     let mut w = world();
     w.ledger.set_meeting(w.project, true).expect("a meeting");
-    remove(&mut w, LEAD, &[], None);
+    remove(&mut w, LEAD, None);
     let project = w.ledger.project(w.project).unwrap().unwrap();
     assert!(project.meeting.is_some(), "the chief's meeting goes on");
     assert_eq!(meeting_events(&w), [json!({ "on": true })]);

@@ -225,7 +225,6 @@ struct Owned {
     handle: String,
     role: String,
     directory: String,
-    also: Vec<String>,
     resume: Option<String>,
     previous_gone: bool,
     message: Option<String>,
@@ -248,7 +247,6 @@ impl Owned {
             handle: own(launch.handle),
             role: own(launch.role),
             directory: own(launch.directory),
-            also: launch.also.iter().map(|folder| own(folder)).collect(),
             resume: launch.resume.map(own),
             previous_gone: launch.previous_gone,
             message: launch.message.map(own),
@@ -288,14 +286,12 @@ impl Owned {
             folder,
             skill,
         });
-        let also: Vec<&str> = self.also.iter().map(String::as_str).collect();
         work(&Launch {
             id: &self.id,
             project: self.project,
             handle: &self.handle,
             role: &self.role,
             directory: &self.directory,
-            also: &also,
             resume: self.resume.as_deref(),
             previous_gone: self.previous_gone,
             message: self.message.as_deref(),

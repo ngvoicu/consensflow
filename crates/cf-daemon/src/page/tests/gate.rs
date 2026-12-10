@@ -217,8 +217,8 @@ async fn approval_switched_off_on_the_page_wakes_the_dispatcher_and_leaves_what_
         .await;
 }
 
-/// A lead's feature in `held`'s project, its copy named and made in the ledger alone, looked
-/// at, and its landing held at the gate: the feature's number and the held message.
+/// A lead's feature in `held`'s project and a landing of it 3.0.7 held at the gate: the
+/// feature's number and the held message.
 fn held_landing(held: &Held) -> (i64, i64) {
     let context = &held.rig.kit;
     let mut ledger = context.ledger.borrow_mut();
@@ -236,82 +236,36 @@ fn held_landing(held: &Held) -> (i64, i64) {
         )
         .unwrap()
         .handle;
-    let number = ledger
-        .open_feature(
-            held.project,
-            &cf_ledger::NewFeature {
-                owner: lead.clone(),
-                requester: lead.clone(),
-                brief: "Resume".into(),
-                ..cf_ledger::NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number;
-    let copy = ledger
-        .copies(held.project)
-        .unwrap()
-        .into_iter()
-        .find(|copy| copy.task_number == number)
-        .unwrap()
-        .id;
-    ledger
-        .copy_named(
-            copy,
-            &cf_ledger::Named {
-                folder: "/nowhere/copies/T".into(),
-                branch: format!("cf/T-{number}"),
-                base: "b0".into(),
-            },
-        )
-        .unwrap();
-    ledger.copy_made(copy, &[]).unwrap();
-    ledger
-        .looked(
-            held.project,
-            number,
-            &lead,
-            &cf_ledger::Look {
-                head: "x1".into(),
-                target: "h0".into(),
-                branch: "main".into(),
-            },
-        )
-        .unwrap();
-    let cf_ledger::LandingPlan::Held { message } = ledger
-        .begin_landing(held.project, number, &lead, false)
-        .unwrap()
-    else {
-        panic!("the gate holds it");
-    };
-    (number, message.id)
+    let number = cf_ledger::testing::put_coordinator_task(
+        &ledger,
+        held.project,
+        &lead,
+        &lead,
+        "working",
+        "Resume",
+    );
+    cf_ledger::testing::make_feature(&ledger, held.project, number, false);
+    let message = cf_ledger::testing::put_held_landing(&ledger, held.project, number, &lead);
+    (number, message)
 }
 
+/// ConsensFlow lands nothing: the person's approval of a landing 3.0.7 held at the gate
+/// withdraws it, and its owner is told once that nothing was merged (no-git §5.2).
 #[tokio::test]
-async fn the_persons_approval_of_a_held_landing_is_the_engines_landing_and_its_owner_is_told() {
+async fn the_persons_approval_of_a_held_landing_withdraws_it_and_tells_its_owner() {
     LocalSet::new()
         .run_until(async {
             let held = held();
             let (number, landing) = held_landing(&held);
             let passed = ask(&held.app, "message.approve", json!({ "message": landing })).await;
-            // The engine tried to land it (this project's folder is no repository): the
-            // held note is read, never delivered, and its owner hears why nothing landed.
             assert_eq!(passed["ok"], true, "{passed}");
-            assert_eq!(passed["message"]["state"], "read");
-            let context = &held.rig.kit;
-            let told: Vec<String> = context
-                .task(held.project, number)
-                .messages
-                .into_iter()
-                .filter(|message| message.body.starts_with("The person approved"))
-                .map(|message| message.body)
-                .collect();
-            assert_eq!(told.len(), 1, "{told:?}");
-            assert!(told[0].contains("nothing landed"), "{}", told[0]);
+            assert_eq!(passed["message"]["state"], "cancelled");
+            assert_withdrawn_once(&held, number);
         })
         .await;
 }
 
+/// The person's decline of it does the same.
 #[tokio::test]
 async fn the_persons_decline_of_a_held_landing_withdraws_it_and_tells_its_owner() {
     LocalSet::new()
@@ -321,13 +275,25 @@ async fn the_persons_decline_of_a_held_landing_withdraws_it_and_tells_its_owner(
             let declined = ask(&held.app, "message.decline", json!({ "message": landing })).await;
             assert_eq!(declined["ok"], true, "{declined}");
             assert_eq!(declined["message"]["state"], "cancelled");
-            let context = &held.rig.kit;
-            assert!(context
-                .task(held.project, number)
-                .messages
-                .iter()
-                .any(|message| message.body
-                    == format!("@human declined T-{number}'s landing: nothing landed.")));
+            assert_withdrawn_once(&held, number);
         })
         .await;
+}
+
+/// T-`number`'s owner holds one note that its landing was withdrawn, naming no copy.
+fn assert_withdrawn_once(held: &Held, number: i64) {
+    let told: Vec<String> = held
+        .rig
+        .kit
+        .task(held.project, number)
+        .messages
+        .into_iter()
+        .filter(|message| message.body.starts_with("A held landing for"))
+        .map(|message| message.body)
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("nothing was merged"), "{}", told[0]);
+    for copy in ["copies/", "cf/T-", "worktree"] {
+        assert!(!told[0].contains(copy), "{}", told[0]);
+    }
 }

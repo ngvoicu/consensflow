@@ -151,7 +151,7 @@ fn pause_task_inner(
         }
         if let Some(assignee) = task.assignee_id {
             let holder = store.participant_row(assignee)?;
-            if holder.seat().coordinates() && crate::features::is_feature(store, task.id)? {
+            if holder.seat() == cf_proto::seat::Seat::Lead {
                 let owner = holder.handle;
                 return Err(LedgerError::refused_with(
                     "own-work",
@@ -1304,7 +1304,6 @@ pub(crate) fn resume_task(
         let actor = author.as_ref().map_or(Actor::ConsensFlow, Actor::of);
         require_decider(store, &task, actor, "resume")?;
         require_task_state(&task, &["paused"], "resume")?;
-        crate::copies::require_not_held(store, &task)?;
         // A person's or the chief's Resume starts the failed turns' tries again, whichever way
         // it goes on from here (D3's N35); a refusal below writes nothing.
         if by.is_some() {

@@ -299,9 +299,9 @@ runs = ["daemon-describing-page", "proto-page-describing"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::ChangesFile
+find = '''                | Self::CoordinatorLeaving
         )'''
-replace = '''                | Self::ChangesFile
+replace = '''                | Self::CoordinatorLeaving
                 | Self::ProjectRename
         )'''
 
@@ -312,9 +312,9 @@ runs = ["daemon-describing-page", "proto-page-describing"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::ChangesFile
+find = '''                | Self::CoordinatorLeaving
         )'''
-replace = '''                | Self::ChangesFile
+replace = '''                | Self::CoordinatorLeaving
                 | Self::ProjectDescribe
         )'''
 

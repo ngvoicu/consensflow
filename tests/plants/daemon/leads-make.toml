@@ -102,24 +102,6 @@ find = "        own_hands: cf_ledger::parse_own_hands(row.get(\"ownHands\"))?,"
 replace = "        own_hands: cf_ledger::parse_own_hands(row.get(\"ownHands\")).unwrap_or(false),"
 
 [[plant]]
-name = "leads make: the board's card leaves out whose feature it is"
-meant = "a_feature_handed_to_a_lead_and_a_task_under_it_say_so_on_their_cards"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_feature_handed_to_a_lead_and_a_task_under_it_say_so_on_their_cards"]]
-[[plant.edit]]
-file = "crates/cf-proto/src/ledger.rs"
-find = "            feature: task.feature,\n        }\n    }\n}"
-replace = "            feature: None,\n        }\n    }\n}"
-
-[[plant]]
-name = "leads make: the board's card leaves out the feature a task is under"
-meant = "a_feature_handed_to_a_lead_and_a_task_under_it_say_so_on_their_cards"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_feature_handed_to_a_lead_and_a_task_under_it_say_so_on_their_cards"]]
-[[plant.edit]]
-file = "crates/cf-proto/src/ledger.rs"
-find = "            under: task.under,\n            feature: task.feature,"
-replace = "            under: None,\n            feature: task.feature,"
-
-[[plant]]
 name = "leads make: changing a scope silently cuts it"
 meant = "changing_a_long_unicode_scope_stores_it_whole_after_trimming"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "lead_change", "changing_a_long_unicode_scope_stores_it_whole_after_trimming"]]

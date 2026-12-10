@@ -22,9 +22,8 @@ use std::path::{Path, PathBuf};
 /// times that line is found in the file, and why it stays. "step 5" and "step 10" are the
 /// steps of the leads build that convert them (the leads contracts' section 6).
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
-    ("crates/cf-daemon/src/api/routes/tasks.rs", "let lead = match body.get(\"lead\") {", 1, "request: the field --lead names a lead in, no role"),
+    ("crates/cf-daemon/src/api/routes/tasks.rs", "const NO_LONGER_FIELDS: [&str; 5] = [\"lead\", \"feature\", \"of\", \"openFeature\", \"here\"];", 1, "request: the fields refused because they once placed a task, no role"),
     ("crates/cf-daemon/src/page/projects.rs", "\"chief\".to_owned(),", 1, "creation: the request's key for the chief's pick"),
-    ("crates/cf/src/board/task.rs", "body.insert(\"lead\".into(), lead.into());", 1, "request: the field --lead names a lead in, no role"),
     ("crates/cf-daemon/src/api/routes/staff.rs", "answer[\"chief\"] = coordinator(chief, caller.project.own_hands);", 1, "answer: cf staff's field for the chief, found by its seat"),
     ("crates/cf-daemon/src/api/routes/whoami.rs", "participant[\"lead\"] = json!({ \"scope\": lead.scope, \"ownHands\": lead.own_hands });", 1, "answer: whoami's field for a lead's scope and switch, no role"),
     ("crates/cf/src/board/mod.rs", ".get(\"chief\")", 1, "answer: cf staff's field for the chief"),

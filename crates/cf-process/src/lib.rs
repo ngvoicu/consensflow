@@ -44,7 +44,6 @@ mod terminate;
 pub mod test_support;
 #[cfg(test)]
 mod testing;
-mod unshared;
 
 pub use alive::alive;
 pub use began::began_after;
@@ -64,4 +63,3 @@ pub use runnable::{pane_argv, runnable, Run};
 pub use search::{find_in, on_path, on_search_path};
 pub use started::Started;
 pub use terminate::{terminate, Ending};
-pub use unshared::{unshared, Unshared};

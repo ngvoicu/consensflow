@@ -16,14 +16,13 @@ use crate::views::ParticipantRow;
 /// A member's new session: its own participant, named after the member,
 /// with the member's harness, model, effort and model's name, designer flag and tier
 /// (and the ready-made agent's name an old member keeps), and the role
-/// its task needs. It starts from nothing and ends with its work. `copy` is the copy
-/// its window works in (none: the project's folder), written here and never changed.
+/// its task needs. It starts from nothing and ends with its work. Its window works in the
+/// project's folder.
 pub(crate) fn start_session(
     store: &mut Store,
     project_id: i64,
     member: &ParticipantRow,
     role: &str,
-    copy: Option<i64>,
 ) -> Result<ParticipantRow, LedgerError> {
     let free = |store: &Store, handle: &str| -> Result<bool, LedgerError> {
         Ok(store
@@ -54,8 +53,8 @@ pub(crate) fn start_session(
     }
     let at = store.at();
     store.db.execute(
-        "INSERT INTO participant (project_id, handle, role, roles, agent, harness, model, effort, model_name, designer, tier, member_id, copy_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO participant (project_id, handle, role, roles, agent, harness, model, effort, model_name, designer, tier, member_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             project_id,
             handle,
@@ -69,7 +68,6 @@ pub(crate) fn start_session(
             member.designer,
             member.tier,
             member.id,
-            copy,
             at,
         ],
     )?;
@@ -469,8 +467,7 @@ fn retire_idle_sessions_matching(
                    AND t.state IN ('open','queued','working','waiting','paused','done'))
                AND NOT EXISTS (SELECT 1 FROM message m WHERE m.recipient_id = p.id
                    AND m.state IN ('queued','delivering','gated'))
-               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)
-               AND NOT EXISTS (SELECT 1 FROM copy c WHERE c.id = p.copy_id AND c.busy IS NOT NULL)"
+               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)"
         )?.query_map([only], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let protected: std::collections::HashSet<_> = protected.iter().copied().collect();
         let mut retired = Vec::new();

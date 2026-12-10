@@ -647,19 +647,11 @@ const DAEMON_OPERATIONS: &[&str] = &[
     "lead.change",
     "lead.reopen",
     "chief.reopen",
-    "copies.because",
     "chief.add",
-    "feature.reopen",
     "question.answer",
     "coordinator.leaving",
     "coordinator.remove",
     "lead.switch",
-    "copies.list",
-    "copy.look",
-    "copy.remove",
-    "project.build_folders",
-    "changes.list",
-    "changes.file",
 ];
 
 #[tauri::command]

@@ -73,65 +73,16 @@ pub async fn handle(
     }
     let caller = callers::caller_of(context, &request)?;
     let (method, path) = (request.method.to_string(), request.path.clone());
-    let mut answered = match routes::recognize(&request.method, &request.path) {
+    let answered = match routes::recognize(&request.method, &request.path) {
         Some(route) => routes::dispatch(context, &caller, route, request).await,
         None => Err(request.unknown_route()),
     };
-    if let Ok(Answer {
-        content: answer::Content::Json(body),
-        ..
-    }) = &mut answered
-    {
-        redact_feature_checks(context, &caller, body)?;
-    }
     // The tooling's look at what a window asked and how it was answered, where a test
     // switched it on ([`calls`]).
     if context.tooling_calls {
         calls::answered(&context.trace, &caller, &method, &path, &answered);
     }
     answered
-}
-
-fn redact_feature_checks(
-    context: &Context,
-    caller: &callers::Caller,
-    value: &mut serde_json::Value,
-) -> Result<(), Failure> {
-    match value {
-        serde_json::Value::Object(object) => {
-            if let Some(number) = object.get("number").and_then(serde_json::Value::as_i64) {
-                if object
-                    .get("feature")
-                    .is_some_and(serde_json::Value::is_object)
-                {
-                    if let Some(mut thread) =
-                        context.ledger.borrow().task(caller.project.id, number)?
-                    {
-                        context.ledger.borrow().visible_feature_checks(
-                            caller.project.id,
-                            &caller.participant.handle,
-                            &mut thread.task,
-                        )?;
-                        if let Some(feature) = thread.task.feature {
-                            let feature = serde_json::to_value(feature)
-                                .map_err(|error| Failure::Internal(error.to_string()))?;
-                            object.insert("feature".to_owned(), feature);
-                        }
-                    }
-                }
-            }
-            for value in object.values_mut() {
-                redact_feature_checks(context, caller, value)?;
-            }
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                redact_feature_checks(context, caller, value)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 #[cfg(test)]

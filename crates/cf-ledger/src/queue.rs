@@ -238,25 +238,11 @@ pub(crate) fn send(
     })
 }
 
-/// Whether the message `table` names is another's copy of a feature's mail: its result, or a
-/// note about it, for anyone but its owner. Nothing the owner does, and nothing that happens to
-/// the feature, withdraws it: every statement that cancels a task's messages leaves these.
-pub(crate) fn others_feature_mail_sql(table: &str) -> String {
-    format!(
-        "EXISTS (SELECT 1 FROM feature f JOIN task mine ON mine.id = f.task_id
-                  WHERE mine.id = {table}.task_id AND {table}.recipient_id IS NOT mine.assignee_id
-                    AND {table}.kind IN ('result', 'note'))"
-    )
-}
-
-/// A gated message the human never passed on: declined, answered, or overtaken. Another's
-/// copy of a feature's mail is not withdrawn ([`others_feature_mail_sql`]). Whether it was.
+/// A gated message the human never passed on: declined, answered, or overtaken. Whether it
+/// was withdrawn.
 pub(crate) fn withdraw(store: &Store, message_id: i64, reason: &str) -> Result<bool, LedgerError> {
     let changed = store.db.execute(
-        &format!(
-            "UPDATE message SET state = 'cancelled', reason = ? WHERE id = ? AND NOT {}",
-            others_feature_mail_sql("message")
-        ),
+        "UPDATE message SET state = 'cancelled', reason = ? WHERE id = ?",
         params![reason, message_id],
     )?;
     Ok(changed > 0)
@@ -270,13 +256,9 @@ pub(crate) fn withdraw_gated(
     reason: &str,
 ) -> Result<(), LedgerError> {
     store.db.execute(
-        &format!(
-            "UPDATE message SET state = 'cancelled', reason = ?1 WHERE task_id = ?2 AND state = 'gated'
-         AND NOT {}
+        "UPDATE message SET state = 'cancelled', reason = ?1 WHERE task_id = ?2 AND state = 'gated'
          AND NOT (kind = 'answer' AND reply_to IN (SELECT question_id FROM question_binding))
          AND NOT (kind = 'question' AND id IN (SELECT question_id FROM question_binding WHERE task_id IS NOT ?2))",
-            others_feature_mail_sql("message")
-        ),
         params![reason, task_id],
     )?;
     release_carried(store, task_id)
@@ -290,14 +272,10 @@ pub(crate) fn withdraw_gated_for_reopen(
     reason: &str,
 ) -> Result<(), LedgerError> {
     store.db.execute(
-        &format!(
-            "UPDATE message SET state = 'cancelled', reason = ?1 WHERE task_id = ?2 AND state = 'gated'
-         AND NOT {}
+        "UPDATE message SET state = 'cancelled', reason = ?1 WHERE task_id = ?2 AND state = 'gated'
          AND NOT (kind = 'question' AND id IN (SELECT question_id FROM question_binding WHERE participant_id = ?3 AND closed = 0))
          AND NOT (kind = 'question' AND id IN (SELECT question_id FROM question_binding WHERE task_id IS NOT ?2))
          AND NOT (kind = 'answer' AND reply_to IN (SELECT question_id FROM question_binding WHERE participant_id = ?3))",
-            others_feature_mail_sql("message")
-        ),
         params![reason, task_id, window],
     )?;
     release_carried(store, task_id)
@@ -309,18 +287,7 @@ pub(crate) fn withdraw_gated_for_reopen(
 /// asks for is not put again to the one who took it. A result being pasted or
 /// already given stays, as the requester has it; one held at the gate is
 /// [`withdraw_gated`]'s.
-///
-/// `kept` says the task is a feature and its overseer is not the one deciding: nothing is
-/// withdrawn, as the copy of the feature's result is the overseer's to read.
-pub(crate) fn withdraw_result(
-    store: &Store,
-    task: &TaskRow,
-    why: &str,
-    kept: bool,
-) -> Result<(), LedgerError> {
-    if kept {
-        return Ok(());
-    }
+pub(crate) fn withdraw_result(store: &Store, task: &TaskRow, why: &str) -> Result<(), LedgerError> {
     store.db.execute(
         "UPDATE message SET state = 'cancelled', reason = ?
        WHERE task_id = ? AND kind = 'result' AND state = 'queued'",
@@ -331,10 +298,8 @@ pub(crate) fn withdraw_result(
 
 /// A cancelled or failed task's queued messages are never delivered.
 pub(crate) fn drop_queued(store: &mut Store, task_id: i64) -> Result<(), LedgerError> {
-    let others = others_feature_mail_sql("message");
     store.db.execute(
         &format!("UPDATE message SET state = 'cancelled' WHERE task_id = ? AND state IN ('queued', 'gated')
-         AND NOT {others}
          AND NOT (state = 'gated' AND kind = 'answer' AND reply_to IN (SELECT question_id FROM question_binding))
          AND NOT {}", crate::waiting_questions::other_holding_sql("message")),
         [task_id],

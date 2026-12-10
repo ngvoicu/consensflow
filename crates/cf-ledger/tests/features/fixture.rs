@@ -1,8 +1,9 @@
 //! A project with a chief, two leads and one member holding every role these tests give.
 
+use cf_ledger::testing::{make_feature, put_under};
 use cf_ledger::{
-    open_ledger, Ledger, LedgerError, NewChief, NewFeature, NewLead, NewMember, NewProject,
-    NewTask, Options, TaskCreated, TaskThread, TaskView,
+    open_ledger, Ledger, LedgerError, NewChief, NewLead, NewMember, NewProject, NewTask, Options,
+    TaskCreated, TaskThread, TaskView,
 };
 
 pub struct World {
@@ -100,47 +101,39 @@ impl World {
         self.ledger.create_task(self.project, &task)
     }
 
-    /// `owner` opens a feature of its own.
-    pub fn open(&mut self, owner: &str) -> TaskView {
-        self.ledger
-            .open_feature(
-                self.project,
-                &NewFeature {
-                    owner: owner.into(),
-                    requester: owner.into(),
-                    brief: format!("Resume, as {owner} understood it"),
-                    ..NewFeature::default()
-                },
-            )
-            .expect("opened")
-    }
-
-    /// The chief hands `lead` a feature.
+    /// A feature the chief handed `lead` in 3.0.7 (`--lead`), as its rows stand at the upgrade:
+    /// the chief's task given to the lead, its brief on its way, and its `feature` row. No surface
+    /// gives a coordinator a task now; the ledger still takes one, as the rows are the same.
     pub fn hand(&mut self, lead: &str) -> Result<TaskCreated, LedgerError> {
-        self.create(NewTask {
+        let handed = self.create(NewTask {
             from: "chief".into(),
             to: Some(lead.into()),
-            handed: true,
             body: "Build Resume".into(),
             ..NewTask::default()
-        })
+        })?;
+        make_feature(&self.ledger, self.project, handed.task.number, false);
+        Ok(handed)
     }
 
-    /// A task of `pool` from `from`, under `feature`.
+    /// A task of `pool` from `from`, under the 3.0.7 feature `feature` where one is given (its
+    /// `feature_id`, which nothing reads now).
     pub fn under(
         &mut self,
         from: &str,
         pool: &str,
         feature: Option<i64>,
     ) -> Result<TaskCreated, LedgerError> {
-        self.create(NewTask {
+        let created = self.create(NewTask {
             from: from.into(),
             pool: Some(pool.into()),
             tier: Some("standard".into()),
-            feature,
             body: format!("A {pool}'s task"),
             ..NewTask::default()
-        })
+        })?;
+        if let Some(feature) = feature {
+            put_under(&self.ledger, self.project, created.task.number, feature);
+        }
+        Ok(created)
     }
 
     pub fn assign(&mut self, number: i64) -> String {
@@ -199,18 +192,6 @@ impl World {
             .sqlite()
             .query_row(sql, [], |row| row.get(0))
             .expect(sql)
-    }
-
-    /// The copy of the feature `number`'s row, if it has one.
-    pub fn feature_copy(&self, number: i64) -> Option<i64> {
-        self.ledger
-            .sqlite()
-            .query_row(
-                "SELECT f.copy_id FROM feature f JOIN task t ON t.id = f.task_id WHERE t.number = ?",
-                [number],
-                |row| row.get(0),
-            )
-            .expect("a feature row")
     }
 }
 

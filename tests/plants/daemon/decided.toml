@@ -23,7 +23,7 @@ runs = ["decided-ledger"]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = '''
     withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;
-    withdraw_result(store, task, "was accepted", kept)?;'''
+    withdraw_result(store, task, "was accepted")?;'''
 replace = '    withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;'
 
 [[plant]]
@@ -35,7 +35,7 @@ runs = ["decided-engine"]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = '''
     withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;
-    withdraw_result(store, task, "was accepted", kept)?;'''
+    withdraw_result(store, task, "was accepted")?;'''
 replace = '    withdraw_gated(store, task.id, &format!("accepted by @{by}"))?;'
 
 [[plant]]
@@ -45,7 +45,7 @@ runs = ["decided-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        withdraw_result(store, &task, \"was sent back\", kept)?;"
+find = "        withdraw_result(store, &task, \"was sent back\")?;"
 replace = ""
 
 [[plant]]
@@ -55,7 +55,7 @@ runs = ["decided-engine"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        withdraw_result(store, &task, \"was sent back\", kept)?;"
+find = "        withdraw_result(store, &task, \"was sent back\")?;"
 replace = ""
 
 [[plant]]
@@ -129,7 +129,7 @@ runs = ["decided-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "        withdraw_result(store, &task, \"was sent back\", kept)?;"
+find = "        withdraw_result(store, &task, \"was sent back\")?;"
 replace = ""
 
 [[plant.edit]]
@@ -143,7 +143,7 @@ replace = '''
     store.write(|store| {
         let task = store.task_row(project_id, number)?;
         require_task_state(&task, &["done", "failed"], "reopen")?;
-        withdraw_result(store, &task, "was sent back", false)
+        withdraw_result(store, &task, "was sent back")
     })?;
     store.write(|store| {
         let author = store.participant_by_handle(project_id, by)?;'''
@@ -175,7 +175,7 @@ runs = ["decided-ledger"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = '''        withdraw_result(store, &task, "was cancelled", kept)?;
+find = '''        withdraw_result(store, &task, "was cancelled")?;
 '''
 replace = ""
 

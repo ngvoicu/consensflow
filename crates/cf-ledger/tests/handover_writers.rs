@@ -31,7 +31,7 @@ const ALLOWED: [(&str, &str, &str); 4] = [
     (
         "crates/cf-ledger/src/handover.rs",
         "open",
-        "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES (?1, ?2, 1, ?3)",
     ),
     (
         "crates/cf-ledger/src/handover.rs",

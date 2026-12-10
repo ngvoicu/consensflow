@@ -26,11 +26,9 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, Handover, MessageView, NewChief, NewLead, NewMember, NewProject,
-    ParticipantView, ProjectView, Removed, RemovedMember, TaskReleased,
+    DeletedProject, Handover, NewChief, NewLead, NewMember, NewProject, ParticipantView,
+    ProjectView, Removed, RemovedMember, TaskReleased,
 };
-use cf_proto::changes::{ChangePart, ChangesPage};
-use cf_proto::copies::{CopyLook, CopyRemoved};
 use serde_json::{json, Map, Value};
 
 /// The engine, as the page's operations use it.
@@ -53,21 +51,6 @@ pub trait Engine {
 
     /// The human's Resume (`resumeProject`).
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
-
-    /// The person approves a feature's landing held at the gate (`message.approve` of one):
-    /// it lands, if neither branch moved since its owner looked. A stand-in that lands nothing
-    /// refuses it.
-    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
-        Box::pin(async move {
-            Err(EngineError::Refused(
-                cf_base::refusal::Refusal::with_status(
-                    "no-engine",
-                    format!("message {message} is a landing, which this engine does not land"),
-                    409,
-                ),
-            ))
-        })
-    }
 
     /// The human's Close (`closeProject`): every window of the project goes.
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
@@ -198,9 +181,6 @@ pub trait Engine {
     /// The person opens the chief's window again, where the project has a lead (`chief.reopen`).
     fn reopen_chief(&self, project: i64) -> Work<'_, Result<(), EngineError>>;
 
-    /// Why a project's features could have no copy, as git says it (`copies.because`).
-    fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>>;
-
     /// The person removes a coordinator (`coordinator.remove`): its window closes, then one
     /// write hands its work to who `handover` names; a refusal anywhere writes nothing of it.
     fn remove_coordinator(
@@ -280,35 +260,6 @@ pub trait Engine {
     /// (`model_busy_until`, T-1357): none when it is not out, or out for anything else.
     /// A lane of the member says it only then, as it says an ignored stop.
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String>;
-
-    /// What git says of a kept copy now, and whether Remove would take it (`copy.look`):
-    /// read, never written, with no turn of the project.
-    fn copy_look(&self, project: i64, copy: i64) -> Work<'_, Result<CopyLook, EngineError>>;
-
-    /// The person removes a kept copy (`copy.remove`): its folder goes, its branch stays.
-    fn copy_remove(&self, project: i64, copy: i64) -> Work<'_, Result<CopyRemoved, EngineError>>;
-
-    /// A page of the files task `number`'s copy changed (`changes.list`, leads step 24b), after
-    /// the path `after`; `whole`, for a feature that has landed, since before its first landing.
-    /// Read only.
-    fn changes_list(
-        &self,
-        project: i64,
-        number: i64,
-        after: Option<String>,
-        whole: bool,
-    ) -> Work<'_, Result<ChangesPage, EngineError>>;
-
-    /// The part from character `from` of the diff of `path`, one of task `number`'s changed
-    /// files (`changes.file`, leads step 24b). Read only.
-    fn changes_file(
-        &self,
-        project: i64,
-        number: i64,
-        path: String,
-        from: u64,
-        whole: bool,
-    ) -> Work<'_, Result<ChangePart, EngineError>>;
 }
 
 /// An activity as Node's dispatcher wrote its object: `{state}`, `{state,
@@ -365,10 +316,6 @@ impl Engine for Rc<Dispatcher> {
 
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {
         Box::pin(Dispatcher::resume_project(self, project))
-    }
-
-    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
-        Box::pin(Dispatcher::approve_landing(self, message))
     }
 
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {
@@ -509,10 +456,6 @@ impl Engine for Rc<Dispatcher> {
         Box::pin(Dispatcher::reopen_chief(self, project))
     }
 
-    fn copies_because(&self, project: i64) -> Work<'_, Result<Option<String>, EngineError>> {
-        Box::pin(async move { Dispatcher::copies_because(self, project).await })
-    }
-
     fn remove_coordinator(
         &self,
         project: i64,
@@ -586,37 +529,6 @@ impl Engine for Rc<Dispatcher> {
 
     fn model_busy_until(&self, member: &ParticipantView) -> Option<String> {
         Dispatcher::model_busy_until(self, member)
-    }
-
-    fn copy_look(&self, project: i64, copy: i64) -> Work<'_, Result<CopyLook, EngineError>> {
-        Box::pin(Dispatcher::copy_look(self, project, copy))
-    }
-
-    fn copy_remove(&self, project: i64, copy: i64) -> Work<'_, Result<CopyRemoved, EngineError>> {
-        Box::pin(Dispatcher::copy_remove(self, project, copy))
-    }
-
-    fn changes_list(
-        &self,
-        project: i64,
-        number: i64,
-        after: Option<String>,
-        whole: bool,
-    ) -> Work<'_, Result<ChangesPage, EngineError>> {
-        Box::pin(async move { Dispatcher::changes_list(self, project, number, after, whole).await })
-    }
-
-    fn changes_file(
-        &self,
-        project: i64,
-        number: i64,
-        path: String,
-        from: u64,
-        whole: bool,
-    ) -> Work<'_, Result<ChangePart, EngineError>> {
-        Box::pin(async move {
-            Dispatcher::changes_file(self, project, number, &path, from, whole).await
-        })
     }
 }
 

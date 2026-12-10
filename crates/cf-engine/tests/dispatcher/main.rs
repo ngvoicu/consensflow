@@ -34,8 +34,8 @@
 //! unknown, and a pass that leaves a window whose read hangs to it (`unknown_looks`), and
 //! the window's own `cf` every text typed into it starts its commands with (`window_cf`), and a
 //! setting the chief's role is built from that the human changes under its open window, which it is
-//! told at its rest (`role_news`), and the copy a session's window opens in, which Node had
-//! none of (`copies_launch`).
+//! told at its rest (`role_news`), and the project's folder every window opens in, with no git
+//! and no copy (`no_git`), and a 3.0.7 session that ran in a copy (`legacy_307`).
 
 // The tests' own scaffolding: a failure in it is the test's.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -69,11 +69,6 @@ mod compaction_window;
 mod computer_use;
 mod coordinator_removal;
 mod coordinator_switch;
-mod copies_accept;
-mod copies_changes;
-mod copies_land;
-mod copies_launch;
-mod copies_remove;
 mod decided_results;
 mod deleted_sessions;
 mod deliveries;
@@ -89,7 +84,6 @@ mod exit_unsettled;
 mod facts;
 mod failure_first;
 mod failure_reasons;
-mod features;
 mod final_answer;
 mod first_delivered;
 mod fixtures;
@@ -113,6 +107,7 @@ mod lead_questions;
 mod lead_switch;
 mod lead_texts;
 mod lead_windows;
+mod legacy_307;
 mod login_note_words;
 mod login_retries;
 mod looks;
@@ -127,6 +122,7 @@ mod named_by_model;
 mod new_roles;
 mod no_adapter;
 mod no_chief;
+mod no_git;
 mod no_lead;
 mod not_ready;
 mod nothing_to_stop;

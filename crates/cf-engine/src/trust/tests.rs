@@ -9,8 +9,6 @@ use serde_json::json;
 use super::*;
 use crate::testing::{Context, TRUST_PROMPT, TRUST_QUESTION, TRUST_QUOTED, TRUST_UNPLACED};
 
-mod copies;
-
 /// The repository's root, which a yes in the test's windows would trust.
 const FOLDER: &str = "/work/repository";
 

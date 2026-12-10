@@ -1,21 +1,20 @@
 //! A chief added to a project its leads coordinate (leads step 23a; design section 2, "adding a
 //! chief takes no work from the leads"): one write makes its seat and logs `chief.added`; no
-//! task changes its requester or assignee, no feature its owner and no message its recipient,
-//! unread, gated or on its way; a result already with the human stays the human's. From then on
-//! the chief oversees what it does not own. A second is refused `chief-exists`; a member named by
-//! a model called `chief` never takes the chief's handle.
+//! task changes its requester or assignee and no message its recipient, unread, gated or on its
+//! way; a result already with the human stays the human's. From then on each task stays its
+//! requester's to decide. A second is refused `chief-exists`; a member named by a model called
+//! `chief` never takes the chief's handle.
 
 #![allow(clippy::expect_used)]
 
 use cf_ledger::{
-    open_ledger, Ledger, LedgerError, MemberEdit, NewChief, NewFeature, NewLead, NewMember,
-    NewProject, NewQuestion, NewTask, Options, ParticipantView, QuestionTo,
+    open_ledger, Ledger, LedgerError, MemberEdit, NewChief, NewLead, NewMember, NewProject,
+    NewQuestion, NewTask, Options, ParticipantView, QuestionTo,
 };
 use rusqlite::types::ValueRef;
 use serde_json::json;
 
 const LEAD: &str = "lead-1";
-const OTHER: &str = "lead-2";
 
 fn code<T>(result: Result<T, LedgerError>) -> (Option<&'static str>, String) {
     match result {
@@ -165,11 +164,12 @@ fn events(ledger: &Ledger, project: i64) -> Vec<(String, serde_json::Value)> {
 }
 
 /// The work of a project of two leads, a member and the person, gated, before its chief comes:
-/// a lead's feature with its worker's task held at the gate, another lead's feature finished
-/// with its result unread by the person, and the person's task whose member asked the person.
+/// a lead's own step, the same lead's worker's task held at the gate, a task of the person's
+/// finished with its result unread by the person, and the person's task whose member asked the
+/// person.
 struct Before {
     project: i64,
-    feature: i64,
+    child: i64,
     finished: i64,
     question: i64,
 }
@@ -183,19 +183,7 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
         vec![member("zeus")],
         true,
     );
-    let feature = ledger
-        .open_feature(
-            project,
-            &NewFeature {
-                owner: LEAD.into(),
-                requester: LEAD.into(),
-                brief: "The site".into(),
-                no_copy_because: Some("no git here".into()),
-                ..NewFeature::default()
-            },
-        )
-        .expect("lead-1's feature")
-        .number;
+    cf_ledger::testing::put_coordinator_task(ledger, project, LEAD, LEAD, "working", "The site");
     let child = ledger
         .create_task(
             project,
@@ -203,7 +191,6 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
                 from: LEAD.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
-                feature: Some(feature),
                 body: "The header".into(),
                 ..NewTask::default()
             },
@@ -220,27 +207,35 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
     assert_eq!(held.state, "gated", "a lead's brief waits for the person");
 
     let finished = ledger
-        .open_feature(
+        .create_task(
             project,
-            &NewFeature {
-                owner: OTHER.into(),
-                requester: OTHER.into(),
-                brief: "The api".into(),
-                no_copy_because: Some("no git here".into()),
-                ..NewFeature::default()
+            &NewTask {
+                from: "human".into(),
+                pool: Some("worker".into()),
+                tier: Some("standard".into()),
+                body: "The api".into(),
+                ..NewTask::default()
             },
         )
-        .expect("lead-2's feature")
+        .expect("the person's first task")
+        .task
         .number;
-    let other = id(ledger, project, OTHER);
+    let brief = ledger
+        .assign_task(project, finished, zeus)
+        .expect("assigned")
+        .message
+        .expect("its brief")
+        .id;
+    ledger.begin_delivery(brief).expect("begins");
+    ledger.confirm_delivery(brief, None).expect("confirmed");
     let result = ledger
-        .record_result_by(project, finished, other, "Built")
-        .expect("lead-2 finishes")
+        .record_result(project, finished, "Built")
+        .expect("it finishes")
         .message
         .expect("its result");
     assert_eq!(
         result.recipient, "human",
-        "with no chief the person oversees it"
+        "the person's task, the person's result"
     );
 
     let humans = ledger
@@ -278,7 +273,7 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
         .id;
     Before {
         project,
-        feature,
+        child,
         finished,
         question,
     }
@@ -372,52 +367,31 @@ fn a_chief_added_takes_no_work_message_or_result_from_anyone_and_is_one_new_seat
         .iter()
         .all(|m| m.task_number != Some(before.finished)));
 
-    // From now on, the chief oversees what it does not own: lead-1's next result is its, and
-    // its defect goes back to lead-1.
-    let lead_id = id(&ledger, before.project, LEAD);
+    // From now on each task stays its requester's: lead-1's worker's result is lead-1's to
+    // decide, never the chief's.
+    let brief: i64 = ledger
+        .sqlite()
+        .query_row(
+            "SELECT m.id FROM message m JOIN task t ON t.id = m.task_id
+              WHERE t.project_id = ? AND t.number = ? AND m.state = 'gated'",
+            [before.project, before.child],
+            |row| row.get(0),
+        )
+        .expect("the worker's held brief");
+    ledger.approve_message(brief, "human").expect("passed on");
+    ledger.begin_delivery(brief).expect("begins");
+    ledger.confirm_delivery(brief, None).expect("confirmed");
     let result = ledger
-        .record_result_by(before.project, before.feature, lead_id, "Built")
-        .expect("lead-1 finishes")
+        .record_result(before.project, before.child, "Built")
+        .expect("the worker finishes")
         .message
         .expect("its result");
-    assert_eq!(result.recipient, "chief");
-    // Between two agents, the gate holds it until the person lets it go.
-    ledger
-        .approve_message(result.id, "human")
-        .expect("the person passes it on");
-    let reopened = ledger
-        .reopen_task(
-            before.project,
-            before.feature,
-            "chief",
-            "Defect: the footer",
-        )
-        .expect("the chief sends it back");
+    assert_eq!(result.recipient, LEAD);
     assert_eq!(
-        reopened.message.expect("the defect").recipient,
-        LEAD,
-        "to its owner"
+        code(ledger.reopen_task(before.project, before.child, "chief", "Defect: the footer")).0,
+        Some("not-yours-to-decide"),
+        "the chief decides no task it did not add"
     );
-    // The chief's own feature is the person's to oversee.
-    let own = ledger
-        .open_feature(
-            before.project,
-            &NewFeature {
-                owner: "chief".into(),
-                requester: "chief".into(),
-                brief: "The release".into(),
-                no_copy_because: Some("no git here".into()),
-                ..NewFeature::default()
-            },
-        )
-        .expect("the chief's feature")
-        .number;
-    let result = ledger
-        .record_result_by(before.project, own, chief_id, "Released")
-        .expect("the chief finishes")
-        .message
-        .expect("its result");
-    assert_eq!(result.recipient, "human");
 }
 
 #[test]
@@ -632,14 +606,14 @@ fn mode_writes_require_a_chief_even_if_the_value_is_unchanged() {
     );
 }
 
-/// For you (leads step 23b): the person's unread list is the notes still queued for them, the
+/// For you (leads step 23b): the person's unread list is the notes still queued for them and the
 /// questions put to them that still need an answer (queued or read, with no answer that stands,
-/// asked from a window that is still there), and a lead's feature result still queued for them,
-/// kept after a chief is added. An ordinary task's result, a question gated between agents, one
-/// answered, one whose window closed and a result read are not in it. Any other participant's
-/// unread list is its queued notes, as before. The count and the rows are one predicate.
+/// asked from a window that is still there), kept after a chief is added. A task's result, a
+/// question gated between agents, one answered and one whose window closed are not in it. Any
+/// other participant's unread list is its queued notes, as before. The count and the rows are
+/// one predicate.
 #[test]
-fn for_you_keeps_open_human_questions_and_earlier_feature_results() {
+fn for_you_keeps_open_human_questions_after_a_chief_is_added() {
     let (mut ledger, _dir) = ledger();
     let before = a_project_of_leads_at_work(&mut ledger);
     let human = id(&ledger, before.project, "human");
@@ -654,7 +628,7 @@ fn for_you_keeps_open_human_questions_and_earlier_feature_results() {
         .expect("the person's")
         .into_iter()
         .find(|m| m.kind == "result" && m.task_number == Some(before.finished))
-        .expect("lead-2's result")
+        .expect("the person's result")
         .id;
     let note = ledger
         .note(
@@ -670,23 +644,23 @@ fn for_you_keeps_open_human_questions_and_earlier_feature_results() {
         .id;
     assert_eq!(
         unread(&ledger, human),
-        (vec![note, before.question, result], 3),
-        "the note, the open question and the lead's feature result"
+        (vec![note, before.question], 2),
+        "the note and the open question, not the result"
     );
     // Read, and still to be answered.
     ledger.mark_read(before.question).expect("read on the page");
     ledger.mark_read(note).expect("the note read");
-    assert_eq!(unread(&ledger, human), (vec![before.question, result], 2));
+    assert_eq!(unread(&ledger, human), (vec![before.question], 1));
 
-    // A chief added keeps both with the person; the chief's list has neither.
+    // A chief added keeps the question with the person; the chief's list has nothing.
     let chief_id = ledger
         .add_chief(before.project, &chief(), None)
         .expect("a chief")
         .id;
-    assert_eq!(unread(&ledger, human), (vec![before.question, result], 2));
+    assert_eq!(unread(&ledger, human), (vec![before.question], 1));
     assert!(unread(&ledger, chief_id).0.is_empty());
 
-    // A lead's next result goes to the chief now; a lead's unread list stays its notes.
+    // A lead's and the chief's unread lists stay their notes.
     let lead_id = id(&ledger, before.project, LEAD);
     for who in [lead_id, chief_id] {
         assert!(
@@ -700,12 +674,10 @@ fn for_you_keeps_open_human_questions_and_earlier_feature_results() {
         );
     }
 
-    // Answered: it leaves the list. The result stays until it is read.
+    // Answered: it leaves the list.
     ledger
         .answer(before.question, human, Some(&json!("The api's")), None)
         .expect("the person answers");
-    assert_eq!(unread(&ledger, human), (vec![result], 1));
-    ledger.mark_read(result).expect("the result read");
     assert_eq!(unread(&ledger, human), (Vec::new(), 0));
 
     // The full history is as it was: everything but what waits at the gate.
@@ -738,7 +710,7 @@ fn for_you_leaves_out_ordinary_results_gated_and_closed_questions_and_counts_wha
         .expect("the person's")
         .into_iter()
         .find(|m| m.kind == "result")
-        .expect("lead-2's result")
+        .expect("the person's result")
         .id;
     ledger.mark_read(result).expect("read");
     // The person's own task finished: its result is an ordinary one, on the board's path.
@@ -931,7 +903,7 @@ fn for_you_cuts_a_long_structured_question_to_fit_and_still_shows_it() {
         .expect("the person's")
         .into_iter()
         .find(|m| m.kind == "result")
-        .expect("lead-2's result")
+        .expect("the person's result")
         .id;
     ledger.mark_read(result).expect("read");
     let session = humans_session(&ledger, before.project);
@@ -1064,7 +1036,7 @@ fn for_you_shows_a_question_whose_options_alone_overflow_a_frame() {
         .expect("the person's")
         .into_iter()
         .find(|m| m.kind == "result")
-        .expect("lead-2's result")
+        .expect("the person's result")
         .id;
     ledger.mark_read(result).expect("read");
     let session = humans_session(&ledger, before.project);
@@ -1104,9 +1076,8 @@ fn for_you_shows_a_question_whose_options_alone_overflow_a_frame() {
 }
 
 /// Review T-2631, 2: the person's unread list says whether anything in it is other than a note,
-/// shown or not: a chief-only board whose leads have gone, with an older question and a lead's
-/// feature result behind a newer note that fills the frame, is mixed; notes alone are not, and
-/// say nothing of it.
+/// shown or not: a chief-only board whose leads have gone, with an older question behind a newer
+/// note that fills the frame, is mixed; notes alone are not, and say nothing of it.
 #[test]
 fn for_you_says_when_what_it_leaves_out_is_more_than_notes() {
     let (mut ledger, _dir) = ledger();
@@ -1143,13 +1114,13 @@ fn for_you_says_when_what_it_leaves_out_is_more_than_notes() {
         );
     }
     let latest = ledger.latest_messages(human, true).expect("unread");
-    assert_eq!(latest.total, 4, "two notes, the question and the result");
+    assert_eq!(latest.total, 3, "two notes and the question");
     assert_eq!(
         latest.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
         [notes[1]],
         "the newest note alone shown"
     );
-    assert!(latest.mixed, "a question and a result behind it");
+    assert!(latest.mixed, "a question behind it");
     assert_eq!(
         serde_json::to_value(&latest).expect("json")["mixed"],
         json!(true)
@@ -1164,7 +1135,7 @@ fn for_you_says_when_what_it_leaves_out_is_more_than_notes() {
         .expect("the person's")
         .into_iter()
         .find(|m| m.kind == "result" && m.task_number == Some(before.finished))
-        .expect("lead-2's result")
+        .expect("the person's result")
         .id;
     ledger.mark_read(result).expect("read");
     let latest = ledger.latest_messages(human, true).expect("unread");

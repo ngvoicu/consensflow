@@ -17,13 +17,11 @@ fn code<T>(result: Result<T, cf_ledger::LedgerError>) -> (Option<&'static str>, 
 /// A task `from` gives the standard workers, at work in a session of zeus, its brief delivered:
 /// the task and the session.
 fn at_work(w: &mut World, from: &str) -> (i64, String) {
-    let feature = w.feature_of(from);
     let created = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
-                feature,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),

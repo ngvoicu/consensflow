@@ -30,11 +30,9 @@ runs = ["ledger-receipt"]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
 find = '''
     model::require_text(checked, "body", MAX_BODY)?;
-    accepted(
-        store,'''
+    accepted(store, project_id, &task, by, Some((author.id, checked)))'''
 replace = '''
-    accepted(
-        store,'''
+    accepted(store, project_id, &task, by, Some((author.id, checked)))'''
 
 [[plant]]
 name = "accept failed: a task that has not failed is accepted on the words of a check"

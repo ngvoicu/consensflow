@@ -17,7 +17,7 @@ use cf_daemon::{
     },
     files::{Log, Trace},
 };
-use cf_ledger::{HandOver, NewFeature, NewLead, NewTask};
+use cf_ledger::{HandOver, NewLead, NewTask};
 use fixture::{gated_world, world, World};
 use hyper::Method;
 use serde_json::{json, Value};
@@ -49,12 +49,6 @@ fn into_case(w: World) -> Case {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
-        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
-        opening: Rc::new(|_, _| panic!("unused opening")),
-        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
-        accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
-        landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
-        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         fact_window: Rc::new(move |participant, number| {
             open.borrow()
@@ -95,32 +89,19 @@ fn lead(w: &mut World, scope: &str) -> String {
         .handle
 }
 
-/// A feature `owner` opened itself, with no copy.
-fn feature(w: &mut World, owner: &str, brief: &str) -> i64 {
-    w.ledger
-        .open_feature(
-            w.project,
-            &NewFeature {
-                owner: owner.into(),
-                requester: owner.into(),
-                brief: brief.into(),
-                no_copy_because: Some("this project's folder is no git repository's root".into()),
-                ..NewFeature::default()
-            },
-        )
-        .unwrap()
-        .number
+/// An own step `owner` holds at work.
+fn own_step(w: &mut World, owner: &str, brief: &str) -> i64 {
+    cf_ledger::testing::put_coordinator_task(&w.ledger, w.project, owner, owner, "working", brief)
 }
 
-/// A task `from` gives the standard workers (under `under` where it is a lead's), given to a
-/// session of zeus: the task, the session and its brief.
-fn given_by(w: &mut World, from: &str, under: Option<i64>) -> (i64, String, i64) {
+/// A task `from` gives the standard workers, given to a session of zeus: the task, the session
+/// and its brief.
+fn given_by(w: &mut World, from: &str) -> (i64, String, i64) {
     let t = w
         .ledger
         .create_task(
             w.project,
             &NewTask {
-                feature: under,
                 from: from.into(),
                 pool: Some("worker".into()),
                 tier: Some("standard".into()),
@@ -220,13 +201,13 @@ fn row(c: &Context, message: i64) -> cf_ledger::MessageView {
     c.ledger.borrow().message(message).unwrap().unwrap()
 }
 
-/// A chief, lead-1 (holding two features of its own) and lead-2.
+/// A chief, lead-1 (holding two own steps) and lead-2.
 fn three(w: &mut World) -> (i64, i64) {
     assert_eq!(lead(w, "the site"), "lead-1");
     assert_eq!(lead(w, "the docs"), "lead-2");
     (
-        feature(w, "lead-1", "Landing page"),
-        feature(w, "lead-1", "Pricing page"),
+        own_step(w, "lead-1", "Landing page"),
+        own_step(w, "lead-1", "Pricing page"),
     )
 }
 
@@ -236,7 +217,7 @@ async fn a_note_and_a_question_go_each_way_among_the_chief_and_two_leads_with_no
     let (one, two) = three(&mut w);
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
-    // Lead-1 holds two features: its mail is about neither.
+    // Lead-1 holds two own steps: its mail is about neither.
     let holding: Vec<i64> = c
         .ledger
         .borrow()
@@ -350,7 +331,7 @@ async fn a_note_and_a_question_go_each_way_among_the_chief_and_two_leads_with_no
 async fn names_that_are_no_coordinators_are_the_commands_of_main_and_the_rest_are_refused() {
     let mut w = world();
     three(&mut w);
-    let (t, _, _) = given_by(&mut w, "chief", None);
+    let (t, _, _) = given_by(&mut w, "chief");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     let (chief, one) = (token(c, p, "chief"), token(c, p, "lead-1"));
@@ -536,7 +517,7 @@ async fn a_solo_chief_is_refused_before_its_body_is_read_and_one_with_leads_afte
 async fn a_members_to_is_the_first_of_its_words_and_names_nobody() {
     let mut w = world();
     three(&mut w);
-    let (_, session, brief) = given_by(&mut w, "chief", None);
+    let (_, session, brief) = given_by(&mut w, "chief");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     take(c, brief);
@@ -561,14 +542,14 @@ async fn a_members_to_is_the_first_of_its_words_and_names_nobody() {
 async fn a_fact_goes_to_the_open_window_of_anothers_task_and_its_answer_to_the_asker() {
     let mut w = world();
     let (one, _) = three(&mut w);
-    let (t, session, brief) = given_by(&mut w, "lead-1", Some(one));
+    let (t, session, brief) = given_by(&mut w, "lead-1");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     take(c, brief);
     let worker = id(c, p, &session);
     case.windows.borrow_mut().push((worker, t, 7));
     let before = c.ledger.borrow().task(p, t).unwrap().unwrap().task;
-    let feature_before = c.ledger.borrow().task(p, one).unwrap().unwrap();
+    let own_before = c.ledger.borrow().task(p, one).unwrap().unwrap();
     for (from, state) in [("chief", "working"), ("lead-2", "working")] {
         let asker = token(c, p, from);
         let (status, asked) = post(
@@ -617,9 +598,9 @@ async fn a_fact_goes_to_the_open_window_of_anothers_task_and_its_answer_to_the_a
         assert_eq!(now, before, "the task is as it was");
     }
     assert_eq!(reminders(c), 0);
-    // The feature it sits under, its checks and their independence are as they were.
-    let feature_after = c.ledger.borrow().task(p, one).unwrap().unwrap();
-    assert_eq!(feature_after, feature_before);
+    // The lead's own step is as it was.
+    let own_after = c.ledger.borrow().task(p, one).unwrap().unwrap();
+    assert_eq!(own_after, own_before);
 }
 
 #[tokio::test]
@@ -648,7 +629,7 @@ async fn a_chief_whose_only_lead_left_is_refused_lead_removed_not_sent_to_its_te
 async fn a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_queued() {
     let mut w = world();
     let (one, _) = three(&mut w);
-    let (t, session, brief) = given_by(&mut w, "lead-1", Some(one));
+    let (t, session, brief) = given_by(&mut w, "lead-1");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     let chief = token(c, p, "chief");
@@ -689,7 +670,7 @@ async fn a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_
         (status, body["error"].as_str()),
         (403, Some("ask-in-your-terminal"))
     );
-    // A feature is in its owner's own conversation.
+    // An own step is in its owner's own conversation.
     let (status, body) = post(c, "/api/questions", &two, ask(format!("T-{one} hi"))).await;
     assert_eq!(
         (status, body["error"].as_str(), body["message"].as_str()),
@@ -713,8 +694,8 @@ async fn a_fact_to_a_closed_window_or_no_members_task_is_refused_and_nothing_is_
 #[tokio::test]
 async fn a_fact_meant_for_an_earlier_window_is_cancelled_and_its_asker_told_never_read() {
     let mut w = world();
-    let (one, _) = three(&mut w);
-    let (t, session, brief) = given_by(&mut w, "lead-1", Some(one));
+    three(&mut w);
+    let (t, session, brief) = given_by(&mut w, "lead-1");
     let case = into_case(w);
     let (c, p) = (&case.c, case.p);
     take(c, brief);

@@ -1,7 +1,7 @@
 //! A lead's hand-over (leads step 14, `[LEAD-25]`; design `leads` section 6, "Editing a lead"):
 //! a lead the person switched to another harness, model or effort goes on in a fresh
 //! conversation, keeping its participant (id and handle) and everything that is its
-//! participant's (features, tasks, queue), and one note of ConsensFlow's own waits as its first
+//! participant's (tasks, queue), and one note of ConsensFlow's own waits as its first
 //! message: the engine's opening of the hand-over, then where its work is, by number. The
 //! switch itself is the ledger's `switch_coordinator`, one write for either seat.
 
@@ -139,7 +139,7 @@ pub(crate) fn brief_held_from(
     task: &TaskRow,
     who: &ParticipantRow,
 ) -> Result<bool, LedgerError> {
-    Ok(crate::features::any_brief_held(store, task)?
+    Ok(crate::messages::gate::brief_held(store, task)?
         && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(who))?)
 }
 
@@ -183,51 +183,17 @@ fn tasks(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-const FEATURE: &str = "EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)";
-
-/// Where a lead's work is, by number: its features with their folder and branch, the tasks it
+/// Where a lead's work is, by number: the tasks it
 /// gave by state, its own steps, the tasks given to it, the questions to answer, and the results
 /// that wait for its decision; or that nothing is open. No word of a brief held for another.
 /// `bare`: numbers alone.
 fn work(store: &Store, lead: &ParticipantRow, bare: bool) -> Result<String, LedgerError> {
     let mut lines = Vec::new();
     let mut open = Vec::new();
-    let mut features = Vec::new();
-    for task in tasks(store, lead, &format!("t.assignee_id = ?2 AND {FEATURE}"))? {
-        let copy: Option<(Option<String>, Option<String>)> =
-            rusqlite::OptionalExtension::optional(store.db.query_row(
-                "SELECT c.folder, c.branch FROM feature f JOIN copy c ON c.id = f.copy_id
-                  WHERE f.task_id = ?",
-                [task.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ))?;
-        let place = match copy {
-            _ if bare => String::new(),
-            Some((Some(folder), Some(branch))) => format!(
-                " (its folder {}, branch {})",
-                clip(&folder, QUOTE_MOST),
-                clip(&branch, QUOTE_MOST)
-            ),
-            _ => " (no folder of its own yet)".to_owned(),
-        };
-        features.push(format!(
-            "{}{place}, {}",
-            named(store, &task, lead, bare)?,
-            task.state
-        ));
-    }
-    if !features.is_empty() {
-        open.push(format!(
-            "Your features: {}. Work on each in its own folder.",
-            features.join("; ")
-        ));
-    }
     let gave = tasks(
         store,
         lead,
-        &format!(
-            "t.requester_id = ?2 AND t.assignee_id IS NOT ?2 AND t.state != 'done' AND NOT {FEATURE}"
-        ),
+        "t.requester_id = ?2 AND t.assignee_id IS NOT ?2 AND t.state != 'done'",
     )?;
     if !gave.is_empty() {
         open.push(format!(
@@ -238,11 +204,7 @@ fn work(store: &Store, lead: &ParticipantRow, bare: bool) -> Result<String, Ledg
     // A result that waits for its decision is said once, there.
     let decide = to_decide(store, lead)?;
     let undecided = |task: &TaskRow| !decide.iter().any(|d| d.id == task.id);
-    let mut steps = tasks(
-        store,
-        lead,
-        &format!("t.requester_id = ?2 AND t.assignee_id = ?2 AND NOT {FEATURE}"),
-    )?;
+    let mut steps = tasks(store, lead, "t.requester_id = ?2 AND t.assignee_id = ?2")?;
     steps.retain(undecided);
     if !steps.is_empty() {
         open.push(format!(
@@ -250,11 +212,7 @@ fn work(store: &Store, lead: &ParticipantRow, bare: bool) -> Result<String, Ledg
             by_state(store, &steps, lead, bare)?
         ));
     }
-    let mut given = tasks(
-        store,
-        lead,
-        &format!("t.assignee_id = ?2 AND t.requester_id != ?2 AND NOT {FEATURE}"),
-    )?;
+    let mut given = tasks(store, lead, "t.assignee_id = ?2 AND t.requester_id != ?2")?;
     given.retain(undecided);
     if !given.is_empty() {
         open.push(format!(
@@ -345,15 +303,13 @@ fn open_questions(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The finished tasks that wait for the lead's decision: done, no feature, and the lead their
-/// decider.
+/// The finished tasks that wait for the lead's decision: done, and the lead their decider.
 fn to_decide(store: &Store, lead: &ParticipantRow) -> Result<Vec<TaskRow>, LedgerError> {
     Ok(store
         .db
         .prepare(concat!(
             "SELECT t.* FROM task t
               WHERE t.project_id = ?1 AND t.state = 'done' AND t.deleted_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)
                 AND ",
             crate::actor::decider_sql!(),
             " = ?2 ORDER BY t.number"

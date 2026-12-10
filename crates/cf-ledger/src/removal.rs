@@ -1,16 +1,16 @@
 //! Removing a coordinator (leads step 10b, design `leads-removal-handover` section 6, leads
-//! section 7): the work, the mail and one summary for each inheritor, in the one write that
+//! section 7): the work, the mail and one summary for its one inheritor, in the one write that
 //! `handover.rs` opens with the questions and closes with the retirement. Nothing here writes
 //! `handover` or `inherited`: those are `handover.rs`'s alone (`tests/handover_writers.rs`).
 //!
 //! The write, in this order (a refusal anywhere leaves nothing):
-//! 1. `handover::open`: the checks, then the `handover` rows;
+//! 1. `handover::open`: the checks, then the `handover` row;
 //! 2. `handover::hand_questions`: the questions, before any task row changes (a pause or a wait
 //!    is passed on where its task is still the one who left's);
 //! 3. the work, sorted before it moves, then the mail no window saw: mail between coordinators
-//!    cancelled, a landing at the gate withdrawn, the rest addressed again to who holds its
-//!    task now;
-//! 4. one summary note for each inheritor, linked to its handover;
+//!    cancelled, a 3.0.7 landing at the gate withdrawn (`messages::withdraw_held_landings`,
+//!    which tells nobody), the rest addressed again to who holds its task now;
+//! 4. one summary note for the inheritor, linked to its handover;
 //! 5. `handover::retire`.
 //!
 //! Who is who is read by ids and seats only: an inheritor named by its handle is read once, as
@@ -28,39 +28,32 @@ use crate::model::LedgerError;
 use crate::store::Store;
 use crate::views::{ParticipantRow, TaskRow};
 
-/// Who inherits: each feature of the one removed by its number, to a coordinator's handle, and
-/// the rest. A line left out takes the default: the chief where there is one, else the lead with
-/// the lowest id.
+/// Who inherits all of the open work of the one removed, by a coordinator's handle. Left out, the
+/// default does: the chief where there is one, else the lead with the lowest id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Handover {
-    pub features: Vec<(i64, String)>,
-    pub rest: Option<String>,
+    pub to: Option<String>,
 }
 
 /// What a removal of a coordinator would hand over, read only, for the page's dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Leaving {
-    /// Each feature it owns that is not final: each needs an inheritor. A feature whose brief
-    /// is still held at the gate comes with its title, which the person's approval shows, and
-    /// no body.
-    pub features: Vec<TaskView>,
-    /// The tasks that move that are not final, features and own steps aside: those it
-    /// requested, and those given to it.
+    /// The tasks that move that are not final, own steps aside: those it requested, and those
+    /// given to it.
     pub tasks: u32,
     pub own_steps: u32,
     /// The questions it holds that would change hands.
     pub questions: u32,
-    /// The results it has to decide: of tasks it requested, and of features it oversees.
+    /// The results it has to decide.
     pub to_decide: u32,
-    /// The handle a line left out goes to.
+    /// The handle its work goes to where none is named.
     pub default: String,
 }
 
-/// What a removal did: who left, as it left; what moved; one summary for each inheritor.
+/// What a removal did: who left, as it left; what moved; the one summary for its inheritor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Removed {
     pub who: ParticipantView,
-    pub features: Vec<TaskView>,
     pub moved: Vec<TaskView>,
     pub own_steps: Vec<TaskView>,
     pub readdressed: Vec<MessageView>,
@@ -68,8 +61,7 @@ pub struct Removed {
     pub notes: Vec<MessageView>,
 }
 
-/// The most characters of a lead's scope, and of a feature's folder or branch, a summary
-/// quotes: every number it names is kept whole, its free text is cut.
+/// The most characters of a lead's scope a summary quotes: every number it names is kept whole, its free text is cut.
 const QUOTE_MOST: usize = 400;
 
 /// What a cut quote ends with.
@@ -84,21 +76,10 @@ const FINAL: &str = "('accepted', 'cancelled')";
 /// What `who`'s removal would hand over. Refused as the removal is.
 pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, LedgerError> {
     let left = crate::handover::require_removable(store, project, who)?;
-    let mut features = Vec::new();
-    for id in owned_features(store, project, left.id)? {
-        let mut view = crate::tasks::task_by_id(store, id)?;
-        if crate::features::brief_held(store, &crate::tasks::task_row_by_id(store, id)?)? {
-            view.body = String::new();
-        }
-        features.push(view);
-    }
     let mut tasks = u32::try_from(given(store, project, left.id)?.len()).unwrap_or(u32::MAX);
     let mut own_steps = 0;
     let mut to_decide = 0;
     for task in requested(store, project, left.id)? {
-        if crate::features::is_feature(store, task.id)? {
-            continue;
-        }
         if task.assignee_id == Some(left.id) {
             own_steps += 1;
         } else {
@@ -115,7 +96,6 @@ pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, 
             "SELECT COUNT(*) FROM task t
               WHERE t.project_id = ?1 AND t.state = 'done' AND t.deleted_at IS NULL
                 AND t.requester_id != ?2
-                AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)
                 AND ",
             crate::actor::decider_sql!(),
             " = ?2"
@@ -124,24 +104,7 @@ pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, 
         |row| row.get(0),
     )?;
     to_decide += u32::try_from(decided).unwrap_or(u32::MAX);
-    // A finished feature it oversees and does not own (the chief, a lead's).
-    let done: Vec<i64> = store
-        .db
-        .prepare(
-            "SELECT t.id FROM feature f JOIN task t ON t.id = f.task_id
-              WHERE t.project_id = ?1 AND t.state = 'done' AND t.deleted_at IS NULL
-                AND t.assignee_id IS NOT ?2 ORDER BY t.id",
-        )?
-        .query_map(params![project, left.id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in done {
-        let feature = crate::tasks::task_row_by_id(store, id)?;
-        if crate::features::overseer_of(store, &feature)?.id == left.id {
-            to_decide += 1;
-        }
-    }
     Ok(Leaving {
-        features,
         tasks,
         own_steps,
         questions: crate::handover::held_count(store, project, left.id)?,
@@ -155,8 +118,6 @@ pub(crate) fn leaving(store: &Store, project: i64, who: i64) -> Result<Leaving, 
 /// How a task of the one who left moves, sorted before anything moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Move {
-    /// A feature it owns: its owner becomes the inheritor (and its requester, where it was).
-    Feature,
     /// A task it requested: its requester becomes the inheritor.
     Requested,
     /// Its own step: the inheritor's own step, open again where it was at work.
@@ -180,24 +141,15 @@ pub(crate) fn remove_coordinator(
     handover: &Handover,
 ) -> Result<Removed, LedgerError> {
     store.write(|store| {
-        let (left, rest, features) = resolve(store, project, who, handover)?;
+        let (left, heir) = resolve(store, project, who, handover)?;
 
-        // 1 and 2: the checks and the rows, then the questions, before any task moves.
-        let heirs = crate::handover::open(store, project, left.id, &features, rest)?;
+        // 1 and 2: the checks and the row, then the questions, before any task moves.
+        let heirs = crate::handover::open(store, project, left.id, heir)?;
         let passed = crate::handover::hand_questions(store, &heirs)?;
 
         // 3: the work, sorted, then moved; then the mail no window saw.
         let moving = sort_work(store, &heirs)?;
-        let mut withdrawn = Vec::new();
-        for landing in held_landings(store, left.id)? {
-            cancel(
-                store,
-                project,
-                landing.0,
-                &crate::model::removed_words(&left),
-            )?;
-            withdrawn.push(landing.1);
-        }
+        crate::messages::withdraw_held_landings(store, crate::messages::Which::Of(left.id))?;
         cancel_coordinator_mail(store, &heirs)?;
         for one in &moving {
             move_task(store, &heirs, one)?;
@@ -205,31 +157,19 @@ pub(crate) fn remove_coordinator(
         let readdressed = readdress_mail(store, &heirs, &moving)?;
         crate::tasks::release_ready(store, project)?;
 
-        // 4: one summary for each inheritor, with the coordinators as they are after the write.
-        let mut notes = Vec::new();
-        for to in heirs.all() {
-            let body = summary_that_fits(
-                store,
-                &heirs,
-                to,
-                &passed,
-                &moving,
-                &readdressed,
-                &withdrawn,
-            )?;
-            let note = crate::queue::queue(
-                store,
-                project,
-                &crate::queue::Queued {
-                    to,
-                    kind: "note",
-                    body: &body,
-                    ..crate::queue::Queued::default()
-                },
-            )?;
-            crate::handover::link_summary(store, left.id, to, note)?;
-            notes.push(note);
-        }
+        // 4: one summary for the inheritor, with the coordinators as they are after the write.
+        let body = summary_that_fits(store, &heirs, heir, &passed, &moving, &readdressed)?;
+        let note = crate::queue::queue(
+            store,
+            project,
+            &crate::queue::Queued {
+                to: heir,
+                kind: "note",
+                body: &body,
+                ..crate::queue::Queued::default()
+            },
+        )?;
+        crate::handover::link_summary(store, left.id, heir, note)?;
 
         // 5: the retirement.
         crate::handover::retire(store, &heirs)?;
@@ -261,49 +201,30 @@ pub(crate) fn remove_coordinator(
         moved.extend(view(store, Move::Assigned)?);
         Ok(Removed {
             who: crate::views::participant_view(&store.participant_row(left.id)?)?,
-            features: view(store, Move::Feature)?,
             moved,
             own_steps: view(store, Move::OwnStep)?,
             readdressed: messages(store, &readdressed_ids)?,
             to_answer: messages(store, &to_answer)?,
-            notes: messages(store, &notes)?,
+            notes: messages(store, &[note])?,
         })
     })
 }
 
-/// Who leaves, the id of the rest's inheritor, and each feature's id with its inheritor's.
-type Resolved = (ParticipantRow, i64, Vec<(i64, i64)>);
-
-/// The removal `handover` asks for, resolved to ids once: who leaves, the inheritor of the rest,
-/// and each feature it owns to its inheritor (a line left out takes the default). Refused as the
-/// write is: `last-coordinator`, `lead-removed`, `not-a-coordinator`, `unknown-inheritor`,
-/// `not-its-feature`.
+/// The removal `handover` asks for, resolved to ids once: who leaves, and the id of its
+/// inheritor (none named takes the default). Refused as the write is: `last-coordinator`,
+/// `lead-removed`, `not-a-coordinator`, `unknown-inheritor`.
 fn resolve(
     store: &Store,
     project: i64,
     who: i64,
     handover: &Handover,
-) -> Result<Resolved, LedgerError> {
+) -> Result<(ParticipantRow, i64), LedgerError> {
     let left = crate::handover::require_removable(store, project, who)?;
-    let default = default_heir(store, project, left.id)?;
-    let rest = match &handover.rest {
+    let heir = match &handover.to {
         Some(handle) => inheritor(store, project, left.id, handle)?,
-        None => default,
+        None => default_heir(store, project, left.id)?,
     };
-    let owned = owned_features(store, project, left.id)?;
-    let mut lines: BTreeMap<i64, i64> = BTreeMap::new();
-    for (number, handle) in &handover.features {
-        let feature = feature_of(store, project, *number, &owned, &left)?;
-        if lines.contains_key(&feature) {
-            return Err(not_its_feature(format!("T-{number} is named twice")));
-        }
-        let to = inheritor(store, project, left.id, handle)?;
-        lines.insert(feature, to);
-    }
-    for feature in &owned {
-        lines.entry(*feature).or_insert(default);
-    }
-    Ok((left, rest, lines.into_iter().collect()))
+    Ok((left, heir))
 }
 
 /// Whether the removal `handover` asks for would be refused, read only, before the engine
@@ -315,11 +236,11 @@ pub(crate) fn check(
     who: i64,
     handover: &Handover,
 ) -> Result<(), LedgerError> {
-    let (left, _, _) = resolve(store, project, who, handover)?;
-    crate::handover::require_work_settled(store, project, &left)
+    resolve(store, project, who, handover)?;
+    Ok(())
 }
 
-/// The inheritor of a line left out: the chief where there is one still in the project, else
+/// The inheritor where none is named: the chief where there is one still in the project, else
 /// the lead with the lowest id; never the one who leaves.
 fn default_heir(store: &Store, project: i64, left: i64) -> Result<i64, LedgerError> {
     let chief: Option<i64> = store
@@ -370,43 +291,6 @@ fn inheritor(store: &Store, project: i64, left: i64, handle: &str) -> Result<i64
     }
 }
 
-fn not_its_feature(words: String) -> LedgerError {
-    LedgerError::refused_with("not-its-feature", words, 409)
-}
-
-/// The id of feature `number`, one of `owned`, or `not-its-feature`.
-fn feature_of(
-    store: &Store,
-    project: i64,
-    number: i64,
-    owned: &[i64],
-    left: &ParticipantRow,
-) -> Result<i64, LedgerError> {
-    let id: Option<i64> = store
-        .db
-        .query_row(
-            "SELECT id FROM task WHERE project_id = ? AND number = ? AND deleted_at IS NULL",
-            params![project, number],
-            |row| row.get(0),
-        )
-        .optional()?;
-    id.filter(|id| owned.contains(id))
-        .ok_or_else(|| not_its_feature(format!("T-{number} is no feature of @{}'s", left.handle)))
-}
-
-/// The features `left` owns that are not final, by id, oldest first.
-fn owned_features(store: &Store, project: i64, left: i64) -> Result<Vec<i64>, LedgerError> {
-    Ok(store
-        .db
-        .prepare(&format!(
-            "SELECT t.id FROM feature f JOIN task t ON t.id = f.task_id
-             WHERE t.project_id = ?1 AND t.assignee_id = ?2 AND t.deleted_at IS NULL
-               AND t.state NOT IN {FINAL} ORDER BY t.id"
-        ))?
-        .query_map(params![project, left], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 /// The tasks `left` requested that are not final and still on the board, oldest first.
 fn requested(store: &Store, project: i64, left: i64) -> Result<Vec<TaskRow>, LedgerError> {
     Ok(store
@@ -419,82 +303,55 @@ fn requested(store: &Store, project: i64, left: i64) -> Result<Vec<TaskRow>, Led
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The tasks given to `left` by another that are no feature and not final, oldest first.
+/// The tasks given to `left` by another that are not final, oldest first.
 fn given(store: &Store, project: i64, left: i64) -> Result<Vec<TaskRow>, LedgerError> {
     Ok(store
         .db
         .prepare(&format!(
             "SELECT * FROM task WHERE project_id = ?1 AND assignee_id = ?2 AND requester_id != ?2
-               AND deleted_at IS NULL AND state NOT IN {FINAL}
-               AND NOT EXISTS (SELECT 1 FROM feature f WHERE f.task_id = task.id) ORDER BY id"
+               AND deleted_at IS NULL AND state NOT IN {FINAL} ORDER BY id"
         ))?
         .query_map(params![project, left], TaskRow::read)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Every task of `left`'s that moves, and to whom: sorted before anything moves, as an own step
-/// is known by its requester being its assignee, which the move itself undoes. A feature it
-/// handed to another coordinator stays: its overseer is read again.
+/// is known by its requester being its assignee, which the move itself undoes. A task it gave
+/// another coordinator (a feature the chief handed a lead before 3.0.8) is one it requested.
 fn sort_work(store: &Store, heirs: &Heirs) -> Result<Vec<Moving>, LedgerError> {
     let left = heirs.left.id;
     let mut moving = Vec::new();
-    for (feature, to) in &heirs.features {
-        let task = crate::tasks::task_row_by_id(store, *feature)?;
-        moving.push(Moving {
-            task,
-            how: Move::Feature,
-            to: *to,
-        });
-    }
     for task in requested(store, heirs.project_id, left)? {
-        if crate::features::is_feature(store, task.id)? {
-            continue;
-        }
         let how = if task.assignee_id == Some(left) {
             Move::OwnStep
         } else {
             Move::Requested
         };
-        let to = heirs.of(store, Some(&task))?;
-        moving.push(Moving { task, how, to });
+        moving.push(Moving {
+            task,
+            how,
+            to: heirs.heir,
+        });
     }
     for task in given(store, heirs.project_id, left)? {
-        let to = heirs.of(store, Some(&task))?;
         moving.push(Moving {
             task,
             how: Move::Assigned,
-            to,
+            to: heirs.heir,
         });
     }
     Ok(moving)
 }
 
 /// One task moves, by the removal's own transition: who holds it changes, `added_by` keeps who
-/// wrote it first, a feature's look is cleared (its inheritor looks itself before it lands), its
-/// copy, branch, landings and checks stay; an own step or a task given to the one who left that
-/// was at work is open again, and its brief comes to the inheritor when its needs are met.
+/// wrote it first; an own step or a task given to the one who left that was at work is open
+/// again, and its brief comes to the inheritor when its needs are met.
 fn move_task(store: &mut Store, heirs: &Heirs, one: &Moving) -> Result<(), LedgerError> {
     let left = heirs.left.id;
     let at = store.at();
     let task = &one.task;
     let requested = task.requester_id == left;
     match one.how {
-        Move::Feature => {
-            store.db.execute(
-                "UPDATE task SET assignee_id = ?2,
-                        requester_id = CASE WHEN requester_id = ?3 THEN ?2 ELSE requester_id END,
-                        added_by_id = CASE WHEN requester_id = ?3 THEN COALESCE(added_by_id, ?3)
-                                           ELSE added_by_id END,
-                        updated_at = ?4
-                  WHERE id = ?1",
-                params![task.id, one.to, left, at],
-            )?;
-            store.db.execute(
-                "UPDATE feature SET looked_head = NULL, looked_target = NULL, looked_branch = NULL,
-                        looked_at = NULL WHERE task_id = ?",
-                [task.id],
-            )?;
-        }
         Move::Requested => {
             store.db.execute(
                 "UPDATE task SET requester_id = ?2, added_by_id = COALESCE(added_by_id, ?3),
@@ -587,21 +444,6 @@ fn cancel(store: &mut Store, project: i64, id: i64, reason: &str) -> Result<(), 
     Ok(())
 }
 
-/// Each landing of `left`'s that waits at the gate: its held note, and its feature's number.
-fn held_landings(store: &Store, left: i64) -> Result<Vec<(i64, i64)>, LedgerError> {
-    Ok(store
-        .db
-        .prepare(
-            "SELECT m.id, t.number FROM message m JOIN task t ON t.id = m.task_id
-              WHERE m.recipient_id = ?1 AND m.sender_id = ?1 AND m.kind = 'note'
-                AND m.state = 'gated' AND m.reason = ?2 ORDER BY m.id",
-        )?
-        .query_map(params![left, crate::copies::LANDING], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 /// Named mail between the one who left and another coordinator (a note, a question, an answer,
 /// with no task), that no window saw: cancelled in the words of its removal. Seen, it stays as
 /// history; an answer to it is refused in those words, as its asker or answerer left.
@@ -685,7 +527,7 @@ type ForLeft = (i64, Option<i64>, Option<String>, Option<i64>, bool);
 /// Every other message for `left` that no window saw is addressed again, in place, to who holds
 /// it now: its task's inheritor where its task moved; the pause's inheritor for an answer to a
 /// pause it handed on; who the standing rules name after the write where its task did not move
-/// (its decider, or a feature's overseer); the rest's inheritor where it has no task. Its own
+/// (its decider); the inheritor where it has no task. Its own
 /// role news, and a summary of an earlier removal, are not: they are its own (`retire` cancels
 /// the summary). A message carried by another follows its carrier. The ids and their new
 /// recipients.
@@ -746,16 +588,6 @@ fn readdress_mail(
         if role_text.is_some() {
             continue;
         }
-        // A moving feature's result goes once, to who oversees the feature after the move
-        // ([`follow_overseers`]), never first to its new owner (T-2655, 4).
-        let feature_moves = |t: i64| {
-            moving
-                .iter()
-                .any(|one| one.how == Move::Feature && one.task.id == t)
-        };
-        if message.kind == "result" && task.is_some_and(feature_moves) {
-            continue;
-        }
         let to = match addressee_now(store, heirs, moving, &message, task, reply_to)? {
             Some(to) => to,
             None => continue,
@@ -765,7 +597,6 @@ fn readdress_mail(
         follow_carrier(store, id, left, &row)?;
         readdressed.push((id, to));
     }
-    readdressed.extend(follow_overseers(store, heirs, moving)?);
     Ok(readdressed)
 }
 
@@ -813,41 +644,6 @@ fn follow_carrier(
     Ok(())
 }
 
-/// The results no window had of each feature that moved, addressed to who oversees it now
-/// where the move changed that: a lead's feature the chief inherits is the person's to oversee.
-fn follow_overseers(
-    store: &mut Store,
-    heirs: &Heirs,
-    moving: &[Moving],
-) -> Result<Vec<(i64, i64)>, LedgerError> {
-    let mut readdressed = Vec::new();
-    for one in moving.iter().filter(|one| one.how == Move::Feature) {
-        let feature = crate::tasks::task_row_by_id(store, one.task.id)?;
-        let overseer = overseer_after(store, heirs, &feature)?;
-        let results: Vec<i64> = store
-            .db
-            .prepare(
-                "SELECT id FROM message WHERE task_id = ?1 AND kind = 'result'
-                   AND state IN ('queued', 'gated') AND carried_by IS NULL
-                   AND recipient_id != ?2 ORDER BY id",
-            )?
-            .query_map(params![feature.id, overseer], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in results {
-            let Some(message) = store.message(id)? else {
-                continue;
-            };
-            if !crate::handover::unseen(store, &message)? {
-                continue;
-            }
-            let row = store.participant_row(overseer)?;
-            crate::holding::readdress_unexposed(store, &message, &row)?;
-            readdressed.push((id, overseer));
-        }
-    }
-    Ok(readdressed)
-}
-
 /// Who `message`, for the one who left, is for after the write; none where it goes nowhere.
 fn addressee_now(
     store: &Store,
@@ -860,11 +656,7 @@ fn addressee_now(
     // An answer to a pause handed on goes to whoever asks it now.
     if message.kind == "answer" {
         if let Some(question) = reply_to.map(|id| store.message(id)).transpose()?.flatten() {
-            let mut handed = false;
-            for heir in heirs.all() {
-                handed = handed || crate::handover::held_by(store, question.id, heir)?;
-            }
-            if question.urgent && handed {
+            if question.urgent && crate::handover::held_by(store, question.id, heirs.heir)? {
                 return Ok(Some(crate::handover::asker_of(store, &question)?.id));
             }
         }
@@ -886,16 +678,12 @@ fn addressee_now(
         .flatten();
     let task = task.or(of_wait);
     let Some(task) = task else {
-        return Ok(Some(heirs.rest));
+        return Ok(Some(heirs.heir));
     };
     if let Some(one) = moving.iter().find(|one| one.task.id == task) {
         return Ok(Some(one.to));
     }
     let row = crate::tasks::task_row_by_id(store, task)?;
-    let feature = crate::features::is_feature(store, row.id)?;
-    if feature && row.assignee_id != Some(heirs.left.id) {
-        return Ok(Some(overseer_after(store, heirs, &row)?));
-    }
     Ok(Some(decider_after(store, heirs, &row)?))
 }
 
@@ -939,14 +727,6 @@ fn decider_after(store: &Store, heirs: &Heirs, task: &TaskRow) -> Result<i64, Le
     }
 }
 
-/// `actor::overseer_of` as it reads after the write.
-fn overseer_after(store: &Store, heirs: &Heirs, feature: &TaskRow) -> Result<i64, LedgerError> {
-    match chief_after(store, heirs)? {
-        Some(chief) if Some(chief) != feature.assignee_id => Ok(chief),
-        _ => human(store, heirs.project_id),
-    }
-}
-
 /// `items`, each named.
 fn listed(items: &[String]) -> String {
     items.join(", ")
@@ -982,14 +762,12 @@ fn summary_that_fits(
     passed: &[Passed],
     moving: &[Moving],
     readdressed: &[(i64, i64)],
-    withdrawn: &[i64],
 ) -> Result<String, LedgerError> {
     let max = crate::model::MAX_BODY;
     let of = Told {
         passed,
         moving,
         readdressed,
-        withdrawn,
     };
     let body = summary(store, heirs, to, &of, false)?;
     if utf16_len(&body) <= max {
@@ -1010,7 +788,6 @@ struct Told<'a> {
     passed: &'a [Passed],
     moving: &'a [Moving],
     readdressed: &'a [(i64, i64)],
-    withdrawn: &'a [i64],
 }
 
 /// How a task is named to `to`: its number, and its title where `to` may read its brief. A
@@ -1025,7 +802,7 @@ fn named(
     if bare {
         return Ok(format!("T-{}", task.number));
     }
-    let held = crate::features::any_brief_held(store, task)?;
+    let held = crate::messages::gate::brief_held(store, task)?;
     if held && !crate::actor::sees_brief(store, task, crate::actor::Actor::Window(to))? {
         return Ok(format!("T-{}", task.number));
     }
@@ -1033,9 +810,9 @@ fn named(
 }
 
 /// The one note that tells `to` what it inherits from the removal: who was removed and what it
-/// led; by number, the features now its own with each one's folder and branch, the tasks now its
-/// own by state, its own steps, the questions to answer and the pauses to end, what was
-/// addressed to it, the landing withdrawn; and the coordinators as they are after the write. No
+/// led; by number, the tasks now its own by state, its own steps, the
+/// questions to answer and the pauses to end, what was addressed to it; and the coordinators as
+/// they are after the write. No
 /// word or title of a brief still held, and nothing of the conversation of the one who left.
 /// `bare`: numbers alone, no title, scope or folder.
 fn summary(
@@ -1049,7 +826,6 @@ fn summary(
         passed,
         moving,
         readdressed,
-        withdrawn,
     } = *of;
     let heir = store.participant_row(to)?;
     let left = &heirs.left;
@@ -1071,35 +847,6 @@ fn summary(
         None => format!("{gone}. What it held is yours now, as below."),
     }];
     let mine: Vec<&Moving> = moving.iter().filter(|one| one.to == to).collect();
-    let mut features = Vec::new();
-    for one in mine.iter().filter(|one| one.how == Move::Feature) {
-        let task = crate::tasks::task_row_by_id(store, one.task.id)?;
-        let copy: Option<(Option<String>, Option<String>)> = store
-            .db
-            .query_row(
-                "SELECT c.folder, c.branch FROM feature f JOIN copy c ON c.id = f.copy_id
-                  WHERE f.task_id = ?",
-                [task.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let place = match copy {
-            _ if bare => String::new(),
-            Some((Some(folder), Some(branch))) => format!(
-                " (its folder {}, branch {})",
-                clip(&folder, QUOTE_MOST),
-                clip(&branch, QUOTE_MOST)
-            ),
-            _ => " (no folder of its own yet)".to_owned(),
-        };
-        features.push(format!("{}{place}", named(store, &task, &heir, bare)?));
-    }
-    if !features.is_empty() {
-        lines.push(format!(
-            "Features now yours to build and land: {}. Look again before you land (cf feature look).",
-            listed(&features)
-        ));
-    }
     const STATES: [&str; 9] = [
         "open",
         "queued",
@@ -1258,21 +1005,6 @@ fn summary(
         lines.push(format!(
             "Messages on their way to it, now to you: {}.",
             listed(&mail)
-        ));
-    }
-    let landings: Vec<String> = withdrawn
-        .iter()
-        .filter(|number| {
-            moving
-                .iter()
-                .any(|one| one.how == Move::Feature && one.task.number == **number && one.to == to)
-        })
-        .map(|number| format!("the landing of T-{number}"))
-        .collect();
-    if !landings.is_empty() {
-        lines.push(format!(
-            "Withdrawn, as it waited for approval: {}. Look and land it yourself.",
-            listed(&landings)
         ));
     }
     lines.push(format!(

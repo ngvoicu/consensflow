@@ -336,6 +336,89 @@ pub(crate) fn end_conversation(
     })
 }
 
+/// A member's session that ran in a 3.0.7 copy (its `copy_id`) opens in the project's folder,
+/// afresh, once: its current conversation, whose history names paths in the copy and which a
+/// harness may not move to another folder, ends, and a marker says it was left, so the first
+/// conversation in the project's folder goes on from then on. A member at work on a task is told
+/// once, by a note on each, to read what was done from the board. A later call finds the marker
+/// and writes nothing; a coordinator, which never had a copy, is never asked. Whether it wrote.
+pub(crate) fn leave_old_copy(store: &mut Store, participant: i64) -> Result<bool, LedgerError> {
+    store.write(|store| {
+        let session: Option<(i64, String)> = store
+            .db
+            .query_row(
+                "SELECT p.project_id, p.handle FROM participant p
+                  WHERE p.id = ?1 AND p.copy_id IS NOT NULL AND p.member_id IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM event e WHERE e.project_id = p.project_id
+                          AND e.kind = 'session.copy_left' AND json_valid(e.data)
+                          AND json_extract(e.data, '$.session') = p.id)",
+                [participant],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((project, handle)) = session else {
+            return Ok(false);
+        };
+        let ended = match current_conversation(store, participant)? {
+            Some(current) => {
+                let at = store.at();
+                store.db.execute(
+                    "UPDATE conversation SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
+                    params![at, current.id],
+                )?;
+                store.log(
+                    project,
+                    "conversation.ended",
+                    json!({ "conversation": current.id }),
+                )?;
+                Some(current.id)
+            }
+            None => None,
+        };
+        // Written even where nothing was current: the first conversation in the project's
+        // folder is never ended at a later launch.
+        store.log(
+            project,
+            "session.copy_left",
+            json!({ "session": participant, "handle": handle, "conversation": ended }),
+        )?;
+        if ended.is_some() {
+            let at_work: Vec<i64> = store
+                .db
+                .prepare(
+                    "SELECT number FROM task WHERE assignee_id = ?1
+                       AND state IN ('working', 'waiting', 'paused') AND deleted_at IS NULL
+                     ORDER BY number",
+                )?
+                .query_map([participant], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for number in at_work {
+                crate::queue::send(
+                    store,
+                    project,
+                    &crate::queue::Sent {
+                        to: &handle,
+                        to_id: Some(participant),
+                        task: Some(number),
+                        kind: "note",
+                        body: &reopened_afresh(number),
+                        ..crate::queue::Sent::default()
+                    },
+                )?;
+            }
+        }
+        Ok(true)
+    })
+}
+
+/// What a member at work is told once its window opens afresh in the project's folder: where
+/// its earlier conversation's work is, by the board alone.
+fn reopened_afresh(number: i64) -> String {
+    format!(
+        "ConsensFlow reopened your window in the project's folder with a fresh conversation, so your earlier conversation on T-{number} is not in it. Read what was done with `cf task get T-{number} --transcript`, then go on with T-{number}."
+    )
+}
+
 /// A participant's conversation now, if one has not ended.
 pub(crate) fn current_conversation(
     store: &Store,

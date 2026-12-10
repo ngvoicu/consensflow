@@ -329,7 +329,6 @@ mod tests {
                 sessions: 2,
                 tasks: 4,
                 messages: 9,
-                copies: Vec::new(),
             }),
         };
         assert_eq!(

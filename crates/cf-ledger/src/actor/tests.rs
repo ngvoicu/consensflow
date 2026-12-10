@@ -225,13 +225,9 @@ fn a_removed_coordinators_heir_is_walked_along_its_handovers_to_one_still_here()
     let one = ledger.add_lead(project, &lead("the site")).unwrap();
     let two = ledger.add_lead(project, &lead("the api")).unwrap();
     let three = ledger.add_lead(project, &lead("the docs")).unwrap();
-    ledger
-        .retire_for_tests(project, one.id, &[], two.id)
-        .unwrap();
+    ledger.retire_for_tests(project, one.id, two.id).unwrap();
     assert_eq!(heir_by_id(&ledger, one.id), two.handle);
-    ledger
-        .retire_for_tests(project, two.id, &[], three.id)
-        .unwrap();
+    ledger.retire_for_tests(project, two.id, three.id).unwrap();
     assert_eq!(heir_by_id(&ledger, one.id), three.handle, "two hops");
     assert_eq!(heir_by_id(&ledger, two.id), three.handle);
 

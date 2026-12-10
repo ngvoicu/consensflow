@@ -1,10 +1,10 @@
 //! What a removal must never do (leads step 10b, design `leads-removal-handover` sections 4 and
 //! 7): show a held brief's words, rewrite a message a window may have read, give a never-approved
 //! message to its recipient, lose a follow-up, leave mail with someone who no longer decides it,
-//! fail the person's later decision, credit a landing to another, or let its summary be withdrawn.
+//! fail the person's later decision, or let its summary be withdrawn.
 //! Each test was red on the first build of 10b (`ba8810cec`), found by its review (T-2653).
 
-use cf_ledger::{Address, Landed, LandingPlan, Look, Named, NewChief, NewNote, NewTask, Read};
+use cf_ledger::{Address, NewNote, NewTask, Read};
 
 use super::fixture::{world, world_gated, World, LEAD, OTHER};
 use super::removal::{every_row, remove, summary_to, try_remove};
@@ -26,15 +26,15 @@ fn carrier(w: &World, id: i64) -> Option<i64> {
         .unwrap()
 }
 
-/// A feature the chief handed, still at the gate, passes lead-1 to the chief to lead-2: its
-/// brief stays held, and lead-2's summary names it by number only.
+/// A task the chief gave a lead (a 3.0.7 handed feature's rows), still at the gate, passes lead-1
+/// to the chief to lead-2: its brief stays held, and lead-2's summary names it by number only.
 #[test]
 fn a_held_brief_stays_held_along_a_chain() {
     let mut w = world_gated(true);
     let f = w.hand(LEAD).unwrap();
     let brief = f.message.unwrap().id;
-    remove(&mut w, LEAD, &[], Some("chief"));
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, LEAD, Some("chief"));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     let m = message_of(&w, f.task.number, brief);
     assert_eq!((m.state.as_str(), m.recipient.as_str()), ("gated", OTHER));
     assert!(!w
@@ -62,7 +62,7 @@ fn a_held_ordinary_brief_keeps_its_gate_across_the_move() {
     let brief = t.message.unwrap();
     assert_eq!(brief.state, "gated");
     w.ledger.set_gate(w.project, false).unwrap();
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     let briefs: Vec<_> = w
         .thread(t.task.number)
         .messages
@@ -104,7 +104,7 @@ fn an_inherited_own_step_is_briefed_by_its_author_through_the_gate() {
         })
         .unwrap()
         .task;
-    let removed = remove(&mut w, LEAD, &[], Some(OTHER));
+    let removed = remove(&mut w, LEAD, Some(OTHER));
     assert!(!summary_to(&removed, &w, OTHER).body.contains(&step.title));
     w.done(dep, &worker, "Complete").unwrap();
     let result = w
@@ -154,7 +154,7 @@ fn a_carried_note_follows_its_brief() {
         .unwrap()
         .id;
     assert_eq!(carrier(&w, note), Some(brief));
-    remove(&mut w, LEAD, &[], Some(OTHER));
+    remove(&mut w, LEAD, Some(OTHER));
     let now = message_of(&w, t.task.number, note);
     assert_eq!(
         now.recipient,
@@ -201,15 +201,15 @@ fn a_carried_note_read_alone_is_never_rewritten() {
         .unwrap();
     let before = message_of(&w, f.task.number, note);
     assert_eq!(before.state, "read");
-    remove(&mut w, LEAD, &[], Some(OTHER));
+    remove(&mut w, LEAD, Some(OTHER));
     let after = message_of(&w, f.task.number, note);
     assert_eq!(
         (after.recipient, after.state, after.receipt),
         (before.recipient, before.state, before.receipt)
     );
     assert_eq!(carrier(&w, note), None, "let go of the brief that moved");
-    // The feature left out goes to the default, the chief, and its brief with it.
-    assert_eq!(message_of(&w, f.task.number, brief).recipient, "chief");
+    // The task goes to the one inheritor, and its brief with it.
+    assert_eq!(message_of(&w, f.task.number, brief).recipient, OTHER);
 }
 
 /// The person reopened a task given to the chief with new words: they reach the inheritor.
@@ -236,7 +236,7 @@ fn a_reopens_words_follow_the_task() {
         .message
         .unwrap();
     assert!(follow.body.contains(fix));
-    remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, "chief", Some(OTHER));
     let now = message_of(&w, t, follow.id);
     assert_eq!(
         (now.recipient.as_str(), now.state.as_str()),
@@ -274,7 +274,7 @@ fn named_mail_cancelled_at_the_gate_stays_unread() {
         assert!(!w.ledger.may_read(w.project, lead, id).unwrap());
     }
     assert!(!w.ledger.may_read(w.project, chief, back.id).unwrap());
-    remove(&mut w, "chief", &[], Some(OTHER));
+    remove(&mut w, "chief", Some(OTHER));
     for id in [n.id, q.id] {
         assert_eq!(w.ledger.message(id).unwrap().unwrap().state, "cancelled");
         assert!(!w.ledger.may_read(w.project, lead, id).unwrap(), "m-{id}");
@@ -283,36 +283,22 @@ fn named_mail_cancelled_at_the_gate_stays_unread() {
     assert!(w.ledger.may_read(w.project, lead, back.id).unwrap());
 }
 
-/// A lead's result no window had, gated to the chief: the chief inherits the feature, so the
-/// person oversees it now, and the result goes to the person.
+/// The person cancels a task the removed chief gave a lead (a 3.0.7 handed feature's rows): the
+/// cancel goes through, and the chief's inheritor is told.
 #[test]
-fn a_result_follows_the_overseer_the_move_makes() {
-    let mut w = world_gated(true);
-    let f = w.open(LEAD).number;
-    w.done(f, LEAD, "Needs review").unwrap();
-    let n = w
-        .thread(f)
-        .messages
-        .into_iter()
-        .find(|m| m.kind == "result")
-        .unwrap();
-    assert_eq!((n.recipient.as_str(), n.state.as_str()), ("chief", "gated"));
-    let removed = remove(&mut w, LEAD, &[], Some("chief"));
-    let n = w.ledger.message(n.id).unwrap().unwrap();
-    assert_eq!(
-        (n.recipient.as_str(), n.state.as_str()),
-        ("human", "queued")
-    );
-    assert!(removed.readdressed.iter().any(|m| m.id == n.id));
-}
-
-/// The person cancels a feature the removed chief handed: the cancel goes through, and whoever
-/// the chief's removal handed the rest to is told.
-#[test]
-fn the_person_cancels_a_handed_feature_after_the_chief_left() {
+fn the_person_cancels_a_handed_task_after_the_chief_left() {
     let mut w = world_gated(true);
     let f = w.hand(LEAD).unwrap().task.number;
-    remove(&mut w, "chief", &[], Some(OTHER));
+    // As 3.0.7 left a handed feature when the chief was removed: requester still chief-1,
+    // handover rest row pointing to OTHER.
+    let (chief, other) = (w.id("chief"), w.id(OTHER));
+    w.ledger
+        .sqlite()
+        .execute_batch(&format!(
+            "INSERT INTO handover (left_id, to_id, rest, after_id) VALUES ({chief}, {other}, 1, 0);
+             UPDATE participant SET left_at = 'x', handle = 'chief-1' WHERE id = {chief};"
+        ))
+        .unwrap();
     let cancelled = w.ledger.cancel_task(w.project, f, "human");
     assert!(cancelled.is_ok(), "{:?}", cancelled.err());
     assert_eq!(w.thread(f).task.state, "cancelled");
@@ -333,116 +319,35 @@ fn the_person_cancels_a_handed_feature_after_the_chief_left() {
     );
 }
 
-/// A landing under way on the chief's copy is no settled window: the removal is refused and
-/// writes nothing; landed, the landing is the old chief's, and a replacement is never credited.
+/// A message at the gate whose hand-over was begun is no settled window.
 #[test]
-fn a_landing_under_way_refuses_the_removal_and_stays_its_owners() {
-    let mut w = world();
-    let f = w.open("chief").number;
-    let copy = w.feature_copy(f).unwrap();
-    w.ledger
-        .copy_named(
-            copy,
-            &Named {
-                folder: "/test/f".into(),
-                branch: "cf/T-1".into(),
-                base: "b".into(),
-            },
-        )
-        .unwrap();
-    w.ledger.copy_made(copy, &[]).unwrap();
-    let look = Look {
-        head: "x1".into(),
-        target: "h0".into(),
-        branch: "main".into(),
-    };
-    w.ledger.looked(w.project, f, "chief", &look).unwrap();
-    w.ledger
-        .begin_landing(w.project, f, "chief", false)
-        .unwrap();
-    let old = w.id("chief");
-    let before = every_row(&w);
-    let refused = try_remove(&mut w, "chief", &[], Some(LEAD)).unwrap_err();
-    assert_eq!(refused.code(), Some("handover-broken"), "{refused:?}");
-    assert_eq!(every_row(&w), before, "nothing written");
-    w.ledger
-        .landed(&Landed {
-            project: w.project,
-            number: f,
-            copy,
-            by: "chief".into(),
-            head: "x1".into(),
-            branch: "main".into(),
-            target_was: "h0".into(),
+fn a_gated_message_handed_refuses_the_removal() {
+    let mut w = world_gated(true);
+    let t = w
+        .create(NewTask {
+            from: LEAD.into(),
+            to: Some("chief".into()),
+            body: "Private ordinary brief".into(),
+            ..Default::default()
         })
         .unwrap();
-    w.ledger.end_landing(copy).unwrap();
-    remove(&mut w, "chief", &[], Some(LEAD));
-    let fresh = w
-        .ledger
-        .add_chief(
-            w.project,
-            &NewChief {
-                harness: "codex".into(),
-                model: None,
-                model_name: None,
-                effort: None,
-            },
-            None,
-        )
-        .unwrap()
-        .id;
-    assert_ne!(fresh, old);
-    let credit: i64 = w
-        .ledger
-        .sqlite()
-        .query_row("SELECT by_id FROM feature_landing", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(credit, old);
-}
-
-/// A landing at the gate whose hand-over was begun is no settled window either.
-#[test]
-fn a_held_landing_handed_refuses_the_removal() {
-    let mut w = world_gated(true);
-    let f = w.open(LEAD).number;
-    let copy = w.feature_copy(f).unwrap();
-    w.ledger
-        .copy_named(
-            copy,
-            &Named {
-                folder: "/test/f".into(),
-                branch: "cf/T-1".into(),
-                base: "b".into(),
-            },
-        )
-        .unwrap();
-    w.ledger.copy_made(copy, &[]).unwrap();
-    let look = Look {
-        head: "x1".into(),
-        target: "h0".into(),
-        branch: "main".into(),
-    };
-    w.ledger.looked(w.project, f, LEAD, &look).unwrap();
-    let LandingPlan::Held { message } = w.ledger.begin_landing(w.project, f, LEAD, false).unwrap()
-    else {
-        panic!("held")
-    };
+    let brief = t.message.unwrap();
+    assert_eq!(brief.state, "gated");
     w.ledger
         .sqlite()
         .execute(
             "UPDATE message SET handed_at = created_at WHERE id = ?",
-            [message.id],
+            [brief.id],
         )
         .unwrap();
     let before = every_row(&w);
-    let refused = try_remove(&mut w, LEAD, &[], None).unwrap_err();
+    let refused = try_remove(&mut w, "chief", Some(OTHER)).unwrap_err();
     assert_eq!(refused.code(), Some("handover-broken"));
     assert_eq!(every_row(&w), before);
 }
 
-/// The preview counts what the removal moves: a task the person gave, and a lead's finished
-/// feature the chief oversees.
+/// The preview counts what the removal moves: a task the person gave, and a worker's finished
+/// task the chief decides.
 #[test]
 fn the_preview_counts_given_tasks_and_results_to_oversee() {
     let mut w = world();
@@ -456,29 +361,18 @@ fn the_preview_counts_given_tasks_and_results_to_oversee() {
         .unwrap()
         .task
         .number;
-    let f = w.open(LEAD).number;
-    w.done(f, LEAD, "Ready for review").unwrap();
+    let done = w.under("chief", "advisor", None).unwrap().task.number;
+    let session = w.assign(done);
+    w.arrives(done);
+    w.done(done, &session, "Ready for review").unwrap();
     let chief = w.id("chief");
     let leaving = w.ledger.leaving(w.project, chief).unwrap();
     assert_eq!(leaving.to_decide, 1);
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
-    assert_eq!(removed.moved.len(), 1);
-    assert_eq!(removed.moved[0].number, t);
+    let removed = remove(&mut w, "chief", Some(OTHER));
+    let mut moved: Vec<i64> = removed.moved.iter().map(|m| m.number).collect();
+    moved.sort_unstable();
+    assert_eq!(moved, vec![t, done]);
     assert_eq!(leaving.tasks as usize, removed.moved.len());
-}
-
-/// The preview gives no held brief's words: a feature at the gate comes with its title, which
-/// the person's own approval shows, and no body.
-#[test]
-fn the_preview_gives_no_held_brief() {
-    let mut w = world_gated(true);
-    let f = w.hand(LEAD).unwrap();
-    assert_eq!(f.message.as_ref().unwrap().state, "gated");
-    let lead = w.id(LEAD);
-    let leaving = w.ledger.leaving(w.project, lead).unwrap();
-    assert_eq!(leaving.features[0].number, f.task.number);
-    assert_eq!(leaving.features[0].title, f.task.title);
-    assert_eq!(leaving.features[0].body, "");
 }
 
 /// Every number a removal moved is in the summary, however many.
@@ -489,7 +383,7 @@ fn the_summary_names_every_number() {
     for _ in 0..51 {
         numbers.push(w.under(LEAD, "advisor", None).unwrap().task.number);
     }
-    let removed = remove(&mut w, LEAD, &[], Some(OTHER));
+    let removed = remove(&mut w, LEAD, Some(OTHER));
     let body = &summary_to(&removed, &w, OTHER).body;
     for n in numbers {
         assert!(body.contains(&format!("T-{n} ")), "T-{n}: {body}");
@@ -506,7 +400,7 @@ fn the_summary_fits_a_message_with_the_longest_scope() {
         .change_lead(w.project, lead, Some(&"x".repeat(1_000_000)), None)
         .unwrap();
     let t = w.under(LEAD, "advisor", None).unwrap().task.number;
-    let removed = remove(&mut w, LEAD, &[], Some(OTHER));
+    let removed = remove(&mut w, LEAD, Some(OTHER));
     let body = &summary_to(&removed, &w, OTHER).body;
     assert!(body.chars().count() <= 1_000_000, "{}", body.len());
     assert!(body.contains(&format!("T-{t} ")), "its numbers kept");
@@ -526,7 +420,7 @@ fn a_given_task_is_the_inheritors_to_do_not_to_decide() {
         .unwrap()
         .task
         .number;
-    let removed = remove(&mut w, "chief", &[], Some(OTHER));
+    let removed = remove(&mut w, "chief", Some(OTHER));
     let body = &summary_to(&removed, &w, OTHER).body;
     assert!(!body.contains("yours to decide"), "{body}");
     assert!(body.contains(&format!("T-{t} ")), "{body}");
@@ -536,7 +430,7 @@ fn a_given_task_is_the_inheritors_to_do_not_to_decide() {
 #[test]
 fn a_linked_summary_is_never_withdrawn() {
     let mut w = world();
-    let removed = remove(&mut w, LEAD, &[], Some(OTHER));
+    let removed = remove(&mut w, LEAD, Some(OTHER));
     let cancelled = w
         .ledger
         .withdraw_note(&removed.notes[0], "test of withdrawal")
@@ -567,7 +461,7 @@ fn an_own_steps_brief_meets_the_gate_on_its_way_to_another() {
         .unwrap();
     let brief = t.message.unwrap();
     assert_eq!(brief.state, "queued", "its own words to itself");
-    let removed = remove(&mut w, LEAD, &[], Some(OTHER));
+    let removed = remove(&mut w, LEAD, Some(OTHER));
     let now = message_of(&w, t.task.number, brief.id);
     assert_eq!(
         (now.recipient.as_str(), now.state.as_str()),

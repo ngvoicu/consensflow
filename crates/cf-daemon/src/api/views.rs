@@ -43,14 +43,6 @@ pub struct TaskSummary {
     /// The retry its task waits for: a failed turn tried again (D3's N35).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry: Option<cf_proto::ledger::TaskRetry>,
-    /// The feature it is under (`T-9`), and what it says as one: only where there is either.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub under: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub feature: Option<cf_proto::ledger::FeatureView>,
-    /// The feature whose copy it waits for, as it would for a need.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub awaits_copy: Option<i64>,
 }
 
 impl From<&TaskView> for TaskSummary {
@@ -68,9 +60,6 @@ impl From<&TaskView> for TaskSummary {
             updated_at: task.updated_at.clone(),
             aside: task.aside.clone(),
             retry: task.retry.clone(),
-            under: task.under.clone(),
-            awaits_copy: task.awaits_copy,
-            feature: task.feature.clone(),
         }
     }
 }
@@ -91,9 +80,6 @@ impl From<&TaskCard> for TaskSummary {
             updated_at: card.updated_at.clone(),
             aside: card.aside.clone(),
             retry: card.retry.clone(),
-            under: card.under.clone(),
-            awaits_copy: card.awaits_copy,
-            feature: card.feature.clone(),
         }
     }
 }
@@ -221,12 +207,6 @@ mod tests {
             aside: None,
             retry: None,
             added_by: None,
-            copy: None,
-            here: false,
-            brought: None,
-            under: None,
-            awaits_copy: None,
-            feature: None,
         }
     }
 

@@ -260,38 +260,6 @@ impl World {
     /// task per session could have: a follow-up waiting on the board for what
     /// it needs, given to a session that has another at work. No door of this
     /// ledger gives one.
-    /// The feature a lead gives its worker tasks under (a lead's task that changes files must
-    /// go under one), opened where it has none yet; none for the chief and the person.
-    pub fn feature_of(&mut self, from: &str) -> Option<i64> {
-        if !from.starts_with("lead-") {
-            return None;
-        }
-        let open: Option<i64> = self
-            .ledger
-            .sqlite()
-            .query_row(
-                "SELECT t.number FROM feature f JOIN task t ON t.id = f.task_id
-                   JOIN participant p ON p.id = t.assignee_id WHERE p.handle = ?",
-                [from],
-                |row| row.get(0),
-            )
-            .ok();
-        Some(open.unwrap_or_else(|| {
-            self.ledger
-                .open_feature(
-                    self.project,
-                    &cf_ledger::NewFeature {
-                        owner: from.into(),
-                        requester: from.into(),
-                        brief: "The pages".into(),
-                        ..cf_ledger::NewFeature::default()
-                    },
-                )
-                .expect("its feature")
-                .number
-        }))
-    }
-
     pub fn hand_to(&mut self, number: i64, session: &str) {
         let session = self.id(session);
         self.edit(|db| {

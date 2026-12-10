@@ -475,15 +475,14 @@ fn a_scope_s_own_cf_words_reach_each_note_verbatim_and_its_parts_are_read_by_the
 // of 11c says; a lead or a chief added since compares as always.
 
 impl Roster {
-    /// The person removes `who`, the rest to `rest` (the default where none): its summaries.
-    fn remove(&self, who: i64, rest: Option<&str>) -> Vec<MessageView> {
+    /// The person removes `who`, its work to `to` (the default where none): its summaries.
+    fn remove(&self, who: i64, to: Option<&str>) -> Vec<MessageView> {
         self.context
             .remove_coordinator(
                 self.project.id,
                 who,
                 Handover {
-                    features: Vec::new(),
-                    rest: rest.map(str::to_owned),
+                    to: to.map(str::to_owned),
                 },
             )
             .expect("removed")

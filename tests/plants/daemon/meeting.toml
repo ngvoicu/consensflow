@@ -319,9 +319,9 @@ runs = ["meeting-page", "meeting-proto"]
 
 [[plant.edit]]
 file = "crates/cf-proto/src/page.rs"
-find = '''                | Self::ChangesFile
+find = '''                | Self::CoordinatorLeaving
         )'''
-replace = '''                | Self::ChangesFile
+replace = '''                | Self::CoordinatorLeaving
                 | Self::ProjectMeeting
         )'''
 

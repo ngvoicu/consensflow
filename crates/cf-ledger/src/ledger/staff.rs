@@ -54,7 +54,7 @@ impl Ledger {
 
     /// Whether removing coordinator `who` of `project` as `handover` asks would be refused, read
     /// only: the write's own refusals (`last-coordinator`, `lead-removed`, `not-a-coordinator`,
-    /// `unknown-inheritor`, `not-its-feature`, and `handover-broken` for a landing or an accept
+    /// `unknown-inheritor`, and `handover-broken` for a landing or an accept
     /// of its still under way), all but its window's transport, which only the window's close
     /// settles. The engine asks it before it closes the window (step 10c).
     pub fn check_removal(
