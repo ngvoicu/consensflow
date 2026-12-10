@@ -159,7 +159,6 @@ fn prepare(adapter: &PiAdapter, request: &Request) -> Result<Prepared, String> {
         handle: request.handle,
         role: request.role,
         directory: &request.directory,
-        also: &[],
         resume: request.resume.as_deref(),
         previous_gone: false,
         message: request.message.as_deref(),

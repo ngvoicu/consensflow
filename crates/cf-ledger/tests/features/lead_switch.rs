@@ -10,7 +10,6 @@ use cf_ledger::{
     LEAD_AFRESH, LEAD_HANDOVER,
 };
 
-use super::accept::make;
 use super::fixture::{refused, world, world_gated, World, LEAD, OTHER};
 use super::removal::every_row;
 
@@ -90,7 +89,7 @@ fn note_of(switched: &LeadSwitched) -> &MessageView {
     switched.note.as_ref().expect("a note")
 }
 
-/// A lead with a feature in its own folder, a task under it at work, one under none, its own
+/// A lead with a feature, a task under it at work, one under none, its own
 /// step, a member's question, and a result to decide, in a project that holds every agent's
 /// message for approval: the switch keeps its participant and every row of its work, ends its
 /// conversation, runs it on the pick, and queues one note that names each, ungated, from no one,
@@ -100,8 +99,6 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
     let mut w = world_gated(true);
     let lead = w.id(LEAD);
     let f = w.open(LEAD).number;
-    let copy = w.feature_copy(f).expect("its copy");
-    make(&mut w, copy, &format!("cf/T-{f}"));
     let under = w.under(LEAD, "worker", Some(f)).expect("under").task.number;
     let loose = w.under(LEAD, "reviewer", None).expect("loose").task.number;
     let step = w
@@ -210,7 +207,6 @@ fn a_switch_keeps_the_lead_and_its_work_ends_its_conversation_and_queues_one_not
         "codex (gpt-6.1-sol)",
         "\n\nWhere your work is:\n",
         &format!("Your features: T-{f} "),
-        &format!("branch cf/T-{f}"),
         &format!("T-{under} "),
         &format!("T-{loose} "),
         &format!("Your own steps: queued: T-{step} Write the release notes"),

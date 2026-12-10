@@ -8,7 +8,6 @@
 //! their harness ([`compaction`]).
 
 mod advisor_tool;
-mod build_folders;
 mod compaction;
 mod describing;
 mod own_hands;
@@ -24,8 +23,6 @@ use serde_json::{json, Value};
 
 pub use advisor_tool::parse_advisor_tool;
 pub(crate) use advisor_tool::set_advisor_tool;
-pub(crate) use build_folders::set_build_folders;
-pub use build_folders::{parse_build_folders, BUILD_FOLDERS_MOST};
 pub use compaction::{
     launch_size, parse_compaction, COMPACTION_DEFAULT, COMPACTION_MAX, COMPACTION_MIN,
 };
@@ -93,10 +90,6 @@ pub(crate) struct ProjectRow {
     /// 0 (every project's until it is ticked) where they are launched with it switched off.
     pub(crate) prompt_suggestion: i64,
     pub(crate) own_hands: i64,
-    /// 1 where the project's tasks of a writing role take a copy each.
-    pub(crate) copies: i64,
-    /// The paths freed in a cancelled task's copy.
-    pub(crate) build_folders: Vec<String>,
 }
 
 impl ProjectRow {
@@ -119,16 +112,6 @@ impl ProjectRow {
             advisor_tool: row.get("advisor_tool")?,
             prompt_suggestion: row.get("prompt_suggestion")?,
             own_hands: row.get("own_hands")?,
-            copies: row.get("copies")?,
-            build_folders: row.get::<_, String>("build_folders").and_then(|text| {
-                serde_json::from_str(&text).map_err(|cause| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(cause),
-                    )
-                })
-            })?,
         })
     }
 
@@ -650,12 +633,6 @@ fn project_with_sessions(
         advisor_tool: row.advisor_tool == 1,
         prompt_suggestion: row.prompt_suggestion == 1,
         own_hands: row.own_hands == 1,
-        copies: (row.copies == 1 || !row.build_folders.is_empty()).then_some(
-            cf_proto::ledger::ProjectCopies {
-                on: row.copies == 1,
-                build_folders: row.build_folders,
-            },
-        ),
     }))
 }
 
@@ -758,7 +735,6 @@ pub(crate) fn delete_project(store: &mut Store, id: i64) -> Result<DeletedProjec
             sessions: count("SELECT COUNT(*) AS n FROM participant WHERE project_id = ? AND member_id IS NOT NULL")?,
             tasks: count("SELECT COUNT(*) AS n FROM task WHERE project_id = ?")?,
             messages: count("SELECT COUNT(*) AS n FROM message WHERE project_id = ?")?,
-            copies: crate::copies::left_on_disk(store, id)?,
         };
         store.db.execute("DELETE FROM project WHERE id = ?", [id])?;
         Ok(gone)

@@ -185,7 +185,7 @@ fn tasks(
 
 const FEATURE: &str = "EXISTS (SELECT 1 FROM feature f WHERE f.task_id = t.id)";
 
-/// Where a lead's work is, by number: its features with their folder and branch, the tasks it
+/// Where a lead's work is, by number: its features, the tasks it
 /// gave by state, its own steps, the tasks given to it, the questions to answer, and the results
 /// that wait for its decision; or that nothing is open. No word of a brief held for another.
 /// `bare`: numbers alone.
@@ -194,33 +194,14 @@ fn work(store: &Store, lead: &ParticipantRow, bare: bool) -> Result<String, Ledg
     let mut open = Vec::new();
     let mut features = Vec::new();
     for task in tasks(store, lead, &format!("t.assignee_id = ?2 AND {FEATURE}"))? {
-        let copy: Option<(Option<String>, Option<String>)> =
-            rusqlite::OptionalExtension::optional(store.db.query_row(
-                "SELECT c.folder, c.branch FROM feature f JOIN copy c ON c.id = f.copy_id
-                  WHERE f.task_id = ?",
-                [task.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ))?;
-        let place = match copy {
-            _ if bare => String::new(),
-            Some((Some(folder), Some(branch))) => format!(
-                " (its folder {}, branch {})",
-                clip(&folder, QUOTE_MOST),
-                clip(&branch, QUOTE_MOST)
-            ),
-            _ => " (no folder of its own yet)".to_owned(),
-        };
         features.push(format!(
-            "{}{place}, {}",
+            "{}, {}",
             named(store, &task, lead, bare)?,
             task.state
         ));
     }
     if !features.is_empty() {
-        open.push(format!(
-            "Your features: {}. Work on each in its own folder.",
-            features.join("; ")
-        ));
+        open.push(format!("Your features: {}.", features.join("; ")));
     }
     let gave = tasks(
         store,

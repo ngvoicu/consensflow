@@ -1,14 +1,14 @@
 //! What the second review of leads step 10b (T-2655) still found a removal doing wrong: a held
 //! brief let go when it comes back to its own author, a carried note stranded behind its carrier,
 //! a cancelled held message in the inbox list, a result readdressed twice in one removal, a hold
-//! correction sent twice, a landing attempt left behind a stop, a decision missing from the
+//! correction sent twice, a decision missing from the
 //! preview, a summary cut inside its question list, and a linked summary cancelled by the generic
 //! cancel. Each test was red on `48a82b003`.
 
-use cf_ledger::{Address, Look, Named, NewNote, NewTask, Read, Seen};
+use cf_ledger::{Address, NewNote, NewTask, Read};
 
 use super::fixture::{world, world_gated, World, LEAD, OTHER};
-use super::removal::{every_row, remove, summary_to, try_remove};
+use super::removal::{remove, summary_to};
 
 fn state(w: &World, id: i64) -> String {
     w.ledger.message(id).unwrap().expect("the message").state
@@ -347,61 +347,6 @@ fn a_hold_correction_reaches_the_heir_once() {
     assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
-/// A landing whose window stopped keeps its attempt with the copy no longer busy: the removal of
-/// the one who began it is refused and writes nothing.
-#[test]
-fn a_stopped_landings_attempt_refuses_the_removal() {
-    let mut w = world();
-    let n = w.open("chief").number;
-    let copy = w.feature_copy(n).unwrap();
-    w.ledger
-        .copy_named(
-            copy,
-            &Named {
-                folder: "/test/f".into(),
-                branch: "cf/T-1".into(),
-                base: "b".into(),
-            },
-        )
-        .unwrap();
-    w.ledger.copy_made(copy, &[]).unwrap();
-    w.ledger
-        .looked(
-            w.project,
-            n,
-            "chief",
-            &Look {
-                head: "x1".into(),
-                target: "h0".into(),
-                branch: "main".into(),
-            },
-        )
-        .unwrap();
-    w.ledger
-        .begin_landing(w.project, n, "chief", false)
-        .unwrap();
-    w.ledger
-        .tell_stopped(
-            copy,
-            &Seen {
-                copy: "tip".into(),
-                target: "tip".into(),
-            },
-        )
-        .unwrap();
-    assert!(w.ledger.copy(copy).unwrap().busy.is_none());
-    assert!(w.ledger.landing_attempt(copy).unwrap().is_some());
-    let before = every_row(&w);
-    let r = try_remove(&mut w, "chief", &[], Some(LEAD));
-    assert_eq!(
-        r.as_ref().err().and_then(|e| e.code()),
-        Some("handover-broken"),
-        "removal succeeded = {}",
-        r.is_ok()
-    );
-    assert_eq!(every_row(&w), before);
-}
-
 /// A finished worker task the person asked for is the chief's to decide: its preview counts it.
 #[test]
 fn the_preview_counts_a_finished_human_request_the_chief_decides() {
@@ -428,25 +373,4 @@ fn a_linked_summary_refuses_the_generic_cancel() {
     let outcome = w.ledger.cancel_message(n.id, "Fixture");
     assert!(outcome.is_err(), "cancel_message succeeded");
     assert_eq!(state(&w, n.id), "queued");
-}
-
-/// An accept under way marks its copy busy with no landing attempt: the removal of the one who
-/// began it is refused and writes nothing, and goes through once the accept ends.
-#[test]
-fn an_accept_under_way_refuses_the_removal() {
-    let mut w = world();
-    let (_, t) = super::accept::done_under(&mut w);
-    let copy = super::accept::begin(&mut w, t, LEAD).copy.id;
-    assert!(w.ledger.landing_attempt(copy).unwrap().is_none());
-    let before = every_row(&w);
-    let refused = try_remove(&mut w, LEAD, &[], Some("chief"));
-    assert_eq!(
-        refused.as_ref().err().and_then(|e| e.code()),
-        Some("handover-broken"),
-        "removal succeeded = {}",
-        refused.is_ok()
-    );
-    assert_eq!(every_row(&w), before);
-    w.ledger.end_accept(copy).unwrap();
-    try_remove(&mut w, LEAD, &[], Some("chief")).expect("removed once the accept ended");
 }

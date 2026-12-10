@@ -55,13 +55,10 @@ pub(crate) fn approve_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
-        if crate::copies::land::is_held_landing(store, message_id)? {
-            // Its approval lands the feature, which the engine alone does.
-            return Err(LedgerError::refused_with(
-                "a-landing",
-                format!("message {message_id} is a landing: the engine lands it"),
-                409,
-            ));
+        // A landing a 3.0.7 feature held for the person: ConsensFlow lands nothing, so it is
+        // withdrawn, whichever of this and the startup comes first.
+        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {
+            return known_message(store, message_id);
         }
         store.db.execute(
             "UPDATE message SET state = 'queued' WHERE id = ?",
@@ -111,8 +108,8 @@ pub(crate) fn decline_message(
     store.write(|store| {
         let message = require_message(store, message_id, "gated")?;
         store.participant_by_handle(message.project_id, by)?;
-        if crate::copies::land::is_held_landing(store, message_id)? {
-            return crate::copies::land::decline_landing(store, message_id, by);
+        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {
+            return known_message(store, message_id);
         }
         if message.kind != "task" && message.kind != "answer" {
             return Err(LedgerError::refused_with(
@@ -381,4 +378,92 @@ fn tell_by_id(
         json!({ "message": id, "kind": "note", "from": sender.handle, "to": to.handle }),
     )?;
     Ok(id)
+}
+
+/// Which held landings [`withdraw_held_landings`] withdraws.
+pub(crate) enum Which {
+    /// Every one: the startup's.
+    All,
+    /// The one message, where it is one: the person's approve or decline of it.
+    Message(i64),
+    /// Each of a coordinator's (sender and recipient): its removal's, which tells nobody.
+    Of(i64),
+}
+
+/// Why a held landing was withdrawn.
+const NO_LANDING: &str = "ConsensFlow no longer lands features";
+
+/// The landings a 3.0.7 feature held for the person (a note of its owner's to itself, at the
+/// gate for the landing), withdrawn: ConsensFlow lands nothing, and merges nothing. Each is
+/// cancelled once, its event read as withdrawn at the gate (`messages::may_read`), and its
+/// owner, while it is in the project, is told once, but at a removal. A second call finds none
+/// and writes nothing. The ids withdrawn.
+pub(crate) fn withdraw_held_landings(
+    store: &mut Store,
+    which: Which,
+) -> Result<Vec<i64>, LedgerError> {
+    store.write(|store| {
+        let (only, value) = match which {
+            Which::All => ("", None),
+            Which::Message(id) => (" AND m.id = ?1", Some(id)),
+            Which::Of(id) => (" AND m.sender_id = ?1", Some(id)),
+        };
+        let held: Vec<(i64, i64, Option<i64>, i64)> = store
+            .db
+            .prepare(&format!(
+                "SELECT m.id, m.project_id, t.number, m.sender_id FROM message m
+                   LEFT JOIN task t ON t.id = m.task_id
+                  WHERE m.kind = 'note' AND m.state = 'gated' AND m.reason = 'landing'
+                    AND m.sender_id = m.recipient_id{only}
+                  ORDER BY m.id"
+            ))?
+            .query_map(rusqlite::params_from_iter(value), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut withdrawn = Vec::new();
+        for (id, project, number, owner) in held {
+            let changed = store.db.execute(
+                "UPDATE message SET state = 'cancelled', reason = ?2
+                  WHERE id = ?1 AND state = 'gated' AND reason = 'landing'",
+                params![id, NO_LANDING],
+            )?;
+            if changed == 0 {
+                continue;
+            }
+            store.log(
+                project,
+                "message.cancelled",
+                json!({ "message": id, "reason": NO_LANDING, "gated": true }),
+            )?;
+            withdrawn.push(id);
+            if matches!(which, Which::Of(_)) {
+                continue;
+            }
+            let owner = store.participant_row(owner)?;
+            if let (None, Some(number)) = (owner.left_at.as_ref(), number) {
+                send(
+                    store,
+                    project,
+                    &Sent {
+                        to: &owner.handle,
+                        to_id: Some(owner.id),
+                        task: Some(number),
+                        kind: "note",
+                        body: &landing_withdrawn(number),
+                        ..Sent::default()
+                    },
+                )?;
+            }
+        }
+        Ok(withdrawn)
+    })
+}
+
+/// What the owner of a withdrawn landing is told: of that one landing, never of what is left
+/// on disk.
+fn landing_withdrawn(number: i64) -> String {
+    format!(
+        "A held landing for T-{number} was withdrawn: ConsensFlow no longer lands features, and nothing was merged. Its branch and its folder are as they were; merge it yourself if it is still wanted."
+    )
 }

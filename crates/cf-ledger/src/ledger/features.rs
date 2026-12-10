@@ -1,7 +1,7 @@
 //! The features' operations, as the daemon calls them.
 
 use super::Ledger;
-use crate::features::{self, ChangeBasis, FeatureChange, NewCheck, NewFeature};
+use crate::features::{self, NewCheck, NewFeature};
 use crate::model::LedgerError;
 use cf_proto::ledger::{MessageView, TaskMoved, TaskThread, TaskView};
 
@@ -79,8 +79,7 @@ impl Ledger {
         features::require_openable(&self.store, project, feature).map(drop)
     }
 
-    /// Opens a feature (`cf feature open`): its task, its row, and its copy's row where the
-    /// project can have one.
+    /// Opens a feature (`cf feature open`): its task and its row.
     pub fn open_feature(
         &mut self,
         project: i64,
@@ -89,52 +88,15 @@ impl Ledger {
         features::open_feature(&mut self.store, project, feature)
     }
 
-    /// The copy of feature `number` that is not made yet, and its owner's handle.
-    pub fn unmade_feature_copy(
-        &self,
-        project: i64,
-        number: i64,
-    ) -> Result<Option<(i64, String)>, LedgerError> {
-        features::unmade_copy(&self.store, project, number)
-    }
-
-    /// A feature its owner opened whose copy could not be made after it was written: it
-    /// fails, `reason` on its thread, and its row and its copy's stay, naming what git made.
-    /// Nobody is told: the command that opened it answers with the failure.
-    pub fn fail_unmade_feature(
-        &mut self,
-        project: i64,
-        number: i64,
-        reason: &str,
-    ) -> Result<TaskView, LedgerError> {
-        crate::tasks::fail_task(&mut self.store, project, number, reason)
-    }
-
-    /// What feature `number`'s change is counted from, where it has a made copy.
-    pub fn feature_change_basis(
-        &self,
-        project: i64,
-        number: i64,
-    ) -> Result<Option<ChangeBasis>, LedgerError> {
-        features::change_basis(&self.store, project, number)
-    }
-
-    /// [`Ledger::record_result_by`] of a feature, with what git counted of its change.
+    /// [`Ledger::record_result_by`] of a feature, whose result goes to its overseer.
     pub fn record_feature_result_by(
         &mut self,
         project: i64,
         number: i64,
         by: i64,
         body: &str,
-        change: Option<&FeatureChange>,
     ) -> Result<TaskMoved, LedgerError> {
-        crate::tasks::record_feature_result_by(&mut self.store, project, number, by, body, change)
-    }
-
-    /// The paths the standing making of feature `number`'s copy carried into it; none
-    /// where it has no copy.
-    pub fn feature_carried(&self, project: i64, number: i64) -> Result<Vec<String>, LedgerError> {
-        features::carried(&self.store, project, number)
+        crate::tasks::record_feature_result_by(&mut self.store, project, number, by, body)
     }
 
     /// Notes a decision on a feature's thread (`cf feature decide`), delivered to nobody.

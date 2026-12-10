@@ -20,7 +20,6 @@ use super::{
     require_task_state, task_by_id, task_row_by_id,
 };
 use crate::actor::{require_decider_by, require_edges, Actor};
-use crate::copies::require_need_in_reach;
 use crate::model::{self, title_of, LedgerError, MAX_BODY, PURPOSES};
 use crate::roles;
 use crate::staff::{holders_of_tier, may_take_slot, place, Placed};
@@ -349,7 +348,7 @@ fn link(store: &Store, task: i64, needs: i64) -> Result<(), LedgerError> {
         "INSERT INTO task_need (task_id, needs_id) VALUES (?, ?)",
         params![task, needs],
     )?;
-    require_need_in_reach(store, task, needs)
+    Ok(())
 }
 
 fn unlink(store: &Store, task: i64, needs: i64) -> Result<(), LedgerError> {

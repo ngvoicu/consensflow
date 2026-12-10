@@ -118,42 +118,6 @@ fn a_task_under_a_feature_that_is_over_is_not_sent_back() {
 
 // 2 (step 16's rule): a writer's --of is judged by the copy its window would open in.
 
-#[test]
-fn a_writer_is_not_given_another_features_copy_through_a_task_that_reads_it() {
-    let mut w = world();
-    let mine = w.open(LEAD).number;
-    let theirs = w.open(OTHER).number;
-    let worker = w.under(OTHER, "worker", Some(theirs)).expect("a task");
-    w.assign(worker.task.number);
-    // A review of this lead's feature that reads the other's copy.
-    let review = w
-        .create(NewTask {
-            from: LEAD.into(),
-            pool: Some("reviewer".into()),
-            tier: Some("standard".into()),
-            feature: Some(mine),
-            of: Some(worker.task.number),
-            body: "Read theirs".into(),
-            ..NewTask::default()
-        })
-        .expect("a reader reads anyone's");
-    w.assign(review.task.number);
-
-    for feature in [Some(mine), None] {
-        let from = if feature.is_some() { LEAD } else { "chief" };
-        let (code, words) = refused(w.create(NewTask {
-            from: from.into(),
-            pool: Some("worker".into()),
-            tier: Some("standard".into()),
-            feature,
-            of: Some(review.task.number),
-            body: "Write there".into(),
-            ..NewTask::default()
-        }));
-        assert_eq!(code, "of-across-features", "{words}");
-    }
-}
-
 // 3: the overseer's copy of a feature's result is not the owner's to withdraw.
 
 #[test]
@@ -288,19 +252,6 @@ fn declining_a_reopen_of_a_handed_feature_tells_its_owner_once() {
 }
 
 // 8: a combination that can't be made says so before anything else is looked for.
-
-#[test]
-fn of_with_after_is_refused_before_the_followed_task_is_looked_for() {
-    let mut w = world();
-    let (code, words) = refused(w.create(NewTask {
-        from: LEAD.into(),
-        after: Some(99),
-        of: Some(98),
-        body: "x".into(),
-        ..NewTask::default()
-    }));
-    assert_eq!(code, "of-takes-a-new-window", "{words}");
-}
 
 // 3, as a class (T-2503): nothing the owner does, or that happens to the feature after,
 // withdraws the overseer's copy of its result or a notice already queued to it.

@@ -223,6 +223,13 @@ impl Ledger {
         conversations::last_switch(&self.store, project_id)
     }
 
+    /// A member's session that ran in a 3.0.7 copy opens in the project's folder, afresh, once
+    /// (its current conversation ended, a member at work told to read its task's transcript);
+    /// a later call writes nothing. Whether it wrote.
+    pub fn leave_old_copy(&mut self, participant: i64) -> Result<bool, LedgerError> {
+        conversations::leave_old_copy(&mut self.store, participant)
+    }
+
     /// A conversation ends; one that has ended already, or none, stays as it is.
     pub fn end_conversation(
         &mut self,

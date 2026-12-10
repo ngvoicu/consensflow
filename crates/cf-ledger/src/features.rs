@@ -16,15 +16,13 @@ use crate::tasks::{require_task_state, task_by_id};
 use crate::views::{ParticipantRow, TaskRow};
 
 /// A feature to open: who owns it and who asked for it (itself, where the person asked for it
-/// in its terminal; the chief, where it was handed one), what it is, and why the project can
-/// have no copy, where it can have none.
+/// in its terminal; the chief, where it was handed one), and what it is.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NewFeature {
     pub owner: String,
     pub requester: String,
     pub title: Option<String>,
     pub brief: String,
-    pub no_copy_because: Option<String>,
 }
 
 /// A check of a commit, with the evidence task where another member checked it.
@@ -258,13 +256,7 @@ pub(crate) fn open_feature(
             ],
         )?;
         let id = store.db.last_insert_rowid();
-        write_row(
-            store,
-            project,
-            id,
-            number,
-            feature.no_copy_because.as_deref(),
-        )?;
+        write_row(store, id)?;
         store.log(
             project,
             "feature.opened",
@@ -274,30 +266,11 @@ pub(crate) fn open_feature(
     })
 }
 
-/// The row beside task `id`, and its copy's where the project can have one (named by nothing
-/// until the engine makes it).
-pub(crate) fn write_row(
-    store: &mut Store,
-    project: i64,
-    id: i64,
-    number: i64,
-    no_copy_because: Option<&str>,
-) -> Result<(), LedgerError> {
-    let copy = match no_copy_because {
-        Some(_) => None,
-        None => {
-            let at = store.at();
-            store.db.execute(
-                "INSERT INTO copy (project_id, task_number, created_at) VALUES (?, ?, ?)",
-                params![project, number, at],
-            )?;
-            Some(store.db.last_insert_rowid())
-        }
-    };
-    store.db.execute(
-        "INSERT INTO feature (task_id, copy_id, no_copy_because) VALUES (?, ?, ?)",
-        params![id, copy, no_copy_because],
-    )?;
+/// The row beside task `id`.
+pub(crate) fn write_row(store: &mut Store, id: i64) -> Result<(), LedgerError> {
+    store
+        .db
+        .execute("INSERT INTO feature (task_id) VALUES (?)", [id])?;
     Ok(())
 }
 
@@ -334,72 +307,6 @@ pub(crate) fn handed_to(
             404,
         )
     })
-}
-
-/// The copy of feature `number` that is not made yet, and its owner's handle; none for any
-/// other task, a feature with no branch, and one whose copy is made.
-pub(crate) fn unmade_copy(
-    store: &Store,
-    project: i64,
-    number: i64,
-) -> Result<Option<(i64, String)>, LedgerError> {
-    Ok(store
-        .db
-        .query_row(
-            "SELECT c.id, p.handle FROM task t
-               JOIN feature f ON f.task_id = t.id
-               JOIN copy c ON c.id = f.copy_id
-               JOIN participant p ON p.id = t.assignee_id
-              WHERE t.project_id = ? AND t.number = ? AND c.made_at IS NULL",
-            params![project, number],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
-}
-
-/// The paths the standing making of feature `number`'s copy carried into it.
-pub(crate) fn carried(
-    store: &Store,
-    project: i64,
-    number: i64,
-) -> Result<Vec<String>, LedgerError> {
-    let copy: Option<i64> = store
-        .db
-        .query_row(
-            "SELECT f.copy_id FROM feature f JOIN task t ON t.id = f.task_id
-              WHERE t.project_id = ? AND t.number = ?",
-            params![project, number],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    Ok(match copy {
-        Some(copy) => crate::copies::copy(store, copy)?
-            .carried
-            .into_iter()
-            .map(|file| file.path)
-            .collect(),
-        None => Vec::new(),
-    })
-}
-
-/// The SQL of whether the feature `feature` (a task's id) is a handed one whose copy is not
-/// made yet and may still be: what a task under it waits for, named or not.
-pub(crate) const AWAITS_ITS_COPY: &str = "EXISTS (SELECT 1 FROM task u
-           JOIN feature wf ON wf.task_id = u.id JOIN copy wc ON wc.id = wf.copy_id
-          WHERE u.id = ?1 AND wc.made_at IS NULL AND u.requester_id IS NOT u.assignee_id
-            AND u.state IN ('open', 'queued', 'paused'))";
-
-/// Whether a task under feature `feature` waits for the feature's copy to be made.
-pub(crate) fn awaits_its_copy(store: &Store, feature: Option<i64>) -> Result<bool, LedgerError> {
-    let Some(feature) = feature else {
-        return Ok(false);
-    };
-    Ok(store
-        .db
-        .query_row(&format!("SELECT {AWAITS_ITS_COPY}"), [feature], |row| {
-            row.get(0)
-        })?)
 }
 
 /// Whether task `id` is a feature.
@@ -723,62 +630,12 @@ pub(crate) fn overseer_of(store: &Store, feature: &TaskRow) -> Result<Participan
     }
 }
 
-/// What a feature changed, as git counted it (the engine's, which alone runs git): the files
-/// and lines to its branch's head, and what they were counted against, in words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FeatureChange {
-    pub files: u64,
-    pub added: u64,
-    pub removed: u64,
-    pub against: String,
-}
-
-/// What a feature's change is counted from: its copy's folder and branch, the commit it
-/// began at, and what the project's branch was before its first landing, where it has landed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangeBasis {
-    pub folder: String,
-    pub branch: String,
-    pub base: String,
-    pub before_first_landing: Option<String>,
-}
-
-/// [`ChangeBasis`] of feature `number`, where it has a copy that is made.
-pub(crate) fn change_basis(
-    store: &Store,
-    project: i64,
-    number: i64,
-) -> Result<Option<ChangeBasis>, LedgerError> {
-    Ok(store
-        .db
-        .query_row(
-            "SELECT c.folder, c.branch, c.base,
-                    (SELECT l.target_was FROM feature_landing l
-                      WHERE l.feature_id = t.id ORDER BY l.id LIMIT 1) AS before
-               FROM task t
-               JOIN feature f ON f.task_id = t.id
-               JOIN copy c ON c.id = f.copy_id
-              WHERE t.project_id = ? AND t.number = ? AND c.made_at IS NOT NULL",
-            params![project, number],
-            |row| {
-                Ok(ChangeBasis {
-                    folder: row.get("folder")?,
-                    branch: row.get("branch")?,
-                    base: row.get("base")?,
-                    before_first_landing: row.get("before")?,
-                })
-            },
-        )
-        .optional()?)
-}
-
 /// The feature's one result: what the board holds of it, then the owner's words, so that
 /// every owner's result has the same shape.
 pub(crate) fn result_body(
     store: &Store,
     feature: &TaskRow,
     words: &str,
-    change: Option<&FeatureChange>,
 ) -> Result<String, LedgerError> {
     let owner = owner_of(store, feature)?.handle;
     let number = feature.number;
@@ -791,47 +648,15 @@ pub(crate) fn result_body(
     Ok(format!(
         "@{owner}'s feature T-{number}: {title}\n\
          Asked: its brief and decisions are on the task (cf task get T-{number}).\n\
-         Changed: {changed}\n\
          Tasks under it: {under}.\n\
          Landed: {landed}.\n\
          Checked: {checked}.\n\
          \n\
          {words}",
-        changed = changed(store, feature, change)?,
         under = tasks_under(store, feature)?,
         landed = landed(store, feature)?,
         checked = checked(store, feature)?,
     ))
-}
-
-/// Where the feature's change is, and how much of it there is where git counted it.
-fn changed(
-    store: &Store,
-    feature: &TaskRow,
-    change: Option<&FeatureChange>,
-) -> Result<String, LedgerError> {
-    let (folder, branch, because): (Option<String>, Option<String>, Option<String>) =
-        store.db.query_row(
-            "SELECT c.folder, c.branch, f.no_copy_because FROM feature f
-               LEFT JOIN copy c ON c.id = f.copy_id WHERE f.task_id = ?",
-            [feature.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
-    Ok(match (because, folder, branch) {
-        (Some(because), _, _) => format!("no branch: {because}."),
-        (None, Some(folder), Some(branch)) => match change {
-            Some(change) => format!(
-                "on {branch} in {folder}: {files} {noun}, {added} lines added, {removed} removed, against {against}.",
-                files = change.files,
-                noun = if change.files == 1 { "file" } else { "files" },
-                added = change.added,
-                removed = change.removed,
-                against = change.against,
-            ),
-            None => format!("on {branch} in {folder} (its files and lines: not read)."),
-        },
-        (None, _, _) => "not read (its branch and folder are not made yet).".to_owned(),
-    })
 }
 
 /// The tasks under a feature by state, by number: no title of one, which may be held.

@@ -239,9 +239,8 @@ fn product_text(text: &str) -> String {
                     }
                     end += 1;
                 }
-                for _ in at..=end.min(lines.len() - 1) {
-                    kept.push("");
-                }
+                let blanked = end.min(lines.len() - 1) + 1 - at;
+                kept.resize(kept.len() + blanked, "");
                 at = end + 1;
                 continue;
             }

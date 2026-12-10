@@ -292,7 +292,6 @@ async fn done(
         task.task.number,
         caller.participant.id,
         words,
-        None,
     )?;
     (context.kick)();
     let mut answer = Map::new();

@@ -16,8 +16,8 @@ meant = "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_leads_feature_gives_the_chief_one_result_and_stays_to_be_decided"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/finishing.rs"
-find = "            (overseer.id, crate::features::result_body(store, &task, &body, change.as_ref())?)"
-replace = "            (task.requester_id, crate::features::result_body(store, &task, &body, change.as_ref())?)"
+find = "            (overseer.id, crate::features::result_body(store, &task, &body)?)"
+replace = "            (task.requester_id, crate::features::result_body(store, &task, &body)?)"
 
 [[plant]]
 name = "leads board: the chief oversees its own feature"
@@ -52,31 +52,18 @@ replace = "    if by.left_at.is_none() {"
 
 [[plant]]
 name = "leads board: a task is written under no feature"
-meant = "a_task_under_a_feature_gets_a_copy_from_and_into_the_features"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_task_under_a_feature_gets_a_copy_from_and_into_the_features"]]
+meant = "only_a_features_owner_adds_to_it"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "add::only_a_features_owner_adds_to_it"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/tasks/giving.rs"
 find = """
-                of.map(|of| of.id),
-                under,"""
+                at,
+                under,
+            ],"""
 replace = """
-                of.map(|of| of.id),
-                under.filter(|_| false),"""
-
-[[plant]]
-name = "leads board: --of with no copy is taken"
-meant = "of_a_task_with_no_copy_is_refused"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "of_a_task_with_no_copy_is_refused"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/copies.rs"
-find = """
-    if copy_of(store, task.id)?.is_some() {
-        return Ok(());
-    }"""
-replace = """
-    if copy_of(store, task.id)?.is_none() || true {
-        return Ok(());
-    }"""
+                at,
+                under.filter(|_| false),
+            ],"""
 
 [[plant]]
 name = "leads board: a lead hands a feature"
@@ -146,15 +133,6 @@ find = "\"paused\", \"done\", \"failed\",\n];"
 replace = "\"paused\", \"done\", \"accepted\",\n];"
 
 [[plant]]
-name = "leads board: a writer may work --of no other writer in its feature"
-meant = "a_writer_works_of_another_writers_copy_under_the_same_feature"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_writer_works_of_another_writers_copy_under_the_same_feature"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/copies.rs"
-find = "    if under != task.feature_id {"
-replace = "    if under.is_some() {"
-
-[[plant]]
 name = "leads board: a handed feature comes before nothing"
 meant = "a_handed_feature_may_come_before_another_task"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_handed_feature_may_come_before_another_task"]]
@@ -201,24 +179,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-ledger/src/features.rs"
 find = "    if by.seat() != Seat::Human {"
 replace = "    if by.seat() == Seat::Chief {"
-
-[[plant]]
-name = "leads board: a writer --of is judged by the task it names alone"
-meant = "a_writer_is_not_given_another_features_copy_through_a_task_that_reads_it"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "a_writer_is_not_given_another_features_copy_through_a_task_that_reads_it"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/copies.rs"
-find = "    if feature_of_copy(store, copy)? != task.feature_id {"
-replace = "    if feature_of_copy(store, copy)?.is_none() && task.feature_id.is_none() && copy < 0 {"
-
-[[plant]]
-name = "leads board: a writer --of of one with no window yet is not judged"
-meant = "a_writer_cannot_work_of_what_works_in_its_features_own_folder"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "copies", "a_writer_cannot_work_of_what_works_in_its_features_own_folder"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/copies.rs"
-find = "        None => works_in(store, &named)?,"
-replace = "        None => None,"
 
 [[plant]]
 name = "leads board: an owner's decision withdraws the chief's result"

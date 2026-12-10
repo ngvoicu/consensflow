@@ -8,8 +8,8 @@
 //! 2. `handover::hand_questions`: the questions, before any task row changes (a pause or a wait
 //!    is passed on where its task is still the one who left's);
 //! 3. the work, sorted before it moves, then the mail no window saw: mail between coordinators
-//!    cancelled, a landing at the gate withdrawn, the rest addressed again to who holds its
-//!    task now;
+//!    cancelled, a 3.0.7 landing at the gate withdrawn (`messages::withdraw_held_landings`,
+//!    which tells nobody), the rest addressed again to who holds its task now;
 //! 4. one summary note for each inheritor, linked to its handover;
 //! 5. `handover::retire`.
 //!
@@ -68,8 +68,7 @@ pub struct Removed {
     pub notes: Vec<MessageView>,
 }
 
-/// The most characters of a lead's scope, and of a feature's folder or branch, a summary
-/// quotes: every number it names is kept whole, its free text is cut.
+/// The most characters of a lead's scope a summary quotes: every number it names is kept whole, its free text is cut.
 const QUOTE_MOST: usize = 400;
 
 /// What a cut quote ends with.
@@ -188,16 +187,7 @@ pub(crate) fn remove_coordinator(
 
         // 3: the work, sorted, then moved; then the mail no window saw.
         let moving = sort_work(store, &heirs)?;
-        let mut withdrawn = Vec::new();
-        for landing in held_landings(store, left.id)? {
-            cancel(
-                store,
-                project,
-                landing.0,
-                &crate::model::removed_words(&left),
-            )?;
-            withdrawn.push(landing.1);
-        }
+        crate::messages::withdraw_held_landings(store, crate::messages::Which::Of(left.id))?;
         cancel_coordinator_mail(store, &heirs)?;
         for one in &moving {
             move_task(store, &heirs, one)?;
@@ -208,15 +198,7 @@ pub(crate) fn remove_coordinator(
         // 4: one summary for each inheritor, with the coordinators as they are after the write.
         let mut notes = Vec::new();
         for to in heirs.all() {
-            let body = summary_that_fits(
-                store,
-                &heirs,
-                to,
-                &passed,
-                &moving,
-                &readdressed,
-                &withdrawn,
-            )?;
+            let body = summary_that_fits(store, &heirs, to, &passed, &moving, &readdressed)?;
             let note = crate::queue::queue(
                 store,
                 project,
@@ -315,8 +297,8 @@ pub(crate) fn check(
     who: i64,
     handover: &Handover,
 ) -> Result<(), LedgerError> {
-    let (left, _, _) = resolve(store, project, who, handover)?;
-    crate::handover::require_work_settled(store, project, &left)
+    resolve(store, project, who, handover)?;
+    Ok(())
 }
 
 /// The inheritor of a line left out: the chief where there is one still in the project, else
@@ -585,21 +567,6 @@ fn cancel(store: &mut Store, project: i64, id: i64, reason: &str) -> Result<(), 
         )?;
     }
     Ok(())
-}
-
-/// Each landing of `left`'s that waits at the gate: its held note, and its feature's number.
-fn held_landings(store: &Store, left: i64) -> Result<Vec<(i64, i64)>, LedgerError> {
-    Ok(store
-        .db
-        .prepare(
-            "SELECT m.id, t.number FROM message m JOIN task t ON t.id = m.task_id
-              WHERE m.recipient_id = ?1 AND m.sender_id = ?1 AND m.kind = 'note'
-                AND m.state = 'gated' AND m.reason = ?2 ORDER BY m.id",
-        )?
-        .query_map(params![left, crate::copies::LANDING], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Named mail between the one who left and another coordinator (a note, a question, an answer,
@@ -982,14 +949,12 @@ fn summary_that_fits(
     passed: &[Passed],
     moving: &[Moving],
     readdressed: &[(i64, i64)],
-    withdrawn: &[i64],
 ) -> Result<String, LedgerError> {
     let max = crate::model::MAX_BODY;
     let of = Told {
         passed,
         moving,
         readdressed,
-        withdrawn,
     };
     let body = summary(store, heirs, to, &of, false)?;
     if utf16_len(&body) <= max {
@@ -1010,7 +975,6 @@ struct Told<'a> {
     passed: &'a [Passed],
     moving: &'a [Moving],
     readdressed: &'a [(i64, i64)],
-    withdrawn: &'a [i64],
 }
 
 /// How a task is named to `to`: its number, and its title where `to` may read its brief. A
@@ -1033,9 +997,9 @@ fn named(
 }
 
 /// The one note that tells `to` what it inherits from the removal: who was removed and what it
-/// led; by number, the features now its own with each one's folder and branch, the tasks now its
-/// own by state, its own steps, the questions to answer and the pauses to end, what was
-/// addressed to it, the landing withdrawn; and the coordinators as they are after the write. No
+/// led; by number, the features now its own, the tasks now its own by state, its own steps, the
+/// questions to answer and the pauses to end, what was addressed to it; and the coordinators as
+/// they are after the write. No
 /// word or title of a brief still held, and nothing of the conversation of the one who left.
 /// `bare`: numbers alone, no title, scope or folder.
 fn summary(
@@ -1049,7 +1013,6 @@ fn summary(
         passed,
         moving,
         readdressed,
-        withdrawn,
     } = *of;
     let heir = store.participant_row(to)?;
     let left = &heirs.left;
@@ -1074,25 +1037,7 @@ fn summary(
     let mut features = Vec::new();
     for one in mine.iter().filter(|one| one.how == Move::Feature) {
         let task = crate::tasks::task_row_by_id(store, one.task.id)?;
-        let copy: Option<(Option<String>, Option<String>)> = store
-            .db
-            .query_row(
-                "SELECT c.folder, c.branch FROM feature f JOIN copy c ON c.id = f.copy_id
-                  WHERE f.task_id = ?",
-                [task.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let place = match copy {
-            _ if bare => String::new(),
-            Some((Some(folder), Some(branch))) => format!(
-                " (its folder {}, branch {})",
-                clip(&folder, QUOTE_MOST),
-                clip(&branch, QUOTE_MOST)
-            ),
-            _ => " (no folder of its own yet)".to_owned(),
-        };
-        features.push(format!("{}{place}", named(store, &task, &heir, bare)?));
+        features.push(named(store, &task, &heir, bare)?);
     }
     if !features.is_empty() {
         lines.push(format!(
@@ -1258,21 +1203,6 @@ fn summary(
         lines.push(format!(
             "Messages on their way to it, now to you: {}.",
             listed(&mail)
-        ));
-    }
-    let landings: Vec<String> = withdrawn
-        .iter()
-        .filter(|number| {
-            moving
-                .iter()
-                .any(|one| one.how == Move::Feature && one.task.number == **number && one.to == to)
-        })
-        .map(|number| format!("the landing of T-{number}"))
-        .collect();
-    if !landings.is_empty() {
-        lines.push(format!(
-            "Withdrawn, as it waited for approval: {}. Look and land it yourself.",
-            listed(&landings)
         ));
     }
     lines.push(format!(

@@ -1,0 +1,60 @@
+# No git, no disk (no-git §7.5): what a start, the gate and a launch do with the rows a 3.0.7
+# ledger left of copies and landings. A landing held at the gate is withdrawn once, its owner
+# told; a session that ran in a copy opens afresh once, a member at work told to read its task.
+# Each plant is a bug the test it names was written for; a wrong result here is silent.
+
+[run]
+no-git-legacy = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "legacy_307"]
+
+[[plant]]
+name = "no git: a start withdraws a landing that is no longer held, one that landed included"
+meant = "second_boot_writes_nothing"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "                  WHERE m.kind = 'note' AND m.state = 'gated' AND m.reason = 'landing'\n"
+replace = "                  WHERE m.kind = 'note' AND m.reason = 'landing'\n"
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "                  WHERE id = ?1 AND state = 'gated' AND reason = 'landing'\",\n"
+replace = "                  WHERE id = ?1 AND reason = 'landing'\",\n"
+
+[[plant]]
+name = "no git: a withdrawn landing's owner is not told"
+meant = "a_held_landing_is_withdrawn_once_at_startup"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "            if let (None, Some(number)) = (owner.left_at.as_ref(), number) {\n"
+replace = "            if let (None, Some(number)) = (owner.left_at.as_ref(), number.filter(|_| false)) {\n"
+
+[[plant]]
+name = "no git: the person's approve or decline of a held landing before the start does not withdraw it"
+meant = "an_approve_or_decline_before_startup_withdraws_the_landing"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {\n            return known_message(store, message_id);\n        }\n        store.db.execute(\n"
+replace = "        store.db.execute(\n"
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/gate.rs"
+find = "        if !withdraw_held_landings(store, Which::Message(message_id))?.is_empty() {\n            return known_message(store, message_id);\n        }\n        if message.kind != \"task\""
+replace = "        if message.kind != \"task\""
+
+[[plant]]
+name = "no git: a session that ran in a copy leaves no marker, and ends its conversation at every launch"
+meant = "a_session_that_ran_in_a_copy_opens_afresh_once"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations.rs"
+find = "        store.log(\n            project,\n            \"session.copy_left\",\n            json!({ \"session\": participant, \"handle\": handle, \"conversation\": ended }),\n        )?;\n"
+replace = ""
+
+[[plant]]
+name = "no git: a copy-era member at work is not told to read its task's transcript"
+meant = "a_copy_era_member_at_work_is_told_once_to_read_its_transcript"
+runs = ["no-git-legacy"]
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations.rs"
+find = "        if ended.is_some() {\n            let at_work: Vec<i64> = store\n"
+replace = "        if ended.is_some() && project < 0 {\n            let at_work: Vec<i64> = store\n"

@@ -9,9 +9,6 @@ use serde_json::{json, Map, Value};
 
 use super::{delivery_body, m_list, release_ready, require_task_state, task_by_id, task_row_by_id};
 use crate::actor::{require_follower, require_waiter, Actor};
-use crate::copies::{
-    require_need_in_reach, require_of_has_copy, require_of_in_feature, session_copy, work_of,
-};
 use crate::features::{self, feature_to_add_to, handed_to};
 use crate::messages::{leave_pause_notes, transfer, Afterwards};
 use crate::model::{self, title_of, LedgerError, ACTIVE_TASK_STATES, MAX_BODY, PURPOSES};
@@ -59,9 +56,6 @@ pub fn lead_takes_new_work(leave_out: &[&str]) -> String {
     )
 }
 
-/// What `--of` goes with, said wherever something else is asked with it.
-pub const OF_TAKES_A_NEW_WINDOW: &str = "--of is for a task that opens a new window: give it with --tier or a role (and --feature if it is under one), without --after, --self or --lead";
-
 /// A task from the chief or the human: to a participant by name (`to`), a
 /// follow-up for the session that did task `after`, or, given neither, for
 /// a `pool` and `tier` of the staff, critical work naming its `purpose`;
@@ -78,20 +72,13 @@ pub struct NewTask {
     pub body: String,
     pub needs: Vec<u64>,
     pub before: Vec<u64>,
-    /// The task whose copy this one works in (`--of`). No request is read for it: step 18
-    /// of the leads build gives `cf task add` the word. Left out of a plan's fingerprint
-    /// where there is none, as every saved key was made.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub of: Option<i64>,
     /// The feature it is under (`--feature`), which only that feature's owner adds to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<i64>,
     /// The chief hands `to`, a lead, a feature (`--lead`): the task is a feature of the
-    /// lead's. What its project can have no copy for is `no_copy_because`.
+    /// lead's.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub handed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub no_copy_because: Option<String>,
 }
 
 impl NewTask {
@@ -168,10 +155,8 @@ impl NewTask {
             body,
             needs,
             before,
-            of: number("of"),
             feature: number("feature"),
             handed: value.get("handedFeature") == Some(&Value::Bool(true)),
-            no_copy_because: None,
         };
         Ok(task)
     }
@@ -412,7 +397,6 @@ pub(crate) fn create_task(
             let beside: Vec<&str> = [
                 (request.after.is_some(), "--after"),
                 (request.feature.is_some(), "--feature"),
-                (request.of.is_some(), "--of"),
             ]
             .into_iter()
             .filter_map(|(given, flag)| given.then_some(flag))
@@ -425,21 +409,12 @@ pub(crate) fn create_task(
                 ));
             }
         }
-        if request.of.is_some() && (request.after.is_some() || request.to.is_some()) {
-            return Err(LedgerError::refused_with(
-                "of-takes-a-new-window",
-                OF_TAKES_A_NEW_WINDOW,
-                400,
-            ));
-        }
         let assignee = match (request.after, &request.to) {
             (Some(after), _) => {
                 // The followed task's window and its context are its decider's: checked before
                 // its session is looked for.
                 let followed = store.task_row(project_id, after)?;
                 require_follower(store, &followed, Actor::of(&requester))?;
-                // Nothing goes into a copy while an accept is bringing its work in.
-                crate::copies::require_not_held(store, &followed)?;
                 // A role asked for it is the window's own, or the follow-up starts nowhere.
                 if let Some(asked) = request.pool.as_deref().and_then(roles::find) {
                     require_window_of(store, project_id, after, asked)?;
@@ -460,9 +435,6 @@ pub(crate) fn create_task(
             (None, None) => None,
         };
         let under = under_which(store, project_id, &requester, request)?;
-        if let Some(of) = request.of {
-            require_of_has_copy(store, project_id, of)?;
-        }
         let needed = [needed.as_slice(), &behind]
             .concat()
             .into_iter()
@@ -491,8 +463,6 @@ pub(crate) fn create_task(
                     break;
                 }
             }
-            // And while the handed feature it is under has no copy made yet.
-            blocked = blocked || features::awaits_its_copy(store, under)?;
         }
         let next: i64 = store.db.query_row(
             "SELECT COALESCE(MAX(number), 0) + 1 AS next FROM task WHERE project_id = ?",
@@ -501,20 +471,10 @@ pub(crate) fn create_task(
         )?;
         let at = store.at();
         let open = assignee.is_none() || blocked;
-        // A window that is there already brings its own copy's work.
-        let work = assignee
-            .as_ref()
-            .map(|assignee| work_of(store, assignee))
-            .transpose()?
-            .flatten();
-        let of = request
-            .of
-            .map(|number| store.task_row(project_id, number))
-            .transpose()?;
         store.db.execute(
             "INSERT INTO task (project_id, number, title, body, requester_id, assignee_id, state,
-                           pool, tier, purpose, created_at, updated_at, copy_id, of_task, feature_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           pool, tier, purpose, created_at, updated_at, feature_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 project_id,
                 next,
@@ -528,17 +488,13 @@ pub(crate) fn create_task(
                 request.purpose,
                 at,
                 at,
-                work,
-                of.map(|of| of.id),
                 under,
             ],
         )?;
         let task_id = store.db.last_insert_rowid();
         if request.handed {
-            let because = request.no_copy_because.as_deref();
-            features::write_row(store, project_id, task_id, next, because)?;
+            features::write_row(store, task_id)?;
         }
-        require_of_in_feature(store, task_id)?;
         for number in &needed {
             let need = store.task_row(project_id, *number)?;
             // Never accepted, so it never releases what waits for it, deleted or not.
@@ -560,7 +516,6 @@ pub(crate) fn create_task(
                 "INSERT INTO task_need (task_id, needs_id) VALUES (?, ?)",
                 params![task_id, need.id],
             )?;
-            require_need_in_reach(store, task_id, need.id)?;
         }
         for number in &blocking {
             let waits = store.task_row(project_id, *number)?;
@@ -581,7 +536,6 @@ pub(crate) fn create_task(
                 "INSERT INTO task_need (task_id, needs_id) VALUES (?, ?)",
                 params![waits.id, task_id],
             )?;
-            require_need_in_reach(store, waits.id, task_id)?;
         }
         // The tier asked, when the task went to the nearest one somebody holds.
         let moved = asked.filter(|asked| tier.as_deref() != Some(asked));
@@ -846,8 +800,7 @@ pub(crate) fn assign_task(
         require_task_state(&task, &["open"], "assign")?;
         let member = check_taker_row(store, project_id, &task, participant_id)?;
         let pool = task.pool.as_deref().unwrap_or_default();
-        let copy = session_copy(store, project_id, &task, pool)?;
-        let session = start_session(store, project_id, &member, pool, copy)?;
+        let session = start_session(store, project_id, &member, pool)?;
         leave_pause_notes(
             store,
             &task,
@@ -855,11 +808,9 @@ pub(crate) fn assign_task(
             Afterwards::MovesOn,
         )?;
         let at = store.at();
-        // A task whose window brings nothing in keeps what an earlier window left.
-        let work = work_of(store, &session)?;
         store.db.execute(
-            "UPDATE task SET assignee_id = ?, copy_id = COALESCE(?, copy_id), updated_at = ? WHERE id = ?",
-            params![session.id, work, at, task.id],
+            "UPDATE task SET assignee_id = ?, updated_at = ? WHERE id = ?",
+            params![session.id, at, task.id],
         )?;
         // The new window is a fresh run (D3's N35): the brief queued to it, from whoever
         // asked for the task, begins its count of automatic Resumes at zero (`queue`).

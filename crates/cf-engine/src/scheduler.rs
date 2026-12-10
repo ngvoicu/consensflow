@@ -486,18 +486,7 @@ impl Dispatcher {
         let mut assigned = self.hand_work_to_backups(project)?;
         let open = self.seams.ledger.borrow().open_tasks(project.id)?;
         for task in open {
-            // One under a handed feature waits for the copy its brief makes, as for a need.
-            if !task.blocked_by.is_empty() || task.awaits_copy.is_some() {
-                continue;
-            }
-            // One --of a copy an accept holds waits until the accept ends (D1a decision 25).
-            if self
-                .seams
-                .ledger
-                .borrow()
-                .held_by_an_accept(project.id, task.number)?
-                .is_some()
-            {
+            if !task.blocked_by.is_empty() {
                 continue;
             }
             // The placement: the task stays in its slot, falls to the nearest held one

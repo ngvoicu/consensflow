@@ -59,8 +59,8 @@ use crate::pass::{throttle, PassLoop};
 use crate::screens::network::HttpsFeed;
 use crate::screens::Screens;
 use crate::seams::{
-    DaemonCopies, DaemonRecords, DaemonSpawn, DaemonTime, HarnessAdapters, LaunchFolders,
-    RandomLaunchIds, RoleTexts, WindowEnv,
+    DaemonRecords, DaemonSpawn, DaemonTime, HarnessAdapters, LaunchFolders, RandomLaunchIds,
+    RoleTexts, WindowEnv,
 };
 use crate::stop::{arm, Latch, Stopping};
 
@@ -492,12 +492,6 @@ async fn run(
         },
         changed: Rc::clone(&board_changed),
         finish: finishing::of(&engine, &spawn),
-        copies_because: finishing::copies_because(&engine, &spawn),
-        opening: finishing::opening(&engine, &spawn),
-        counting: finishing::counting(&engine, &spawn),
-        accepting: finishing::accepting(&engine, &spawn),
-        landing: finishing::landing(&engine, &spawn),
-        checking: finishing::checking(&engine, &spawn),
         held: finishing::held(&engine),
         fact_window: finishing::fact_window(&engine),
         closing: crate::api::context::Closing::new(),
@@ -594,7 +588,6 @@ async fn run(
         launch_files: Rc::new(LaunchFolders::new(home.clone(), Rc::clone(&errors))),
         spawn: Rc::clone(&spawn) as _,
         computer_use: Rc::clone(&computer_use) as _,
-        copies: Rc::new(DaemonCopies::new(&home, &env, Rc::clone(&processes))),
         limits,
     };
     let dispatcher = Dispatcher::new(seams);

@@ -190,7 +190,6 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
                 owner: LEAD.into(),
                 requester: LEAD.into(),
                 brief: "The site".into(),
-                no_copy_because: Some("no git here".into()),
                 ..NewFeature::default()
             },
         )
@@ -226,7 +225,6 @@ fn a_project_of_leads_at_work(ledger: &mut Ledger) -> Before {
                 owner: OTHER.into(),
                 requester: OTHER.into(),
                 brief: "The api".into(),
-                no_copy_because: Some("no git here".into()),
                 ..NewFeature::default()
             },
         )
@@ -406,7 +404,6 @@ fn a_chief_added_takes_no_work_message_or_result_from_anyone_and_is_one_new_seat
                 owner: "chief".into(),
                 requester: "chief".into(),
                 brief: "The release".into(),
-                no_copy_because: Some("no git here".into()),
                 ..NewFeature::default()
             },
         )

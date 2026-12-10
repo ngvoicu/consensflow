@@ -17,11 +17,11 @@ fn a_leads_feature_is_on_the_board_at_work_with_its_owner_and_overseer() {
         (feature.owner.as_str(), feature.overseer.as_str()),
         (LEAD, "chief")
     );
-    assert_eq!(feature.copy.expect("its copy's row").task, task.number);
-    assert!(feature.no_copy_because.is_none());
     // Nobody is sent anything: the person asked in the owner's terminal.
     assert!(w.thread(task.number).messages.is_empty());
-    assert!(w.feature_copy(task.number).is_some());
+    // ConsensFlow makes no copy: the feature's row names none.
+    assert!(w.feature_copy(task.number).is_none());
+    assert_eq!(w.count("SELECT count(*) FROM copy"), 0);
     assert_eq!(
         w.count("SELECT count(*) FROM event WHERE kind = 'feature.opened'"),
         1
@@ -37,32 +37,6 @@ fn the_chiefs_own_feature_is_overseen_by_the_human() {
         (feature.owner.as_str(), feature.overseer.as_str()),
         ("chief", "human")
     );
-}
-
-#[test]
-fn a_project_that_can_have_no_copy_keeps_the_reason_and_no_row() {
-    let mut w = world();
-    let task = w
-        .ledger
-        .open_feature(
-            w.project,
-            &NewFeature {
-                owner: LEAD.into(),
-                requester: LEAD.into(),
-                brief: "Resume".into(),
-                no_copy_because: Some("this project's folder is no git repository's root".into()),
-                ..NewFeature::default()
-            },
-        )
-        .expect("opened");
-
-    let feature = task.feature.expect("a feature");
-    assert!(feature.copy.is_none());
-    assert_eq!(
-        feature.no_copy_because.as_deref(),
-        Some("this project's folder is no git repository's root")
-    );
-    assert_eq!(w.count("SELECT count(*) FROM copy"), 0);
 }
 
 #[test]
@@ -98,7 +72,7 @@ fn the_chief_hands_a_lead_a_feature_whose_brief_goes_to_it() {
         (feature.owner.as_str(), feature.overseer.as_str()),
         (LEAD, "chief")
     );
-    assert!(w.feature_copy(created.task.number).is_some());
+    assert!(w.feature_copy(created.task.number).is_none(), "no copy");
     let message = created.message.expect("its brief");
     assert_eq!(
         (message.recipient.as_str(), message.kind.as_str()),

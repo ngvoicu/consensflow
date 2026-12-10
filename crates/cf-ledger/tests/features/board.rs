@@ -75,38 +75,24 @@ fn the_page_reads_the_boards_own_cards_of_a_feature() {
     let mut w = world();
     let feature = w.hand(LEAD).expect("handed").task.number;
     w.arrives(feature);
-    // These records come through the ledger's real landing and check operations, so the
-    // page fixture holds the same shape as Step 20/21, including independence.
-    let copy = w.feature_copy(feature).expect("copy");
-    super::accept::make(&mut w, copy, "cf/T-1");
-    let look = cf_ledger::Look {
-        head: "e4f5a6b7c8d9".into(),
-        target: "a1b2c3d4e5f6".into(),
-        branch: "main".into(),
-    };
+    // A 3.0.7 landing stays on its feature's card: ConsensFlow lands nothing now, so the row is
+    // written as 3.0.7 wrote it, by its lead; the check goes through the ledger's own operation,
+    // so the page fixture holds the same shape as Step 20/21, including independence.
+    let head = "e4f5a6b7c8d9";
     w.ledger
-        .looked(w.project, feature, LEAD, &look)
-        .expect("looked");
-    w.ledger
-        .begin_landing(w.project, feature, LEAD, false)
-        .expect("landing");
-    w.ledger
-        .landed(&cf_ledger::Landed {
-            project: w.project,
-            number: feature,
-            by: LEAD.into(),
-            copy,
-            head: look.head.clone(),
-            branch: look.branch,
-            target_was: look.target,
-        })
-        .expect("landed");
+        .sqlite()
+        .execute(
+            "INSERT INTO feature_landing (feature_id, head, branch, target_was, by_id, at)
+             VALUES ((SELECT id FROM task WHERE number = ?1), ?2, ?3, ?4, ?5, 'x')",
+            rusqlite::params![feature, head, "main", "a1b2c3d4e5f6", w.id(LEAD)],
+        )
+        .expect("landed in 3.0.7");
     w.ledger
         .check_feature(
             w.project,
             feature,
             &cf_ledger::NewCheck {
-                head: look.head,
+                head: head.into(),
                 passed: true,
                 words: "Verified the feature".into(),
                 by_task: None,
@@ -133,7 +119,6 @@ fn the_page_reads_the_boards_own_cards_of_a_feature() {
                 card[key] = Value::from("2026-09-19T12:00:00.000Z");
             }
             if let Some(feature) = card.get_mut("feature") {
-                feature["copy"]["madeAt"] = Value::from("2026-09-19T12:00:00.000Z");
                 for name in ["landed", "checked"] {
                     for row in feature[name].as_array_mut().expect("record list") {
                         row["at"] = Value::from("2026-09-19T12:00:00.000Z");

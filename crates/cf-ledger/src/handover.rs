@@ -142,7 +142,6 @@ pub(crate) fn open(
             gone.handle
         )));
     }
-    require_work_settled(store, project_id, &gone)?;
     let after_id: i64 =
         store
             .db
@@ -162,52 +161,6 @@ pub(crate) fn open(
         )?;
     }
     Ok(heirs)
-}
-
-/// Refuses `handover-broken` where a landing or an accept `gone` began is under way, or stopped
-/// and was not recovered: its record names it by its handle, so it is settled first and is never
-/// another's. Read only: the engine asks it before it closes the window, and `open` again.
-pub(crate) fn require_work_settled(
-    store: &Store,
-    project_id: i64,
-    gone: &ParticipantRow,
-) -> Result<(), LedgerError> {
-    // A landing or an accept it began and did not end names it by its handle (the copy's mark,
-    // the landing's attempt): settled first, so its record is never another's.
-    let marked: Option<Option<i64>> = store
-        .db
-        .query_row(
-            "SELECT busy_task FROM copy WHERE project_id = ?1 AND busy IS NOT NULL
-               AND busy_by = ?2 ORDER BY id LIMIT 1",
-            params![project_id, gone.handle],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(number) = marked {
-        let on = number.map_or_else(|| "a copy".to_owned(), |n| format!("T-{n}'s copy"));
-        return Err(broken(format!(
-            "@{}'s work on {on} is under way: it was not settled",
-            gone.handle
-        )));
-    }
-    // A stopped landing clears the copy's mark and keeps its attempt for recovery: that attempt
-    // names it too (T-2655, 6).
-    let attempt: Option<i64> = store
-        .db
-        .query_row(
-            "SELECT c.task_number FROM landing_attempt a JOIN copy c ON c.id = a.copy_id
-              WHERE c.project_id = ?1 AND a.owner = ?2 ORDER BY c.id LIMIT 1",
-            params![project_id, gone.handle],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(number) = attempt {
-        return Err(broken(format!(
-            "@{}'s landing of T-{number} stopped and was not recovered: it was not settled",
-            gone.handle
-        )));
-    }
-    Ok(())
 }
 
 /// The checks of a removal before any inheritor is read: `left` is a coordinator still in

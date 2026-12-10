@@ -358,7 +358,7 @@ fn reopening_a_failed_handed_feature_carries_the_undelivered_brief() {
     let mut w = world();
     let feature = w.hand(LEAD).unwrap().task.number;
     w.ledger
-        .fail_unmade_feature(w.project, feature, "copy failed")
+        .fail_task(w.project, feature, "its window never opened")
         .unwrap();
     let moved = w
         .ledger

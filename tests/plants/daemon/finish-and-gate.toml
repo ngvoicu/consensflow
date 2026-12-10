@@ -114,18 +114,18 @@ find = "            let earlier = crate::messages::untracked_open_questions(stor
 replace = "            let earlier: Vec<i64> = Vec::new();\n            let _ = window;\n"
 
 [[plant]]
-name = "finish and gate: a declined landing is no longer its owner's to read"
-meant = "a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "land::a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"]]
+name = "finish and gate: a withdrawn landing is no longer its owner's to read"
+meant = "a_held_landing_is_withdrawn_once_at_startup"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "legacy_307", "landings::a_held_landing_is_withdrawn_once_at_startup"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
 find = "            && (sender == Some(reader.id) || !withdrawn_at_the_gate(store, message)?));\n"
 replace = "            && (sender == Some(-1) || !withdrawn_at_the_gate(store, message)?));\n"
 
 [[plant]]
-name = "finish and gate: a declined landing is out of its owner's inbox list"
-meant = "a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "land::a_declined_landing_stays_its_owners_to_read_and_anothers_declined_answer_does_not"]]
+name = "finish and gate: a withdrawn landing is out of its owner's inbox list"
+meant = "a_held_landing_is_withdrawn_once_at_startup"
+runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "legacy_307", "landings::a_held_landing_is_withdrawn_once_at_startup"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/messages.rs"
 find = "                            AND m.sender_id IS NOT m.recipient_id AND {})\n"

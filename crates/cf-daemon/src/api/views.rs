@@ -207,11 +207,7 @@ mod tests {
             aside: None,
             retry: None,
             added_by: None,
-            copy: None,
-            here: false,
-            brought: None,
             under: None,
-            awaits_copy: None,
             feature: None,
         }
     }

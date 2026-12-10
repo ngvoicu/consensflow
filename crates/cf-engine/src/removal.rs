@@ -3,8 +3,8 @@
 //! message typed twice.
 //!
 //! 1. The ledger is asked first, read only, whether it would refuse the removal (the last
-//!    coordinator, an inheritor that is none, a feature that is not its own, a landing of its
-//!    still under way): a request it would refuse closes no window.
+//!    coordinator, an inheritor that is none, a feature that is not its own): a request it would
+//!    refuse closes no window.
 //! 2. The coordinator's record alone is held ([`Dispatcher::exclusive`]): nothing new is admitted
 //!    for it, and a second removal of it waits, then is refused as one that left.
 //! 3. Its window, where one is open, is looked at once more, what arrived is confirmed and what

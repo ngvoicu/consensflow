@@ -26,8 +26,8 @@ use cf_engine::seams::EngineError;
 use cf_engine::{Activity, ActivityState, Dispatcher, Finished, SwitchTo, SwitchWhen};
 use cf_harness::contract::{Pane, Work};
 use cf_ledger::{
-    DeletedProject, Handover, MessageView, NewChief, NewLead, NewMember, NewProject,
-    ParticipantView, ProjectView, Removed, RemovedMember, TaskReleased,
+    DeletedProject, Handover, NewChief, NewLead, NewMember, NewProject, ParticipantView,
+    ProjectView, Removed, RemovedMember, TaskReleased,
 };
 use serde_json::{json, Map, Value};
 
@@ -51,21 +51,6 @@ pub trait Engine {
 
     /// The human's Resume (`resumeProject`).
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
-
-    /// The person approves a feature's landing held at the gate (`message.approve` of one):
-    /// it lands, if neither branch moved since its owner looked. A stand-in that lands nothing
-    /// refuses it.
-    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
-        Box::pin(async move {
-            Err(EngineError::Refused(
-                cf_base::refusal::Refusal::with_status(
-                    "no-engine",
-                    format!("message {message} is a landing, which this engine does not land"),
-                    409,
-                ),
-            ))
-        })
-    }
 
     /// The human's Close (`closeProject`): every window of the project goes.
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>>;
@@ -331,10 +316,6 @@ impl Engine for Rc<Dispatcher> {
 
     fn resume_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {
         Box::pin(Dispatcher::resume_project(self, project))
-    }
-
-    fn approve_landing(&self, message: i64) -> Work<'_, Result<MessageView, EngineError>> {
-        Box::pin(Dispatcher::approve_landing(self, message))
     }
 
     fn close_project(&self, project: i64) -> Work<'_, Result<Option<ProjectView>, EngineError>> {

@@ -88,7 +88,6 @@ fn the_boards_facts_stand_before_the_owners_words() {
     let expected = format!(
         "@lead-1's feature T-{feature}: Resume, as lead-1 understood it\n\
          Asked: its brief and decisions are on the task (cf task get T-{feature}).\n\
-         Changed: not read (its branch and folder are not made yet).\n\
          Tasks under it: 1 accepted (T-{a}), 1 open (T-{o}).\n\
          Landed: not landed.\n\
          Checked: not checked.\n\
@@ -101,7 +100,7 @@ fn the_boards_facts_stand_before_the_owners_words() {
 }
 
 #[test]
-fn a_feature_with_no_branch_says_why_and_lands_and_checks_are_the_rows() {
+fn a_features_lands_and_checks_are_the_rows() {
     let mut w = world();
     let feature = w
         .ledger
@@ -111,7 +110,6 @@ fn a_feature_with_no_branch_says_why_and_lands_and_checks_are_the_rows() {
                 owner: LEAD.into(),
                 requester: LEAD.into(),
                 brief: "Resume".into(),
-                no_copy_because: Some("this project's folder is no git repository's root".into()),
                 ..cf_ledger::NewFeature::default()
             },
         )
@@ -140,10 +138,8 @@ fn a_feature_with_no_branch_says_why_and_lands_and_checks_are_the_rows() {
         .find(|m| m.kind == "result")
         .expect("the result")
         .body;
-    assert!(
-        body.contains("Changed: no branch: this project's folder is no git repository's root.\n"),
-        "{body}"
-    );
+    // ConsensFlow reads no branch: the result says nothing of one.
+    assert!(!body.contains("Changed:"), "{body}");
     assert!(body.contains("Tasks under it: none.\n"), "{body}");
     assert!(body.contains("Landed: e4f5a6b on main.\n"), "{body}");
     assert!(

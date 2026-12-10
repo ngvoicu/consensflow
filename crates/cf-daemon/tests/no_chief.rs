@@ -44,12 +44,6 @@ fn into_context(w: World) -> (Context, i64, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
-        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
-        opening: Rc::new(|_, _| panic!("unused opening")),
-        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
-        accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
-        landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
-        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         fact_window: Rc::new(|_, _| None),
         closing: Default::default(),
@@ -142,7 +136,6 @@ fn feature(w: &mut World) -> i64 {
                 owner: LEAD.into(),
                 requester: LEAD.into(),
                 brief: "The site".into(),
-                no_copy_because: Some("this project's folder is no git repository's root".into()),
                 ..NewFeature::default()
             },
         )

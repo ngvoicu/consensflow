@@ -267,17 +267,8 @@ meant = "idle_retirement_respects_work_messages_questions_and_open_windows"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_respects_work_messages_questions_and_open_windows"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/staff/sessions.rs"
-find = "               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)\n"
-replace = ""
-
-[[plant]]
-name = "idle retirement: a busy copy does not keep its session"
-meant = "idle_retirement_keeps_a_busy_copy"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "idle_retirement_keeps_a_busy_copy"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/staff/sessions.rs"
-find = "               AND NOT EXISTS (SELECT 1 FROM copy c WHERE c.id = p.copy_id AND c.busy IS NOT NULL)"
-replace = ""
+find = "               AND NOT EXISTS (SELECT 1 FROM question_holding h WHERE h.participant_id = p.id AND h.closed = 0)\""
+replace = "               \""
 
 [[plant]]
 name = "idle retirement: an open window does not keep its session"

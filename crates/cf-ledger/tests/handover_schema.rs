@@ -296,7 +296,6 @@ fn a_project_with_split_and_chained_handovers_is_deleted_whole() {
                 owner: "lead-1".into(),
                 requester: "lead-1".into(),
                 brief: "The site".into(),
-                no_copy_because: Some("no git".into()),
                 ..cf_ledger::NewFeature::default()
             },
         )

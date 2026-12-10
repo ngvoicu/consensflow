@@ -51,7 +51,6 @@ fn at_work(context: &Context) -> (i64, String, i64) {
                 requester: lead.clone(),
                 brief: "The docs".into(),
                 // The kit's project is no repository: its features have no copy.
-                no_copy_because: Some("the project's folder is no git repository's root".into()),
                 ..cf_ledger::NewFeature::default()
             },
         )

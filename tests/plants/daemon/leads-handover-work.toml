@@ -36,17 +36,8 @@ find = "        if crate::handover::unseen(store, &message)? {\n            canc
 replace = "        if false && crate::handover::unseen(store, &message)? {\n            cancel(store, heirs.project_id, id, &why)?;\n"
 
 [[plant]]
-name = "leads handover work: a landing at the gate is handed on, not withdrawn"
-meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/removal.rs"
-find = "        for landing in held_landings(store, left.id)? {\n"
-replace = "        for landing in held_landings(store, left.id)?.into_iter().filter(|_| false) {\n"
-
-[[plant]]
 name = "leads handover work: a held brief's title is in the summary"
-meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
+meant = "approval_on_a_held_brief_is_named_by_number"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
@@ -55,7 +46,7 @@ replace = "    if false && held && !crate::actor::sees_brief(store, task, crate:
 
 [[plant]]
 name = "leads handover work: the summary waits for approval"
-meant = "approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number"
+meant = "approval_on_a_held_brief_is_named_by_number"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
@@ -198,21 +189,12 @@ replace = "        let requester = store.participant_row(task.requester_id)?;\n 
 
 [[plant]]
 name = "leads handover work: a gated message handed over counts as settled"
-meant = "a_held_landing_handed_refuses_the_removal"
+meant = "a_gated_message_handed_refuses_the_removal"
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_guards::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/handover.rs"
 find = "               AND (state = 'delivering' OR (state IN ('queued', 'gated')\n"
 replace = "               AND (state = 'delivering' OR (state IN ('queued')\n"
-
-[[plant]]
-name = "leads handover work: a landing under way is no unsettled window"
-meant = "an_accept_under_way_refuses_the_removal"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/handover.rs"
-find = "    if let Some(number) = marked {\n"
-replace = "    if let Some(number) = marked.filter(|_| false) {\n"
 
 [[plant]]
 name = "leads handover work: an inherited own step is briefed by its inheritor to itself"
@@ -359,15 +341,6 @@ runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", 
 file = "crates/cf-ledger/src/messages/holds.rs"
 find = "                      UNION SELECT h.to_id FROM handover h JOIN heirs ON h.left_id = heirs.id)\n"
 replace = "                      UNION SELECT h.to_id FROM handover h JOIN heirs ON 0)\n"
-
-[[plant]]
-name = "leads handover work: a stopped landing's attempt lets the removal through"
-meant = "a_stopped_landings_attempt_refuses_the_removal"
-runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "features", "removal_leftovers::"]]
-[[plant.edit]]
-file = "crates/cf-ledger/src/handover.rs"
-find = "    if let Some(number) = attempt {\n"
-replace = "    if let Some(number) = attempt.filter(|_| false) {\n"
 
 [[plant]]
 name = "leads handover work: the preview leaves out a finished task another requested"

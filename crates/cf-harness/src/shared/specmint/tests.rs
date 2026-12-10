@@ -282,7 +282,6 @@ fn launch<'a>(id: &'a LaunchId, specs: Option<Specs<'a>>) -> Launch<'a> {
         handle: "chief",
         role: "chief",
         directory: "/work",
-        also: &[],
         resume: None,
         previous_gone: false,
         message: None,

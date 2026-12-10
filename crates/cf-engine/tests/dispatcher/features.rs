@@ -19,9 +19,6 @@ fn a_coordinators_window_that_exits_with_a_feature_at_work_gives_no_result() {
                 requester: "chief".to_owned(),
                 brief: "Resume".to_owned(),
                 // The kit's project is no repository: its features have no copy.
-                no_copy_because: Some(
-                    "the project's folder is no git repository's root".to_owned(),
-                ),
                 ..NewFeature::default()
             },
         )

@@ -1,13 +1,12 @@
 //! Removing a coordinator, the work (leads step 10b, `[LEAD-17]`; design
 //! `leads-removal-handover` section 6, leads section 7): each feature, each task it requested and
 //! each own step goes to the inheritor the person named, the mail no window saw goes with it,
-//! mail between coordinators no window saw is cancelled, a landing at the gate is withdrawn, and
+//! mail between coordinators no window saw is cancelled, and
 //! each inheritor is told once by a note of ConsensFlow's own. A refusal writes nothing. Each test
 //! is red on main: `Ledger::remove_coordinator` and `Ledger::leaving` did not exist.
 
-use cf_ledger::{Address, Handover, LandingPlan, LedgerError, Look, NewLead, NewTask, Removed};
+use cf_ledger::{Address, Handover, LedgerError, NewLead, NewTask, Removed};
 
-use super::accept::make;
 use super::fixture::{refused, world, world_gated, World, LEAD, OTHER};
 
 const THIRD: &str = "lead-3";
@@ -158,27 +157,13 @@ fn events(w: &World, kind: &str, message: i64) -> i64 {
 
 /// A lead's two features, a task under each and one under none, at the removal: each feature
 /// and the tasks under it go to the feature's inheritor, the rest to the rest's; the member at
-/// work is untouched, `added_by` keeps who left, the feature's copy stays and its look goes;
+/// work is untouched, `added_by` keeps who left;
 /// each inheritor is told once, by a note of ConsensFlow's that names its own and no other's.
 #[test]
 fn a_leads_features_and_tasks_go_to_their_inheritors_and_each_is_told_once() {
     let mut w = world();
     let f1 = w.open(LEAD).number;
     let f2 = w.open(LEAD).number;
-    let copy = w.feature_copy(f1).expect("its copy");
-    make(&mut w, copy, &format!("cf/T-{f1}"));
-    w.ledger
-        .looked(
-            w.project,
-            f1,
-            LEAD,
-            &Look {
-                head: "x1".into(),
-                target: "h0".into(),
-                branch: "main".into(),
-            },
-        )
-        .expect("looked");
     let t1 = w.under(LEAD, "worker", Some(f1)).unwrap().task.number;
     let session = w.assign(t1);
     w.arrives(t1);
@@ -202,17 +187,6 @@ fn a_leads_features_and_tasks_go_to_their_inheritors_and_each_is_told_once() {
     assert_eq!(state(&w, t1), "working");
     assert_eq!(whose(&w, t2).0, "chief");
     assert_eq!(whose(&w, t3).0, "chief", "under no feature: the rest");
-    assert_eq!(w.feature_copy(f1), Some(copy), "its folder and branch stay");
-    let looked: Option<String> = w
-        .ledger
-        .sqlite()
-        .query_row(
-            "SELECT f.looked_head FROM feature f JOIN task t ON t.id = f.task_id WHERE t.number = ?",
-            [f1],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(looked, None, "the inheritor looks itself before it lands");
     let mut features: Vec<i64> = removed.features.iter().map(|t| t.number).collect();
     features.sort_unstable();
     assert_eq!(features, vec![f1, f2]);
@@ -246,11 +220,6 @@ fn a_leads_features_and_tasks_go_to_their_inheritors_and_each_is_told_once() {
     assert!(
         to_other.body.contains(&format!("T-{t1}")),
         "{}",
-        to_other.body
-    );
-    assert!(
-        to_other.body.contains(&format!("cf/T-{f1}")),
-        "its branch: {}",
         to_other.body
     );
     assert!(
@@ -649,32 +618,13 @@ fn mail_between_coordinators_is_cancelled_unseen_and_kept_seen() {
     assert_eq!(events(&w, "message.readdressed", unseen_result), 1);
 }
 
-/// With approval on: a landing of the one who left that waits at the gate is withdrawn; the
-/// summary is never held at the gate; a task whose brief is still held is named to its
-/// inheritor by number only; a result held at the gate stays at the gate for the inheritor.
+/// With approval on: the summary is never held at the gate; a task whose brief is still held is
+/// named to its inheritor by number only; a result held at the gate stays at the gate for the
+/// inheritor. (A 3.0.7 landing held at the gate is withdrawn: the `legacy_307` suite.)
 #[test]
-fn approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number() {
+fn approval_on_a_held_brief_is_named_by_number() {
     let mut w = world_gated(true);
     let f = w.open(LEAD).number;
-    let copy = w.feature_copy(f).expect("its copy");
-    make(&mut w, copy, &format!("cf/T-{f}"));
-    w.ledger
-        .looked(
-            w.project,
-            f,
-            LEAD,
-            &Look {
-                head: "x1".into(),
-                target: "h0".into(),
-                branch: "main".into(),
-            },
-        )
-        .unwrap();
-    let LandingPlan::Held { message: landing } =
-        w.ledger.begin_landing(w.project, f, LEAD, false).unwrap()
-    else {
-        panic!("held at the gate");
-    };
     let secret = w
         .create(NewTask {
             from: LEAD.into(),
@@ -698,12 +648,6 @@ fn approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number()
         .clone();
     assert_eq!(brief.state, "gated", "held for the person");
     let removed = remove(&mut w, LEAD, &[(f, OTHER)], Some("chief"));
-    let (_, state, reason) = message(&w, landing.id);
-    assert_eq!(
-        (state.as_str(), reason.as_deref()),
-        ("cancelled", Some("@lead-1 was removed")),
-        "the landing is withdrawn"
-    );
     let summary = summary_to(&removed, &w, OTHER);
     assert_eq!(summary.state, "queued", "never held by approval");
     assert!(
@@ -713,11 +657,6 @@ fn approval_on_a_held_landing_is_withdrawn_and_a_held_brief_is_named_by_number()
     );
     assert!(!summary.body.contains("Zanzibar"), "{}", summary.body);
     assert!(!summary.body.contains("secret"), "{}", summary.body);
-    assert!(
-        summary.body.contains(&format!("landing of T-{f}")),
-        "{}",
-        summary.body
-    );
     assert_eq!(message(&w, brief.id).1, "gated", "its brief goes on");
     assert!(
         !w.ledger.sees_brief(w.project, secret, OTHER).unwrap(),

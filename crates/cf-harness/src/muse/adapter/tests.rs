@@ -51,7 +51,6 @@ fn launch<'a>(id: &'a LaunchId, resume: Option<&'a str>) -> Launch<'a> {
         handle: "muse-1",
         role: "worker",
         directory: "/work",
-        also: &[],
         resume,
         previous_gone: true,
         message: Some("Do it."),

@@ -114,39 +114,10 @@ impl Context {
         if !done {
             return;
         }
-        // A task with work in a copy is accepted through its bring-in, as `cf task accept`.
-        let brings = self
-            .ledger
-            .borrow()
-            .needs_bring_in(project, number)
-            .expect("the ledger read");
-        if brings {
-            self.accept_task(project, number, "chief", None)
-                .expect("the task accepted");
-        } else {
-            self.ledger
-                .borrow_mut()
-                .accept_task(project, number, "chief")
-                .expect("the task accepted");
-        }
-    }
-
-    /// `by` accepts T-`number` as `cf task accept` does (`checked`: what was checked of a failed
-    /// one): its copy's work brought in first where it has some.
-    pub fn accept_task(
-        &self,
-        project: i64,
-        number: i64,
-        by: &str,
-        checked: Option<&str>,
-    ) -> Result<cf_ledger::TaskView, crate::seams::EngineError> {
-        let dispatcher = std::rc::Rc::clone(&self.dispatcher);
-        let (by, checked) = (by.to_owned(), checked.map(str::to_owned));
-        self.run(async move {
-            dispatcher
-                .accept_task(project, number, &by, checked.as_deref())
-                .await
-        })
+        self.ledger
+            .borrow_mut()
+            .accept_task(project, number, "chief")
+            .expect("the task accepted");
     }
 
     /// The chief pauses task `number` (`ledger.pauseTask`).

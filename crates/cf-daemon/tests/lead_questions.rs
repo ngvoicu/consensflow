@@ -47,12 +47,6 @@ fn into_context(w: World) -> (Context, tempfile::TempDir) {
         kick: Rc::new(|| {}),
         changed: Rc::new(|| {}),
         finish: Rc::new(|_, _, _| panic!("unused finish")),
-        copies_because: Rc::new(|_| Box::pin(async { Ok(None) })),
-        opening: Rc::new(|_, _| panic!("unused opening")),
-        counting: Rc::new(|_, _| Box::pin(async { Ok(None) })),
-        accepting: Rc::new(|_, _, _, _| panic!("this case brings no copy in")),
-        landing: Rc::new(|_, _, _, _| panic!("this case lands no feature")),
-        checking: Rc::new(|_, _, _, _| panic!("this case checks no feature")),
         held: Rc::new(|_| None),
         fact_window: Rc::new(|_, _| None),
         closing: Default::default(),
@@ -181,9 +175,6 @@ fn given_by(w: &mut World, from: &str, gated: bool) -> (i64, String, i64) {
                     brief: "The site".into(),
                     // Who a question goes to is asked here, not git: no copy, so its tasks
                     // are accepted on today's route.
-                    no_copy_because: Some(
-                        "this project's folder is no git repository's root".into(),
-                    ),
                     ..cf_ledger::NewFeature::default()
                 },
             )

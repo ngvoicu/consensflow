@@ -66,9 +66,6 @@ fn feature_of(w: &mut World, lead: &str) -> i64 {
                     brief: "The pages".into(),
                     // Who decides is asked here, not git: no copy, so its tasks are accepted
                     // on today's route (a copy's accept is step 19's, `features/accept.rs`).
-                    no_copy_because: Some(
-                        "this project's folder is no git repository's root".into(),
-                    ),
                     ..cf_ledger::NewFeature::default()
                 },
             )

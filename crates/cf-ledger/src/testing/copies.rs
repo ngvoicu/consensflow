@@ -229,3 +229,56 @@ pub fn put_landed(ledger: &Ledger, project: i64, number: i64, head: &str, branch
         params![task_id(ledger, project, number), head, branch, project],
     );
 }
+
+/// A landing 3.0.7 held at the gate for feature `number`: its owner `owner`'s note to itself,
+/// gated, with the reason `landing`, in the words `cf feature land` wrote with approval on; the
+/// note's id.
+#[allow(clippy::panic)]
+pub fn put_held_landing(ledger: &Ledger, project: i64, number: i64, owner: &str) -> i64 {
+    let body = format!(
+        "@{owner} would land T-{number}: cf/T-{number} from h0 to x1, by a fast-forward, as looked at. What would land: git diff h0 x1, in /copies/cf/T-{number}. Approve it and it lands, if neither branch moved since; decline it and nothing lands."
+    );
+    run(
+        ledger,
+        "INSERT INTO message (project_id, recipient_id, sender_id, kind, task_id, body, state,
+                              reason, created_at)
+         SELECT ?1, p.id, p.id, 'note', t.id, ?3, 'gated', 'landing', 'x'
+           FROM participant p, task t
+          WHERE p.project_id = ?1 AND p.handle = ?2 AND p.left_at IS NULL
+            AND t.project_id = ?1 AND t.number = ?4",
+        params![project, owner, body, number],
+    );
+    ledger.sqlite().last_insert_rowid()
+}
+
+/// A session of member `member` that 3.0.7 ran in a copy of its own, named and made, of task
+/// `number` at `folder` (a participant's copy is written with it, never after): the session's
+/// handle is `handle`; its id and its copy's.
+#[allow(clippy::panic)]
+pub fn put_copy_session(
+    ledger: &Ledger,
+    project: i64,
+    member: &str,
+    handle: &str,
+    number: i64,
+    folder: &str,
+) -> (i64, i64) {
+    run(
+        ledger,
+        "INSERT INTO copy (project_id, task_number, folder, branch, base, named_at, made_at,
+                           created_at)
+         VALUES (?1, ?2, ?3, 'cf/T-' || ?2, 'b0', 'x', 'x', 'x')",
+        params![project, number, folder],
+    );
+    let copy = ledger.sqlite().last_insert_rowid();
+    run(
+        ledger,
+        "INSERT INTO participant (project_id, handle, role, roles, harness, model, model_name,
+                                  tier, member_id, copy_id, created_at)
+         SELECT project_id, ?3, role, roles, harness, model, model_name, tier, id, ?4, 'x'
+           FROM participant
+          WHERE project_id = ?1 AND handle = ?2 AND member_id IS NULL AND left_at IS NULL",
+        params![project, member, handle, copy],
+    );
+    (ledger.sqlite().last_insert_rowid(), copy)
+}

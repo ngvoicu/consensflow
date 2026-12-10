@@ -286,17 +286,16 @@ impl Dispatcher {
             .ledger
             .borrow_mut()
             .close_questions_of_ended_engine()?;
-        // An accept a stop cut short is told once, never repaired (D1a decision 30).
-        if let Err(failed) = self.tell_stopped_accepts().await {
-            self.seams
+        // A landing a 3.0.7 feature held for the person is withdrawn once: ConsensFlow lands
+        // nothing (no-git §5.2). A failure is told to the log, and the start goes on.
+        let withdrawn = self.seams.ledger.borrow_mut().withdraw_held_landings();
+        match withdrawn {
+            Ok(withdrawn) if !withdrawn.is_empty() => self.changed(),
+            Ok(_) => {}
+            Err(failed) => self
+                .seams
                 .log
-                .warn(&format!("a stopped accept could not be told: {failed}"));
-        }
-        // A Remove a stop cut short is settled once (leads step 24a, D7).
-        if let Err(failed) = self.settle_stopped_removes().await {
-            self.seams
-                .log
-                .warn(&format!("a stopped removal could not be settled: {failed}"));
+                .warn(&format!("a held landing could not be withdrawn: {failed}")),
         }
         settled
     }

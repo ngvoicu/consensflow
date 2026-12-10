@@ -29,7 +29,7 @@ meant = "a_request_the_write_would_refuse_closes_no_window_and_writes_nothing"
 runs = ["removal-engine"]
 [[plant.edit]]
 file = "crates/cf-ledger/src/removal.rs"
-find = "    let (left, _, _) = resolve(store, project, who, handover)?;\n    crate::handover::require_work_settled(store, project, &left)\n"
+find = "    resolve(store, project, who, handover)?;\n    Ok(())\n"
 replace = "    let _ = (store, project, who, handover);\n    Ok(())\n"
 
 [[plant]]

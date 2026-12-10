@@ -30,9 +30,6 @@ pub(super) struct Watch<'a> {
     pub(super) pane: &'a Pane,
     pub(super) window: &'a Rc<dyn Window>,
     pub(super) folder: String,
-    /// The copy the window works in, where it works in one: its notes name it beside the
-    /// project's folder.
-    pub(super) copy: Option<String>,
     inside: bool,
     servers_above: Option<String>,
     began: i64,
@@ -85,7 +82,7 @@ impl<'a> Watch<'a> {
         participant: &'a ParticipantView,
         pane: &'a Pane,
         window: &'a Rc<dyn Window>,
-        (trusts, chosen, copy): (Trusts, Option<ServersChosen>, Option<String>),
+        (trusts, chosen): (Trusts, Option<ServersChosen>),
     ) -> Self {
         let Trusts {
             folder,
@@ -99,7 +96,6 @@ impl<'a> Watch<'a> {
             pane,
             window,
             folder,
-            copy,
             inside,
             servers_above,
             began,
@@ -271,13 +267,7 @@ impl Dispatcher {
         if let Some(key) = pressing {
             // The servers' use is told of once the window is past the dialog.
             if w.inside && matches!(question, Question::Toward(_) | Question::Grants(_)) {
-                self.tell_yes_pressed(
-                    w.project,
-                    &w.folder,
-                    w.copy.as_deref(),
-                    w.participant,
-                    question,
-                )?;
+                self.tell_yes_pressed(w.project, &w.folder, w.participant, question)?;
             }
             if w.may_press(unmoved) && self.press_toward_trust(w.pane, key).await {
                 w.record.window.borrow_mut().trust_keys += 1;
@@ -318,7 +308,6 @@ impl Dispatcher {
                 self.tell_servers_held(
                     w.project,
                     &w.folder,
-                    w.copy.as_deref(),
                     w.inside,
                     w.servers_above.as_deref(),
                     w.participant,
@@ -328,21 +317,11 @@ impl Dispatcher {
                 // Its yes would record a folder outside the project's, or its
                 // choice cannot be placed: the human's.
                 w.grants = true;
-                self.tell_grants_once(
-                    w.project,
-                    &w.folder,
-                    w.copy.as_deref(),
-                    w.inside,
-                    w.participant,
-                )
+                self.tell_grants_once(w.project, &w.folder, w.inside, w.participant)
             }
-            _ if w.asking >= TELL_LOOKS => self.tell_trust_held(
-                w.project,
-                &w.folder,
-                w.copy.as_deref(),
-                w.inside,
-                w.participant,
-            ),
+            _ if w.asking >= TELL_LOOKS => {
+                self.tell_trust_held(w.project, &w.folder, w.inside, w.participant)
+            }
             _ => Ok(()),
         }
     }
@@ -381,13 +360,7 @@ impl Dispatcher {
             let unseen = self.now() - since;
             if unseen >= UNREAD_MS && !w.told_unread {
                 w.told_unread = true;
-                self.tell_unread(
-                    w.project,
-                    &w.folder,
-                    w.copy.as_deref(),
-                    w.participant,
-                    unseen,
-                )?;
+                self.tell_unread(w.project, &w.folder, w.participant, unseen)?;
             }
             Ok(None)
         } else {

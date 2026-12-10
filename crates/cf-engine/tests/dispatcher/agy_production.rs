@@ -1571,7 +1571,6 @@ fn a_resumed_window_reads_no_trust_prompt_but_a_fresh_one_does() {
             handle: "zeus",
             role: "worker",
             directory: root.to_str().unwrap(),
-            also: &[],
             resume,
             previous_gone: true,
             message: None,

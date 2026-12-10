@@ -57,7 +57,6 @@ fn fresh<'a>(id: &'a LaunchId, project: &'a str) -> Launch<'a> {
         handle: "zeus",
         role: "worker",
         directory: project,
-        also: &[],
         resume: None,
         previous_gone: true,
         message: None,

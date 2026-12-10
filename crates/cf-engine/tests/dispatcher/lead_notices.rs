@@ -65,9 +65,6 @@ fn gives_by_tier(context: &Context, project: i64, from: &str, body: &str) -> i64
                     requester: from.to_owned(),
                     brief: "Parser".to_owned(),
                     // The kit's project is no repository: its features have no copy.
-                    no_copy_because: Some(
-                        "the project's folder is no git repository's root".to_owned(),
-                    ),
                     ..cf_ledger::NewFeature::default()
                 },
             )

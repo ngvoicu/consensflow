@@ -1,10 +1,10 @@
 //! What a removal must never do (leads step 10b, design `leads-removal-handover` sections 4 and
 //! 7): show a held brief's words, rewrite a message a window may have read, give a never-approved
 //! message to its recipient, lose a follow-up, leave mail with someone who no longer decides it,
-//! fail the person's later decision, credit a landing to another, or let its summary be withdrawn.
+//! fail the person's later decision, or let its summary be withdrawn.
 //! Each test was red on the first build of 10b (`ba8810cec`), found by its review (T-2653).
 
-use cf_ledger::{Address, Landed, LandingPlan, Look, Named, NewChief, NewNote, NewTask, Read};
+use cf_ledger::{Address, NewNote, NewTask, Read};
 
 use super::fixture::{world, world_gated, World, LEAD, OTHER};
 use super::removal::{every_row, remove, summary_to, try_remove};
@@ -333,110 +333,29 @@ fn the_person_cancels_a_handed_feature_after_the_chief_left() {
     );
 }
 
-/// A landing under way on the chief's copy is no settled window: the removal is refused and
-/// writes nothing; landed, the landing is the old chief's, and a replacement is never credited.
+/// A message at the gate whose hand-over was begun is no settled window.
 #[test]
-fn a_landing_under_way_refuses_the_removal_and_stays_its_owners() {
-    let mut w = world();
-    let f = w.open("chief").number;
-    let copy = w.feature_copy(f).unwrap();
-    w.ledger
-        .copy_named(
-            copy,
-            &Named {
-                folder: "/test/f".into(),
-                branch: "cf/T-1".into(),
-                base: "b".into(),
-            },
-        )
-        .unwrap();
-    w.ledger.copy_made(copy, &[]).unwrap();
-    let look = Look {
-        head: "x1".into(),
-        target: "h0".into(),
-        branch: "main".into(),
-    };
-    w.ledger.looked(w.project, f, "chief", &look).unwrap();
-    w.ledger
-        .begin_landing(w.project, f, "chief", false)
-        .unwrap();
-    let old = w.id("chief");
-    let before = every_row(&w);
-    let refused = try_remove(&mut w, "chief", &[], Some(LEAD)).unwrap_err();
-    assert_eq!(refused.code(), Some("handover-broken"), "{refused:?}");
-    assert_eq!(every_row(&w), before, "nothing written");
-    w.ledger
-        .landed(&Landed {
-            project: w.project,
-            number: f,
-            copy,
-            by: "chief".into(),
-            head: "x1".into(),
-            branch: "main".into(),
-            target_was: "h0".into(),
+fn a_gated_message_handed_refuses_the_removal() {
+    let mut w = world_gated(true);
+    let t = w
+        .create(NewTask {
+            from: LEAD.into(),
+            to: Some("chief".into()),
+            body: "Private ordinary brief".into(),
+            ..Default::default()
         })
         .unwrap();
-    w.ledger.end_landing(copy).unwrap();
-    remove(&mut w, "chief", &[], Some(LEAD));
-    let fresh = w
-        .ledger
-        .add_chief(
-            w.project,
-            &NewChief {
-                harness: "codex".into(),
-                model: None,
-                model_name: None,
-                effort: None,
-            },
-            None,
-        )
-        .unwrap()
-        .id;
-    assert_ne!(fresh, old);
-    let credit: i64 = w
-        .ledger
-        .sqlite()
-        .query_row("SELECT by_id FROM feature_landing", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(credit, old);
-}
-
-/// A landing at the gate whose hand-over was begun is no settled window either.
-#[test]
-fn a_held_landing_handed_refuses_the_removal() {
-    let mut w = world_gated(true);
-    let f = w.open(LEAD).number;
-    let copy = w.feature_copy(f).unwrap();
-    w.ledger
-        .copy_named(
-            copy,
-            &Named {
-                folder: "/test/f".into(),
-                branch: "cf/T-1".into(),
-                base: "b".into(),
-            },
-        )
-        .unwrap();
-    w.ledger.copy_made(copy, &[]).unwrap();
-    let look = Look {
-        head: "x1".into(),
-        target: "h0".into(),
-        branch: "main".into(),
-    };
-    w.ledger.looked(w.project, f, LEAD, &look).unwrap();
-    let LandingPlan::Held { message } = w.ledger.begin_landing(w.project, f, LEAD, false).unwrap()
-    else {
-        panic!("held")
-    };
+    let brief = t.message.unwrap();
+    assert_eq!(brief.state, "gated");
     w.ledger
         .sqlite()
         .execute(
             "UPDATE message SET handed_at = created_at WHERE id = ?",
-            [message.id],
+            [brief.id],
         )
         .unwrap();
     let before = every_row(&w);
-    let refused = try_remove(&mut w, LEAD, &[], None).unwrap_err();
+    let refused = try_remove(&mut w, "chief", &[], Some(OTHER)).unwrap_err();
     assert_eq!(refused.code(), Some("handover-broken"));
     assert_eq!(every_row(&w), before);
 }

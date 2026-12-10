@@ -127,6 +127,16 @@ file = "crates/cf-engine/src/windows.rs"
 find = '''        let conversation = if participant.seat().coordinates() {
             conversation
         } else {
+            // A session that ran in a 3.0.7 copy opens in the project's folder afresh, once:
+            // its conversation there is ended before one is looked for (no-git §5.4).
+            if self
+                .seams
+                .ledger
+                .borrow_mut()
+                .leave_old_copy(participant.id)?
+            {
+                self.changed();
+            }
             let found = self.conversation_to_go_on_with(participant).await?;
             if self.launch_over(
                 record,

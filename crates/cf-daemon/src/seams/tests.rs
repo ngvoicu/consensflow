@@ -1070,7 +1070,6 @@ fn three_leads_with_the_longest_scopes_each_open_on_all_five_harnesses() {
                 handle: &lead.handle,
                 role: &lead.role,
                 directory: &directory,
-                also: &[],
                 resume: None,
                 previous_gone: false,
                 message: None,

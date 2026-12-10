@@ -24,13 +24,6 @@
       "feature": {
         "owner": "lead-1",
         "overseer": "chief",
-        "copy": {
-          "task": 1,
-          "folder": "/copies/cf/T-1",
-          "branch": "cf/T-1",
-          "base": "b0",
-          "madeAt": "2026-09-19T12:00:00.000Z"
-        },
         "landed": [
           {
             "head": "e4f5a6b7c8d9",
