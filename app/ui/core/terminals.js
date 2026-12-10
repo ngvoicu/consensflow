@@ -876,7 +876,7 @@ export class TerminalsView {
       element(
         'p',
         'seat-closed-about',
-        "Its leads own its features and land them. What a chief would take comes to you: questions with no task, results of features, what needs a decision, in For you. A chief added keeps the whole picture and checks the leads' work; it takes nothing from them.",
+        "Its leads own its features. What a chief would take comes to you: questions with no task, results of features, what needs a decision, in For you. A chief added keeps the whole picture and checks the leads' work; it takes nothing from them.",
       ),
       ...(LATER.chiefAdd
         ? [button('Add chief', 'primary-button', () => this.#onAddChief(project.projectId))]
@@ -1076,7 +1076,7 @@ export class TerminalsView {
     )
     add.title = full
       ? TOO_MANY_LEADS
-      : 'A lead owns features: you talk to it in its own terminal, it gives tasks to the staff, and it lands each feature itself.'
+      : 'A lead owns features: you talk to it in its own terminal, and it gives tasks to the staff.'
     if (full) add.setAttribute('aria-disabled', 'true')
     // Its words give way to its sign on a narrow card, so the chief's head keeps its lines.
     add.append(icon(ADD_SEAT), element('span', 'add-lead-words', 'Add lead'))

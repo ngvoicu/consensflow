@@ -25,8 +25,6 @@ export const LATER = Object.freeze({
   chiefReopen: true,
   /** 23b: a chief added to a project of leads (`chief.add`), from its empty place. */
   chiefAdd: true,
-  /** 23b: a feature sent back by the person (`feature.reopen`). */
-  featureReopen: true,
   /** 23b: a question put to the person, answered in For you (`question.answer`). */
   questionAnswer: true,
 })
