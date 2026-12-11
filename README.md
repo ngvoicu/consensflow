@@ -13,8 +13,9 @@ keep the project folders and any worktrees containing changes.
 
 In 3.0.8, the chief, leads and workers share the project folder. Use task
 dependencies to order edits to the same files. Accepting a result updates
-the board only. ConsensFlow no longer manages Git branches, worktrees,
-Changes or `cf feature`. Existing branches and copies remain on disk.
+the board only. ConsensFlow no longer manages Git branches or worktrees.
+The Changes view and the `feature` subcommand have been removed.
+Existing branches and copies remain on disk.
 Review and merge outstanding changes yourself. Pending landings are withdrawn.
 
 Boards keep schema 54. A session that worked in a copy starts a fresh

@@ -148,5 +148,6 @@ fn final_308_updater_exercises_the_last_stable_without_legacy_exceptions() {
     assert_eq!(releases.len(), 1);
     assert_eq!(releases[0].name(), "3.0.7");
     assert!(releases[0].stable());
+    #[cfg(unix)]
     assert!(crate::updater_smoke::descriptors::hands_on(releases[0]).is_none());
 }

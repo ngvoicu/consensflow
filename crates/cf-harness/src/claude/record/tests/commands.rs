@@ -745,12 +745,10 @@ fn typed_line(name: &str, system: bool) -> Vec<Value> {
 /// and for as long as it is looked at, with nothing after it (T-2330). The names here stand
 /// for any such command: what Claude Code 2.1.332 writes for `/usage`, `/help` and `/context`
 /// is recorded (`typed-line-*.jsonl`, T-2342) and is NOT this shape, as the tests after this
-/// one hold; `/cost`, `/status`, `/config` and `/doctor` are not recorded.
+/// one hold. A custom command can also be followed by a model turn.
 #[test]
 fn a_command_outside_the_closed_list_stays_in_flight_for_as_long_as_it_is_looked_at() {
-    for name in [
-        "cost", "context", "status", "usage", "help", "config", "doctor",
-    ] {
+    for name in ["project-review", "context", "usage", "help"] {
         for system in [false, true] {
             let records = typed_line(name, system);
             let mut stage = Stage::new();
@@ -780,10 +778,14 @@ fn the_listed_commands_in_the_same_shapes_are_at_rest_at_their_output() {
     for name in [
         "clear",
         "compact",
+        "config",
+        "cost",
+        "doctor",
         "effort",
         "model",
         "recap",
         "reload-skills",
+        "status",
     ] {
         for system in [false, true] {
             assert_eq!(
@@ -799,7 +801,7 @@ fn the_listed_commands_in_the_same_shapes_are_at_rest_at_their_output() {
 /// after it, as the next prompt of the person's begins and ends one.
 #[test]
 fn the_next_turn_ends_what_a_command_outside_the_list_left_in_flight() {
-    let mut records = typed_line("cost", false);
+    let mut records = typed_line("project-review", false);
     assert_eq!(settlement_of(&records), Settlement::InFlight);
     records.extend([
         user("u2", json!("o1"), json!("Hello again")),
