@@ -10,6 +10,7 @@
 //!
 //! Claude Code 2.1.326 also asks about a directory passed with `--add-dir`:
 //! "No, exit" and "Yes, add it", with a yes lasting only for the session.
+//! On 2.1.346 the first choice reads "No, start without it" instead.
 //! ConsensFlow answers only where the screen names a directory that this launch
 //! added for its role or its own Specmint copy ([`Question::Added`]).
 //!
@@ -52,6 +53,7 @@ pub(crate) const PROMPT: &str = "bypass permissions on";
 const YES: &str = "Yes, I trust this folder";
 const NO: &str = "No, exit";
 const YES_ADD: &str = "Yes, add it";
+const NO_ADD: &str = "No, start without it";
 const ADD_TITLE: &str = "Adding a new directory:";
 const ADD_QUESTION: &str = "This session";
 
@@ -216,16 +218,19 @@ pub(crate) fn added(screen: &[String], allowed: &[String]) -> Option<Question> {
         .position(|line| line.trim().starts_with(ADD_QUESTION))?;
     // The name and the choices must belong to the current question. A resumed
     // conversation can quote an earlier question above a different live dialog.
-    let no = after.iter().rposition(|line| names(line, NO))?;
+    let no = after
+        .iter()
+        .rposition(|line| names(line, NO) || names(line, NO_ADD))?;
     let yes = after.iter().rposition(|line| names(line, YES_ADD))?;
     let last = no.max(yes);
     if no <= end
         || yes <= end
         || no.abs_diff(yes) != 1
-        || after[last + 1..]
-            .iter()
-            .any(|line| !line.trim().is_empty() && !line.contains(HINT))
-        || chosen_at(after, '❯').is_some_and(|(at, _)| at != no && at != yes)
+        || after[last + 1..].iter().any(|line| {
+            !line.trim().is_empty()
+                && !line.contains(HINT)
+                && line.trim() != "enter to confirm · esc to exit"
+        })
     {
         return None;
     }
@@ -242,15 +247,18 @@ pub(crate) fn added(screen: &[String], allowed: &[String]) -> Option<Question> {
     if path.is_empty() || !allowed.iter().any(|expected| path_matches(path, expected)) {
         return None;
     }
-    match toward_trust(after)? {
-        Question::Toward(key) => Some(Question::Added(Some(key))),
-        Question::Unplaced => Some(Question::Added(None)),
-        _ => None,
+    // These are the adjacent choices of the path we just verified. The new
+    // negative choice belongs to this dialog alone, never to project trust.
+    match chosen_at(after, '❯') {
+        Some((at, _)) if at == no => Some(Question::Added(Some(DOWN))),
+        Some((at, _)) if at == yes => Some(Question::Added(Some(ENTER))),
+        Some(_) => None,
+        None => Some(Question::Added(None)),
     }
 }
 
 pub(crate) fn names_added_choices(screen: &[String]) -> bool {
-    offers(screen, YES_ADD) && offers(screen, NO)
+    offers(screen, YES_ADD) && (offers(screen, NO) || offers(screen, NO_ADD))
 }
 
 fn path_matches(lines: &[String], expected: &str) -> bool {
@@ -316,6 +324,28 @@ mod tests {
             "❯ No, exit\n  Yes, add it"
         };
         lines(&format!("Adding a new directory:\nC:\\run\\role\nThis session hasn't worked here before. Is this a directory you created or one you trust?\nClaude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run\ncommands, and so can the git settings of its repository. Your answer holds for this session. Starting Claude Code in\nthis directory and trusting it there lasts, and covers its whole repository or everything below it.\nSecurity guide\n{choices}\nEnter to confirm · Esc to cancel"))
+    }
+
+    #[test]
+    fn final_308_new_added_folder_choices_still_require_the_exact_launch_path() {
+        let own = [r"C:\run\role".to_owned()];
+        for (on_yes, key) in [(false, DOWN), (true, ENTER)] {
+            let screen = added_screen(on_yes)
+                .join("\n")
+                .replace("No, exit", "No, start without it")
+                .replace(
+                    "Enter to confirm · Esc to cancel",
+                    "enter to confirm · esc to exit",
+                );
+            let screen = lines(&screen);
+            assert!(names_added_choices(&screen));
+            assert_eq!(added(&screen, &own), Some(Question::Added(Some(key))));
+            assert_eq!(added(&screen, &[r"C:\run\rol".to_owned()]), None);
+            assert_eq!(added(&screen, &[]), None);
+            let mut quoted = screen.clone();
+            quoted.push(PROMPT.to_owned());
+            assert_eq!(added(&quoted, &own), None);
+        }
     }
 
     #[test]

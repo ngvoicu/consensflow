@@ -164,7 +164,11 @@ fn added_folder_trust_question() -> Result<()> {
         sleep(Duration::from_secs(8));
         let first = snapshot(&rig, "unanswered")?;
         log_screen(&log, "first launch, unanswered", &first, &added);
-        if !first.join("\n").contains("❯ No, exit") || !first.join("\n").contains("Yes, add it") {
+        if !first
+            .iter()
+            .any(|line| matches!(line.trim(), "❯ No, exit" | "❯ No, start without it"))
+            || !first.join("\n").contains("Yes, add it")
+        {
             return Err(Error::Daemon(
                 "the added-folder question did not open on No".to_owned(),
             ));

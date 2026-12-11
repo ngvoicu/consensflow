@@ -56,3 +56,13 @@ runs = ["final-claude"]
 file = "crates/cf-harness/src/claude/record/patterns.rs"
 find = '''compact|config|cost|doctor|effort'''
 replace = '''compact|cost|doctor|effort'''
+
+[[plant]]
+name = "final 308: the new Claude added-directory choice is missed"
+meant = "final_308_new_added_folder_choices_still_require_the_exact_launch_path"
+runs = ["final-claude"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/trust.rs"
+find = 'const NO_ADD: &str = "No, start without it";'
+replace = 'const NO_ADD: &str = "No, exit";'
