@@ -1455,13 +1455,10 @@ fn approved_notes_survive_git_cleanup_verbatim() {
     std::fs::write(&world.notes, notes).unwrap();
     released(&world, &mut fake, false).0.unwrap();
     for dir in [&world.origin, &world.upstream] {
-        let tag = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(["cat-file", "tag", &format!("v{ALPHA}")])
-            .output()
-            .unwrap();
-        assert!(tag.status.success());
-        let raw = String::from_utf8(tag.stdout).unwrap();
+        let (raw, _) = world.run(&mut fake, |release| {
+            release.git_in(dir, &["cat-file", "tag", &format!("v{ALPHA}")])
+        });
+        let raw = raw.unwrap();
         assert_eq!(raw.split_once("\n\n").unwrap().1, notes);
     }
 }
