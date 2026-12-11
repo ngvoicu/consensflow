@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,9 +34,18 @@ await copyFile(
 
 // Mermaid, for the diagrams of a project's specs: one file the specs viewer imports only when
 // it draws one, so the page loads without it and draws offline.
+// esbuild preserves inline license comments. These packages also ship standalone texts.
+const notices = await Promise.all(
+  ['dompurify', 'katex'].map(async (name) => {
+    const text = await readFile(join(APP, 'node_modules', name, 'LICENSE'), 'utf8')
+    if (text.includes('*/')) throw new Error(`Cannot embed ${name} license as a comment`)
+    return `/*! ${name}\n${text.replaceAll('\r\n', '\n').trim()}\n*/`
+  }),
+)
 await build({
   bundle: true,
   format: 'esm',
+  footer: { js: notices.join('\n') },
   logLevel: 'warning',
   minify: true,
   outfile: join(VENDOR, 'mermaid.js'),

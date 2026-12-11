@@ -21,6 +21,11 @@ use rustls::crypto::ring;
 pub(crate) fn install_ring_as_default() {
     // The install fails only where a provider is installed already, ring's or the plugin's own
     // (also ring): the process has the one it needs either way.
+    // Keep CF3 on its existing ring provider on both platforms.
+    #[allow(
+        deprecated,
+        reason = "rustls 0.23 deprecates ring for lack of post-quantum support"
+    )]
     let _ = ring::default_provider().install_default();
 }
 

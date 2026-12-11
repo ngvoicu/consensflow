@@ -11,7 +11,7 @@ use super::{notes_at, plain_of, refused, short, Error, Options, Release};
 pub(super) fn release(release: &mut Release, options: &Options) -> Result<String, Error> {
     let version = source_version(&release.root).map_err(|cause| refused(cause.to_string()))?;
     plain_of(&version)?;
-    let notes = notes_at(&options.notes)?;
+    let (notes, approved) = notes_at(&options.notes)?;
     let commit = release.main_as_upstream_has_it()?;
     let tag = format!("v{version}");
     release.tag_is_new(&tag)?;
@@ -64,7 +64,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     release.trial(&commit, &notes)?;
 
     let before = release.newest_run("release.yml", Some(&commit), Some("push"))?;
-    release.tag_and_push(&tag, &notes, &commit)?;
+    release.tag_and_push(&tag, &notes, approved, &commit)?;
     let run = release.watch(&Watched {
         label: "release",
         workflow: "release.yml",

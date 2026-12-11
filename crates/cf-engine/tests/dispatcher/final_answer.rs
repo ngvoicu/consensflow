@@ -395,3 +395,34 @@ fn an_api_errors_words_are_never_the_last_words_a_result_takes() {
         ["(the agent ended its turn without a written answer)"]
     );
 }
+
+#[test]
+fn final_308_control_tokens_alone_pause_instead_of_finishing() {
+    for text in [
+        "<end_of_image><end_of_image>",
+        "  <|endoftext|>\n<|im_end|>  ",
+    ] {
+        let context = Context::new();
+        let tiers = working(&context);
+        context.adapter.answer("zeus", text);
+        context.pass().unwrap();
+        assert_eq!(tiers.task(1).task.state, "paused");
+        assert!(results(&context, &tiers).is_empty());
+    }
+    for text in ["<button>", "✓", "0", "Fixed <end_of_image>"] {
+        assert_eq!(result_of(&[], text), text);
+    }
+}
+
+#[test]
+fn final_308_finish_refuses_control_tokens_while_a_job_runs() {
+    let context = Context::new();
+    let tiers = working(&context);
+    context
+        .adapter
+        .answer_leaving_a_job("zeus", "<end_of_image>");
+    context.pass().unwrap();
+    assert!(context.finish_task(tiers.project.id, 1, "chief").is_err());
+    assert_eq!(tiers.task(1).task.state, "working");
+    assert!(results(&context, &tiers).is_empty());
+}

@@ -126,11 +126,11 @@ fn refuses_releases_that_are_none_and_options_that_do_not_go_together() {
     let releases = |line: &str| read(line).unwrap().releases().unwrap_err();
     assert_eq!(
         releases("--from flip,nothing"),
-        "nothing is no release to install from: bridge or flip or 3.0.5"
+        "nothing is no release to install from: bridge or flip or 3.0.5 or 3.0.7"
     );
     assert_eq!(
         releases("--from-app a.app --from-release nothing"),
-        "nothing is no release to install from: bridge or flip or 3.0.5"
+        "nothing is no release to install from: bridge or flip or 3.0.5 or 3.0.7"
     );
     assert_eq!(
         releases("--from-app a.app --from flip"),
@@ -140,4 +140,13 @@ fn refuses_releases_that_are_none_and_options_that_do_not_go_together() {
         releases("--from-release flip"),
         "--from-release says which release --from-app is"
     );
+}
+
+#[test]
+fn final_308_updater_exercises_the_last_stable_without_legacy_exceptions() {
+    let releases = read("--from 3.0.7").unwrap().releases().unwrap();
+    assert_eq!(releases.len(), 1);
+    assert_eq!(releases[0].name(), "3.0.7");
+    assert!(releases[0].stable());
+    assert!(crate::updater_smoke::descriptors::hands_on(releases[0]).is_none());
 }

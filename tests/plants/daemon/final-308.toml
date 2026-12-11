@@ -1,0 +1,58 @@
+# A broken final answer, a lost decision or a switch to another conversation can all look successful.
+[run]
+final-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "final_308"]
+final-ledger = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "final_308"]
+final-codex = ["cargo", "test", "--offline", "-p", "cf-codex-session", "--lib", "final_308"]
+final-claude = ["cargo", "test", "--offline", "-p", "cf-harness", "--lib", "final_308"]
+
+[[plant]]
+name = "final 308: control tokens pass as a result"
+meant = "final_308_control_tokens_alone_pause_instead_of_finishing"
+runs = ["final-engine"]
+
+[[plant.edit]]
+file = "crates/cf-engine/src/turn_end.rs"
+find = '''    let mut rest = js::trim(text);
+    if rest.is_empty() {'''
+replace = '''    let mut rest = js::trim(text);
+    if rest.is_empty() || rest.starts_with('<') {'''
+
+[[plant]]
+name = "final 308: the answer to a continuation is swallowed"
+meant = "final_308_answer_after_a_delivered_continuation_releases_the_closed_question"
+runs = ["final-engine"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/holding.rs"
+find = '''(m.sender_id IS NOT NULL OR {continuation})'''
+replace = '''(m.sender_id IS NOT NULL OR (0 AND {continuation}))'''
+
+[[plant]]
+name = "final 308: a withdrawn approval notice disappears on reassignment"
+meant = "final_308_reassignment_keeps_the_notice_of_withdrawn_approval"
+runs = ["final-ledger"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/messages/pauses.rs"
+find = '''AND NOT (substr(body, 1, length(?)) = ? AND instr(body, ' Withdrawn with it, still waiting for the human: ') > 0)'''
+replace = '''AND NOT (0 AND substr(body, 1, length(?)) = ? AND instr(body, ' Withdrawn with it, still waiting for the human: ') > 0)'''
+
+[[plant]]
+name = "final 308: an inspected subagent becomes the saved session"
+meant = "final_308_inspecting_a_child_keeps_the_main_session"
+runs = ["final-codex"]
+
+[[plant.edit]]
+file = "crates/cf-codex-session/src/broker/selection.rs"
+find = '''failed || child || inspected,'''
+replace = '''failed || child || (false && inspected),'''
+
+[[plant]]
+name = "final 308: settings hold Claude Code at work"
+meant = "final_308_local_commands_settle_only_at_their_own_output"
+runs = ["final-claude"]
+
+[[plant.edit]]
+file = "crates/cf-harness/src/claude/record/patterns.rs"
+find = '''compact|config|cost|doctor|effort'''
+replace = '''compact|cost|doctor|effort'''

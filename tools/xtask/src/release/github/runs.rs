@@ -134,7 +134,7 @@ impl Left<'_> {
 /// What tags a promotion's version commit by hand and pushes it, as the run would.
 pub(in crate::release) fn finish_by_hand(tag: &str, commit: &str) -> String {
     format!(
-        "git tag -a {tag} -F <notes> {commit} && git push origin {tag} && git push upstream {tag}"
+        "git tag -a --cleanup=verbatim {tag} -F <notes> {commit}`, compare the raw tag message SHA-256 to the approved notes before pushing, then run `git push origin {tag} && git push upstream {tag}"
     )
 }
 

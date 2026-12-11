@@ -181,3 +181,29 @@ JSON"
         1
     );
 }
+
+#[test]
+fn final_308_reassignment_keeps_the_notice_of_withdrawn_approval() {
+    let mut w = gated_world();
+    let Kept {
+        task, answer, note, ..
+    } = kept_for_a_session(&mut w);
+    w.ledger.approve_message(answer, "human").unwrap();
+    w.ledger
+        .release_task(w.project, task, "ran out of quota")
+        .unwrap();
+    let notice = w
+        .ledger
+        .inbox(w.id("chief"), 100)
+        .unwrap()
+        .into_iter()
+        .find(|m| {
+            m.body.contains(&format!(
+                "Withdrawn with it, still waiting for the human: m-{note}"
+            ))
+        })
+        .unwrap();
+    assert_eq!(notice.state, "queued");
+    w.assign(task, "diana");
+    assert_eq!(w.message(notice.id).state, "queued");
+}

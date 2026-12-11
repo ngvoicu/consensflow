@@ -88,6 +88,7 @@ enum Pending {
         prior: Option<String>,
         prior_empty: bool,
         main_resume: bool,
+        child: bool,
     },
     /// It names the permissions of the shown thread.
     PermissionChange,
@@ -103,6 +104,17 @@ impl Requests {
         match self.0.iter_mut().find(|(known, _)| same_id(known, &id)) {
             Some(entry) => entry.1 = pending,
             None => self.0.push((id, pending)),
+        }
+    }
+
+    /// The TUI may inspect a child with the same resume parameters as its main thread.
+    /// Keep the request outstanding so the answer still ends this switch in order.
+    pub(super) fn exclude_child(&mut self, id: Option<&Value>) {
+        let id = id.cloned();
+        if let Some((_, Pending::Switch { child, .. })) =
+            self.0.iter_mut().find(|(known, _)| same_id(known, &id))
+        {
+            *child = true;
         }
     }
 
@@ -323,6 +335,7 @@ impl Selection {
                     prior,
                     prior_empty,
                     main_resume,
+                    child: false,
                 },
             );
         }
@@ -387,8 +400,26 @@ impl Selection {
                 prior,
                 prior_empty,
                 main_resume,
+                child,
             }) if self.owner == Some(client) && revision == self.revision => {
-                self.switched(message, failed, prior, prior_empty, main_resume);
+                // Even without a role, the resume reply can identify a child. A
+                // failure to read metadata is not evidence that the thread is a child.
+                let inspected = main_resume
+                    && message.pointer("/result/thread").is_some_and(|thread| {
+                        thread.get("parentThreadId").is_some_and(|id| !id.is_null())
+                            || thread.pointer("/source/subAgent").is_some()
+                            || thread
+                                .get("threadSource")
+                                .and_then(Value::as_str)
+                                .is_some_and(|kind| kind.eq_ignore_ascii_case("subagent"))
+                    });
+                self.switched(
+                    message,
+                    failed || child || inspected,
+                    prior,
+                    prior_empty,
+                    main_resume,
+                );
             }
             _ => {}
         }

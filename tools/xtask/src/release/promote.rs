@@ -90,7 +90,7 @@ const WRITTEN: [(&str, usize); 4] = [
 pub(super) fn release(release: &mut Release, options: &Options) -> Result<String, Error> {
     let alpha = options.version.as_deref().unwrap_or_default();
     let plain = plain_of(alpha)?.to_owned();
-    let notes = notes_at(&options.notes)?;
+    let (notes, approved) = notes_at(&options.notes)?;
 
     let alpha_tag = format!("v{alpha}");
     let reference = format!("refs/tags/{alpha_tag}");
@@ -176,7 +176,7 @@ pub(super) fn release(release: &mut Release, options: &Options) -> Result<String
     };
     let ci = release.ci_passed(&promoted, left)?;
     release.plan_holds(&promoted, ci, &plain, left)?;
-    release.tag_and_push(&tag, &notes, &promoted)?;
+    release.tag_and_push(&tag, &notes, approved, &promoted)?;
     let run = release.watch(&Watched {
         label: "release",
         workflow: "release.yml",

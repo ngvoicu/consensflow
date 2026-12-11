@@ -1447,3 +1447,37 @@ fn a_build_that_declares_no_minimum_is_refused_from_the_bridges_on() {
     assert!(said.contains("declares no macOS minimum"), "{said}");
     ci_not_asked(&fake);
 }
+
+#[test]
+fn approved_notes_survive_git_cleanup_verbatim() {
+    let (world, mut fake) = ready();
+    let notes = "Final release\n\n\n# Changes\nPreserve trailing space  \n\n";
+    std::fs::write(&world.notes, notes).unwrap();
+    released(&world, &mut fake, false).0.unwrap();
+    for dir in [&world.origin, &world.upstream] {
+        let tag = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["cat-file", "tag", &format!("v{ALPHA}")])
+            .output()
+            .unwrap();
+        assert!(tag.status.success());
+        let raw = String::from_utf8(tag.stdout).unwrap();
+        assert_eq!(raw.split_once("\n\n").unwrap().1, notes);
+    }
+}
+
+#[test]
+fn notes_changed_during_the_trial_stop_both_tag_pushes() {
+    let (world, mut fake) = ready();
+    let (path, approved) = crate::release::notes_at(&world.notes).unwrap();
+    std::fs::write(&path, "Unapproved change\n").unwrap();
+    let tag = format!("v{ALPHA}");
+    let head = world.head();
+    let (outcome, _) = world.run(&mut fake, |release| {
+        release.tag_and_push(&tag, &path, approved, &head)
+    });
+    assert!(matches!(outcome, Err(Error::Refused(why)) if why.contains("SHA-256")));
+    for remote in [&world.origin, &world.upstream] {
+        assert_eq!(World::tagged(remote, &tag), None);
+    }
+}

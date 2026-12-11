@@ -61,6 +61,11 @@ impl HttpsFeed {
 /// clippy, and a change here keeps its provider in the config it hands over.
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)] // The approved constructor.
 fn client() -> Result<reqwest::Client, String> {
+    // Keep CF3 on its existing ring provider on both platforms.
+    #[allow(
+        deprecated,
+        reason = "rustls 0.23 deprecates ring for lack of post-quantum support"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Verifier::new(Arc::clone(&provider)).map_err(|failed| failed.to_string())?;
     let tls = ClientConfig::builder_with_provider(provider)

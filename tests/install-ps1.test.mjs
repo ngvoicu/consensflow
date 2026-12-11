@@ -479,7 +479,7 @@ for (const [label, shell] of shells) {
       const words =
         process.platform === 'linux'
           ? /ConsensFlow is made for macOS and Windows only; there is no Linux build\./
-          : /this is the installer for Windows\. On a Mac, run in Terminal: curl/
+          : /this is the installer for Windows\. On a Mac, run in Terminal: sh install\/install\.sh/
       assertRefused(at, ran, words)
       assert.equal(server.asked.length, from, 'nothing was downloaded')
     })

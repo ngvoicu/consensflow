@@ -202,14 +202,14 @@ fn notes_are_a_file_whose_first_line_is_a_title() {
     let folder = tempfile::tempdir().unwrap();
     let good = folder.path().join("good.txt");
     fake::write(&good, "3.0.6-alpha.1: the title\n\nThe rest.\n");
-    assert_eq!(notes_at(&good).unwrap(), good);
+    assert_eq!(notes_at(&good).unwrap().0, good);
     for (name, text) in [
         ("empty.txt", ""),
         ("blank.txt", "  \nThe rest, with no title.\n"),
     ] {
         let notes = folder.path().join(name);
         fake::write(&notes, text);
-        let said = refusal(notes_at(&notes).map(|path| path.display().to_string()));
+        let said = refusal(notes_at(&notes).map(|(path, _)| path.display().to_string()));
         assert!(
             said.contains("have no title: their first line is the release's"),
             "{said}"

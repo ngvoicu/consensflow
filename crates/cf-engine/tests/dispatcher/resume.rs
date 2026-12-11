@@ -3302,7 +3302,7 @@ fn a_task_held_for_a_job_at_the_close_is_done_after_the_resume_with_its_answer_a
     let project = tiers.project.id;
     context.adapter.answer_leaving(
         "zeus",
-        "The build runs; I will report when it ends",
+        "Build passed. The preview server is idle.",
         cf_harness::records::Pending {
             agents: 0,
             jobs: 1,
@@ -3323,7 +3323,7 @@ fn a_task_held_for_a_job_at_the_close_is_done_after_the_resume_with_its_answer_a
     assert_eq!(tiers.task(1).task.state, "done");
     assert_eq!(
         results(&tiers, 1),
-        ["The build runs; I will report when it ends\n\n(ConsensFlow: no word came that the 1 background job an earlier window of @zeus-amber-pine's conversation started had ended; that window was closed, which ends what the host could tell was the window's, and may not have ended a job its shell detached.)"]
+        ["Build passed. The preview server is idle.\n\n(ConsensFlow: no word came that the 1 background job an earlier window of @zeus-amber-pine's conversation started had ended; that window was closed, which ends what the host could tell was the window's, and may not have ended a job its shell detached.)"]
     );
 }
 
@@ -5301,4 +5301,83 @@ fn t1869_gated_answer_approved_after_resume_keeps_wait_through_second_close() {
     );
     assert!(results(&tiers, 2).is_empty());
     assert_eq!(tiers.task(1).task.state, "working");
+}
+
+#[test]
+fn final_308_retired_job_wait_goes_on_once_after_close() {
+    for last in [
+        "Waiting for the queue.",
+        "Waiting on the suites and Windows.",
+        "The build runs; I will report when it ends",
+    ] {
+        let context = Context::new();
+        context.adapter.resumes_records.set(true);
+        let tiers = at_work(&context);
+        context.adapter.answer_leaving_a_job("zeus", last);
+        context.pass().unwrap();
+        assert_eq!(tiers.task(1).task.state, "working");
+        closed_and_resumed(&context, tiers.project.id);
+        context.adapter.with("zeus", |agent| {
+            agent.pending.retired = 1;
+            agent.settled = true;
+        });
+        for _ in 0..4 {
+            context.pass().unwrap();
+        }
+        assert_eq!(tiers.task(1).task.state, "working", "{last}");
+        assert!(results(&tiers, 1).is_empty());
+        assert_eq!(
+            tiers
+                .task(1)
+                .messages
+                .iter()
+                .filter(|m| m.body.contains("your last turn ended to wait"))
+                .count(),
+            1
+        );
+        context.adapter.answer("zeus", "Build verified.");
+        for _ in 0..3 {
+            context.pass().unwrap();
+        }
+        assert_eq!(tiers.task(1).task.state, "done");
+        assert!(results(&tiers, 1)[0].contains("Build verified."));
+    }
+}
+
+#[test]
+fn final_308_answer_after_a_delivered_continuation_releases_the_closed_question() {
+    let context = Context::new();
+    context.adapter.resumes_records.set(true);
+    let tiers = at_work(&context);
+    let project = tiers.project.id;
+    let q = context.ask(project, "zeus-amber-pine", "chief", 1, "Which parser?");
+    context.adapter.answer("zeus", "I asked the chief.");
+    for _ in 0..3 {
+        context.pass().unwrap();
+    }
+    context.adapter.cannot_tell_a_cut("zeus");
+    closed_and_resumed(&context, project);
+    for _ in 0..4 {
+        context.pass().unwrap();
+    }
+    assert!(tiers
+        .task(1)
+        .messages
+        .iter()
+        .any(|m| m.body.contains("Go on where you stopped.") && m.state == "delivered"));
+    assert!(results(&tiers, 1).is_empty());
+    context.adapter.answer("zeus", "The parser is done.");
+    for _ in 0..4 {
+        context.pass().unwrap();
+    }
+    assert_eq!(tiers.task(1).task.state, "done");
+    assert!(results(&tiers, 1)[0].contains("The parser is done."));
+    context.advance(3 * 60 * 60_000);
+    assert!(!context
+        .ledger
+        .borrow()
+        .waiting_questions(project)
+        .unwrap()
+        .iter()
+        .any(|wait| wait.id == q.id));
 }

@@ -255,9 +255,9 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release.rs"
 find = '''
-"-a", tag, "-F", &notes, commit'''
+"-a", "--cleanup=verbatim", tag, "-F", path, commit'''
 replace = '''
-"-a", tag, "-m", &notes, commit'''
+"-a", "--cleanup=verbatim", tag, "-m", path, commit'''
 
 [[plant]]
 name = "release: the tag goes to upstream alone"
@@ -526,11 +526,11 @@ runs = ["release-commands"]
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    let notes = notes_at(&options.notes)?;
+    let (notes, approved) = notes_at(&options.notes)?;
 
     let alpha_tag'''
 replace = '''
-    let notes = notes_at(&options.notes)?;
+    let (notes, approved) = notes_at(&options.notes)?;
     release.main_as_upstream_has_it()?;
 
     let alpha_tag'''
@@ -644,10 +644,10 @@ replace = '''
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
+    release.tag_and_push(&tag, &notes, approved, &promoted)?;'''
 replace = '''
     let before = release.newest_run("release.yml", Some(&promoted), Some("push"))?;
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
+    release.tag_and_push(&tag, &notes, approved, &promoted)?;'''
 
 [[plant]]
 name = "release: a promotion asks gh before its pushes in the dry run alone"
@@ -666,10 +666,10 @@ replace = '''
 [[plant.edit]]
 file = "tools/xtask/src/release/promote.rs"
 find = '''
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
+    release.tag_and_push(&tag, &notes, approved, &promoted)?;'''
 replace = '''
     let before = release.newest_run("release.yml", Some(&promoted), Some("push"))?;
-    release.tag_and_push(&tag, &notes, &promoted)?;'''
+    release.tag_and_push(&tag, &notes, approved, &promoted)?;'''
 
 [[plant]]
 name = "release: a promotion left is finished by hand by its branch's name"
@@ -768,9 +768,9 @@ replace = ""
 
 [[plant.edit]]
 file = "tools/xtask/src/release/alpha.rs"
-find = "    release.tag_and_push(&tag, &notes, &commit)?;"
+find = "    release.tag_and_push(&tag, &notes, approved, &commit)?;"
 replace = '''
-    release.tag_and_push(&tag, &notes, &commit)?;
+    release.tag_and_push(&tag, &notes, approved, &commit)?;
     release.trial(&commit, &notes)?;'''
 
 [[plant]]

@@ -1261,3 +1261,14 @@ fn a_recap_typed_after_a_compaction_is_at_rest_at_its_output() {
         }
     }
 }
+
+#[test]
+fn final_308_local_commands_settle_only_at_their_own_output() {
+    for name in ["config", "cost", "status", "doctor"] {
+        let mut records = at_rest();
+        records.push(caveat("c2", "d1"));
+        records.push(typed_command("u2", "c2", name, ""));
+        records.push(printed_by_the_system("o2", "u2", "local output"));
+        assert_eq!(settlement_of(&records), Settlement::Settled, "{name}");
+    }
+}

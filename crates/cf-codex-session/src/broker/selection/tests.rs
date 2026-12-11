@@ -999,3 +999,27 @@ fn every_start_resume_and_fork_is_given_the_windows_mark_in_its_config() {
         assert!(given == Some("mark"), "{method} sets no {NAME}");
     }
 }
+
+#[test]
+fn final_308_inspecting_a_child_keeps_the_main_session() {
+    for evidence in [
+        json!({"parentThreadId": A}),
+        json!({"parentThreadId": null, "source": {"subAgent": "review"}}),
+        json!({"threadSource": "subagent"}),
+    ] {
+        let mut window = Window::new();
+        window.starts(1, json!({"id": A, "turns": [], "status": {"type": "idle"}}));
+        window.says(resume(2, B));
+        let mut answer = idle(2, B);
+        answer["result"]["thread"]
+            .as_object_mut()
+            .unwrap()
+            .extend(evidence.as_object().unwrap().clone());
+        window.answers(answer);
+        assert_eq!(window.shown(), Some(A));
+        assert!(window.selection.is_empty());
+        window.says(resume(3, B));
+        window.answers(json!({"id":3,"result":{"thread":{"id": B, "parentThreadId":null,"source":"cli","threadSource":"user"}}}));
+        assert_eq!(window.shown(), Some(B));
+    }
+}
