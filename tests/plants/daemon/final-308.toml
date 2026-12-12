@@ -1,5 +1,6 @@
 # A broken final answer, a lost decision or a switch to another conversation can all look successful.
 [run]
+final-history = ["cargo", "test", "--offline", "-p", "cf-ledger", "--lib", "final_308_history_reuses"]
 final-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "final_308"]
 final-ledger = ["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "final_308"]
 final-codex = ["cargo", "test", "--offline", "-p", "cf-codex-session", "--lib", "final_308"]
@@ -76,3 +77,23 @@ runs = ["final-codex"]
 file = "crates/cf-codex-session/src/broker/selection.rs"
 find = '''failed || (!restored && (child || inspected)),'''
 replace = '''failed || restored || child || inspected,'''
+
+[[plant]]
+name = "final 308: history recompiles the conversation lookup for each conversation"
+meant = "final_308_history_reuses_both_index_queries_across_conversations"
+runs = ["final-history"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/history/queries.rs"
+find = "WHERE participant_id = CAST(?1 AS INTEGER)"
+replace = "WHERE participant_id = ?1"
+
+[[plant]]
+name = "final 308: history recompiles the row lookup for each conversation"
+meant = "final_308_history_reuses_both_index_queries_across_conversations"
+runs = ["final-history"]
+
+[[plant.edit]]
+file = "crates/cf-ledger/src/conversations/history/queries.rs"
+find = "WHERE conversation_id = CAST(?1 AS INTEGER)"
+replace = "WHERE conversation_id = ?1"

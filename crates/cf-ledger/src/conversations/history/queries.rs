@@ -1,6 +1,11 @@
 //! Every query of the history, as the reads of it run them: each goes by a key
 //! or an index and reads no row it need not (the test below holds each to its
 //! plan).
+//!
+//! A page may visit thousands of conversations. On SQLite 3.54, binding
+//! new bounds can recompile both indexed queries at every conversation.
+//! Cast the parameters (already i64), leaving the indexed columns alone,
+//! so the cached plans survive a change of id or row bound.
 
 /// The items of conversation `?1` from row `?2` the way a read goes
 /// (`newest_first`, the row itself too where `with_it`), as their heads say
@@ -15,7 +20,7 @@ pub(super) fn rows_from(tools: bool, newest_first: bool, with_it: bool) -> Strin
            + ifnull(octet_length(name), 0) + ifnull(octet_length(header), 0)
            + ifnull(octet_length(status), 0) AS field_bytes
        FROM transcript_head INDEXED BY {}
-       WHERE conversation_id = ?1{} AND item {}{} ?2 ORDER BY item {}",
+       WHERE conversation_id = CAST(?1 AS INTEGER){} AND item {}{} CAST(?2 AS INTEGER) ORDER BY item {}",
         if tools {
             "transcript_head_conversation_index"
         } else {
@@ -33,7 +38,7 @@ pub(super) fn rows_from(tools: bool, newest_first: bool, with_it: bool) -> Strin
 pub(super) fn conversation_from(newest_first: bool) -> String {
     format!(
         "SELECT id FROM conversation INDEXED BY conversation_participant_index
-       WHERE participant_id = ?1 AND id {} ?2 ORDER BY id {} LIMIT 1",
+       WHERE participant_id = CAST(?1 AS INTEGER) AND id {} CAST(?2 AS INTEGER) ORDER BY id {} LIMIT 1",
         if newest_first { "<" } else { ">" },
         if newest_first { "DESC" } else { "ASC" },
     )
@@ -136,6 +141,32 @@ mod tests {
     /// from its head, never its row (which holds its role past its id). Each
     /// other reads a row only up to a field that is short, and charged where it
     /// can be more than a few bytes.
+    #[test]
+    fn final_308_history_reuses_both_index_queries_across_conversations() {
+        use rusqlite::StatementStatus::RePrepare;
+
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::schema::migrate(&db, &crate::schema::MIGRATIONS).unwrap();
+        let check = |sql: String| {
+            // A page can cross thousands of conversations. Exercise the same
+            // statement cache and integer bounds as the history reader.
+            for id in [42_i64, 41, 1, 0] {
+                let mut stmt = db.prepare_cached(&sql).unwrap();
+                stmt.reset_status(RePrepare);
+                assert!(!stmt.exists([id, id + 1]).unwrap());
+                assert_eq!(stmt.get_status(RePrepare), 0, "{sql} at {id}");
+            }
+        };
+        for newest in [false, true] {
+            check(conversation_from(newest));
+            for tools in [false, true] {
+                for inclusive in [false, true] {
+                    check(rows_from(tools, newest, inclusive));
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_query_of_the_history_goes_by_a_key_or_an_index_and_reads_no_row_it_need_not() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
