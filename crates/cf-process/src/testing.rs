@@ -192,7 +192,7 @@ impl Drop for Ran {
 
 /// How many programs [`helper_keeps_starting_programs`] starts at most, and how long it
 /// goes on starting them: a test that does not end it leaves this many, and no more
-/// (zeewin, T-322: a loop with no bound reached 15,800 pings).
+/// (T-322: a loop with no bound reached 15,800 pings).
 pub(crate) const KEEPS_STARTING: usize = 200;
 const KEEPS_STARTING_FOR: Duration = Duration::from_secs(10);
 

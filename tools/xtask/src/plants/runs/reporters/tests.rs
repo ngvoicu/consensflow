@@ -565,7 +565,7 @@ fn each_report_is_read_from_where_its_runner_wrote_it_and_one_that_is_not_there_
     assert_eq!(failed_of(Reporter::Node), ["node true"]);
     assert_eq!(failed_of(Reporter::Playwright), ["page true"]);
     // A report that is empty, cut short or not one says why, with its path, as the
-    // system writes it (with `\` on Windows: zeewin, 2026-10-17).
+    // system writes it (with `\` on Windows, 2026-10-17).
     for (file, text, reporter) in [
         (&["plants", "junit.xml"][..], "", Reporter::Nextest),
         (
@@ -867,7 +867,7 @@ fn the_folder_of_nextest_s_store_is_written_with_forward_slashes() {
 }
 
 /// The memory limit a machine is given for its tests (`RUST_TEST_THREADS`, libtest's) reaches
-/// nextest, which does not read it: a plant table on zeewin ran 12 processes wide, as before the
+/// nextest, which does not read it: a plant table on Windows ran 12 processes wide, as before the
 /// limit (T-777, P2-3). The command's own `--test-threads` is what the person asked for, and wins.
 #[test]
 fn the_threads_libtest_is_told_by_the_environment_are_the_threads_nextest_is_given_unless_the_command_names_its_own(

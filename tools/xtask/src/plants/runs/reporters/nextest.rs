@@ -307,7 +307,7 @@ pub(super) fn take_out_threads(words: &mut Vec<OsString>, before: usize) {
 /// `words` (nextest's, as [`nextest_words`] makes them) with the threads libtest is told by
 /// the environment (`RUST_TEST_THREADS`) given to nextest as its own option, if the command
 /// names none: nextest does not read that variable, and a machine's limit on the tests it runs
-/// at once (zeewin's, 4: the run script sets it) did not reach the plants' runs, whose baseline
+/// at once (4 on a Windows machine: the run script sets it) did not reach the plants' runs, whose baseline
 /// suites ran as wide as the machine (T-777, P2-3). It goes before the `--`, where nextest takes
 /// it; a variable that is no number of threads, or 0, is none.
 ///

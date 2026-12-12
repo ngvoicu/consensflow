@@ -2235,7 +2235,7 @@ replace = "            if mark.exists() || Instant::now() >= until {\n"
 
 # A shim that names a native program alone (a package that ships a program where it shipped a
 # script) starts that program; one that names a program that is not there, or is not one, is
-# cmd.exe's (T-353, found by a live finish on zeewin: no window opened).
+# cmd.exe's (T-353, found by a live finish on Windows: no window opened).
 
 [[plant]]
 name = "tooling (cf-process): a shim that names a native program alone is not read"
@@ -2381,7 +2381,7 @@ replace = '''
                         continue;
 '''
 
-# Round 6 (both reviewers' look at round 5, and what zeewin found, 2026-10-17). nextest names
+# Round 6 (both reviewers' look at round 5, and what the Windows machine found, 2026-10-17). nextest names
 # every test a run registered, the skipped ones too: an ignored Rust test of the meant name is
 # a test of it.
 
@@ -3207,7 +3207,7 @@ replace = "    let mut limits = JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | wi
 # T-404: the programs the Codex window's supervisor starts are started through `start_owned`, which on
 # Windows puts each in a job of its own (the TUI keeps the console of its window, and a program that
 # asks to break away may). Ending one ends the job, everything it started with it; ending by its id
-# alone (`taskkill /T`) leaves what it started as it is ended (zeewin, T-322) and what lost its parent.
+# alone (`taskkill /T`) leaves what it started as it is ended (T-322) and what lost its parent.
 # The rig plants for these are in `tests/plants/cli/rig.toml`.
 
 [[plant]]

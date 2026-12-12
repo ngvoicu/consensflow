@@ -218,7 +218,7 @@ fn the_files_unpacked_are_held_to_the_tree_that_was_sent_and_a_run_whose_files_d
 
 #[test]
 fn the_copy_is_made_a_checkout_whose_one_commit_is_what_went_over_and_nothing_else() {
-    // Every plant on zeewin was UNSTABLE: the copy held no checkout, and the plants'
+    // Every plant on Windows was UNSTABLE: the copy held no checkout, and the plants'
     // runner could not tell what a run changed in it (2026-10-17).
     let text = sweep_script();
     let steps = line_with(&text, "foreach ($words in @(");

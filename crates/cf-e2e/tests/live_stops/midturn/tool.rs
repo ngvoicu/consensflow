@@ -822,10 +822,10 @@ mod tests {
         assert_eq!(seen_in_tree(mac), Some("sleep 119"));
         assert!(sleep.runs_in("sleep 119"));
         assert!(sleep.runs_in("/bin/sh -c \"$0\" \"$@\" sleep 119"));
-        // On zeewin PowerShell started the ping by its path, which the tree shows.
+        // On Windows, PowerShell started the ping by its path, which the tree shows.
         let ping = Command::quiet(119, true);
-        let zeewin = r#"T-1: the member is running its command: its process is in the host's tree (5864 "C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1); its activity: working"#;
-        let line = seen_in_tree(zeewin).unwrap();
+        let windows = r#"T-1: the member is running its command: its process is in the host's tree (5864 "C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1); its activity: working"#;
+        let line = seen_in_tree(windows).unwrap();
         assert_eq!(line, r#""C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1"#);
         assert!(ping.runs_in(line));
         // Another command, or another program with its words, is not it.

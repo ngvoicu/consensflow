@@ -54,7 +54,7 @@ use crate::process::own_var;
 use crate::{Error, Result};
 
 /// The variable the Windows runner gives the command it runs on a test machine, with the name of
-/// the machine (`zeewin`): the one signal that a run is on an account that is there to test on.
+/// the machine: the one signal that a run is on an account that is there to test on.
 /// zeewin2 is given none: its account is its owner's own (T-2007 round 3). The runner
 /// spells it in `tools/xtask/src/windows/script.rs`.
 pub const TEST_MACHINE: &str = "CONSENSFLOW_TEST_MACHINE";

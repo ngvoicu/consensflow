@@ -265,7 +265,7 @@ fn a_thread_never_named_is_an_error_after_a_minute_or_the_time_the_launch_has_if
 /// A window opened on a thread its launch named is up once its broker names a
 /// thread, and its launch fails if the broker never does, as a new window's does:
 /// a Codex chief opened again after the app's restart, whose broker never named its
-/// thread, read "starting" for good (zeewin, 2026-10-19).
+/// thread, read "starting" for good (2026-10-19).
 #[test]
 fn a_window_opened_on_a_thread_is_up_once_its_broker_names_it_and_its_launch_fails_if_it_never_does(
 ) {

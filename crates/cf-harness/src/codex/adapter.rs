@@ -493,7 +493,7 @@ impl Window for CodexWindow {
     /// within the time its launch gives it ([`discover_for`]). A resumed window
     /// waits for it too: one whose broker never names it reads as starting, and
     /// has nothing delivered, for good (a Codex chief opened again after the app's
-    /// restart on zeewin, 2026-10-19, read "starting" for 78 minutes).
+    /// restart on Windows, 2026-10-19, read "starting" for 78 minutes).
     fn started(&self) -> Work<'_, Result<Option<String>, String>> {
         Box::pin(async move {
             if self.named.get() {

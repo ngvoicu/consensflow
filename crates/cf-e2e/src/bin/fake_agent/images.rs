@@ -60,7 +60,7 @@ fn pieces(paste: &str) -> Vec<&str> {
 /// `path` with a backslash and the character after it as that character alone, and
 /// two backslashes as one: how Claude reads a path a terminal escaped. Not on Windows,
 /// whose paths have backslashes between their folders: Claude Code 2.1.308 makes an
-/// attachment of `C:\Users\…\desk.png` there, as on the Mac (the zeewin run of
+/// attachment of `C:\Users\…\desk.png` there, as on the Mac (the Windows run of
 /// 2026-10-22, T-265; what its binary does with a backslash is not what that shows).
 fn unescaped(path: &str) -> String {
     if cfg!(windows) {

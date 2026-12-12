@@ -1,5 +1,5 @@
 //! The cargo a test starts (`nested_cargo`): without the variables cargo gave the test, as a shell
-//! starts it, and the real cargo case that shows why (`Doc-tests cf` on zeewin, T-365).
+//! starts it, and the real cargo case that shows why (`Doc-tests cf` on Windows, T-365).
 
 // The cases are tests: a failure in one of their helpers is the test's.
 #![allow(clippy::disallowed_methods, clippy::unwrap_used)]

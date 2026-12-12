@@ -8,7 +8,7 @@
 //!
 //! On Windows the program runs in a job of its own, made before it runs (`job`'s module has why,
 //! and what a breakaway is; this job refuses one, as the window's job does), and ending it ends
-//! the job: whatever the program starts as it is ended too. The id of a program alone, ended with `taskkill /T`, does not (zeewin, T-322:
+//! the job: whatever the program starts as it is ended too. The id of a program alone, ended with `taskkill /T`, does not (T-322:
 //! 21 to 50 of a loop's programs outlived every one of 26 ends, and a program whose parent had
 //! gone was never read at all). A program that ended of itself has finished its work: its job
 //! is released and what it left running is left, as everywhere in this crate. Elsewhere there is

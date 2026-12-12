@@ -1102,7 +1102,7 @@ mod tests {
         }
 
         /// The shim npm 11 writes for a package that ships a native program where it shipped a
-        /// script (read on zeewin, 2026-10-23, T-353): the shim names that program, and
+        /// script (read 2026-10-23, T-353): the shim names that program, and
         /// nothing else, and passes the arguments on.
         const PROGRAM_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n\"%dp0%\\node_modules\\native-tool\\bin\\native-tool.exe\"   %*\r\n";
 
@@ -1125,7 +1125,7 @@ mod tests {
         #[test]
         fn an_npm_shim_that_names_a_native_program_alone_runs_that_program() {
             // A package that ships a native program, on Windows: no window opened, for the shim
-            // was taken for a script only cmd.exe could run (T-353, found by a live finish on zeewin).
+            // was taken for a script only cmd.exe could run (T-353, found by a live finish on Windows).
             let root = tempfile::tempdir().unwrap();
             let (shim, exe) = with_program(root.path(), true);
             assert_eq!(

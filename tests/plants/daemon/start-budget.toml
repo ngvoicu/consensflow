@@ -2,7 +2,7 @@
 # time its ending is given (main's Windows CI, run 39055885804): the daemon's stop test waited
 # for PowerShell to write its pids within the 20 s meant for the tree to be gone, and failed on
 # the start, "the program never wrote its pids", the crate's lib taking 122 s on the runner
-# against 15 s on zeewin. The same was in cf-process: its tests' helpers had one 20 s wait for a
+# against 15 s on a Windows machine. The same was in cf-process: its tests' helpers had one 20 s wait for a
 # start and for a process to be gone, and the forced capture's 25 s for its ending counted the
 # start too.
 #
@@ -21,7 +21,7 @@
 # without `/T`).
 #
 # The delays are planted in both the shell (Unix) and PowerShell (Windows): the plants were
-# caught on a Mac (2026-10-17), and on Windows are run by `cargo xtask windows --host zeewin --
+# caught on a Mac (2026-10-17), and on Windows are run by `cargo xtask windows --machine zeewin2 --
 # cargo xtask plants daemon "start budget"`.
 #
 # Every name holds `start budget`, so `npm run plants:daemon -- "start budget"` runs them all.

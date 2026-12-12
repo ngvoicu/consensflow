@@ -4,7 +4,7 @@
 # ended by this script before that), ends one with `taskkill /F`, one with `taskkill /T /F`
 # and one with `Stop-Process -Force`, and says each one's exit code.
 #
-#   cargo xtask windows --host zeewin -- powershell -NoProfile -ExecutionPolicy Bypass `
+#   cargo xtask windows --machine zeewin2 -- powershell -NoProfile -ExecutionPolicy Bypass `
 #     -File tools\xtask\windows-exits.ps1
 $ErrorActionPreference = 'Continue'
 $ping = (Get-Command ping.exe).Source

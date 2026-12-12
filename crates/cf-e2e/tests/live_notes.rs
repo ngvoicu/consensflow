@@ -52,7 +52,7 @@
 //! cargo xtask live notes claude devin         each, one after the other
 //! cargo xtask live notes devin --keep         leaves the run's home and project where they are
 //! cargo xtask live notes -- --list            lists this test
-//! cargo xtask windows --host zeewin -- cargo xtask live notes devin
+//! cargo xtask windows -- cargo xtask live notes devin
 //! ```
 //!
 //! Harnesses: the three the app pastes into, claude, devin and muse (Codex and Pi

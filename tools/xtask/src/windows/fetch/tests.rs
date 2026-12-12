@@ -35,8 +35,8 @@ exit "${CF_LIST_STATUS:-0}""#;
 /// (`CF_REMOTE`) what it is asked for, but for the names `CF_FAIL` lists.
 const SCP: &str = r#"printf 'scp\t%s\t%s\n' "$2" "$3" >> "$CF_LOG"
 case "$2" in
-  zeewin:*)
-    rel=${2#zeewin:consensflow-build/app/src-tauri/target/live-matrix/}
+  winhost:*)
+    rel=${2#winhost:consensflow-build/app/src-tauri/target/live-matrix/}
     if grep -qx "$rel" "$CF_FAIL" 2>/dev/null; then echo "scp: no such file" >&2; exit 4; fi
     cp "$CF_REMOTE/$rel" "$3" ;;
   zeewin2:*)
@@ -209,7 +209,7 @@ impl Rig {
 
     fn options(&self) -> Options {
         Options {
-            machine: Some(Machine::at("zeewin")),
+            machine: Some(Machine::at("winhost")),
             build: false,
             dir: DEFAULT_DIR.into(),
             inside: ".".into(),
@@ -221,7 +221,7 @@ impl Rig {
 
     /// The reports brought back, and what was said of it.
     fn bring(&self) -> (Result<(), Error>, String) {
-        self.bring_from(&Machine::at("zeewin"))
+        self.bring_from(&Machine::at("winhost"))
     }
 
     /// The reports brought back from `machine`, and what was said of it.
@@ -244,7 +244,7 @@ impl Rig {
 /// Of the files a name is, the ones named in `log`'s scp lines.
 fn copied(log: &[String]) -> Vec<&str> {
     log.iter()
-        .filter(|line| line.starts_with("scp\tzeewin:"))
+        .filter(|line| line.starts_with("scp\twinhost:"))
         .map(|line| line.split('\t').nth(1).unwrap())
         .collect()
 }
@@ -290,8 +290,8 @@ fn the_reports_this_checkout_lacks_are_brought_back_and_the_ones_it_has_are_kept
     assert_eq!(
         copied(&log),
         [
-            "zeewin:consensflow-build/app/src-tauri/target/live-matrix/long/2026-10-20T12-00-00-000Z-long-ledger.db",
-            "zeewin:consensflow-build/app/src-tauri/target/live-matrix/2026-10-20T13-00-00-000Z-six+decisions-1.json",
+            "winhost:consensflow-build/app/src-tauri/target/live-matrix/long/2026-10-20T12-00-00-000Z-long-ledger.db",
+            "winhost:consensflow-build/app/src-tauri/target/live-matrix/2026-10-20T13-00-00-000Z-six+decisions-1.json",
         ]
     );
     // No copy under a name of its own is left.
@@ -318,7 +318,7 @@ fn walk(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn zeewin2s_reports_are_listed_and_copied_from_its_profile_as_zeewins_are() {
+fn zeewin2s_reports_are_listed_and_copied_from_its_profile_as_a_hosts_are() {
     let rig = Rig::new();
     rig.remote("2026-10-25T13-00-00-000Z-round-trip-1.json", "{}");
     rig.lists(&[("2026-10-25T13-00-00-000Z-round-trip-1.json", 2)]);
@@ -514,7 +514,7 @@ fn a_run_that_ended_there_with_a_status_brings_its_reports_back_and_answers_the_
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ended = run_keeping(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut out,
@@ -540,14 +540,14 @@ fn a_run_that_ended_there_with_a_status_brings_its_reports_back_and_answers_the_
     assert!(
         // The tarball goes under the run's own name.
         log[0].starts_with("scp\t")
-            && log[0].contains("\tzeewin:consensflow-wrun-")
+            && log[0].contains("\twinhost:consensflow-wrun-")
             && log[0].ends_with("/tree.tgz"),
         "{log:?}"
     );
     assert_eq!(&log[1..3], ["ssh\t1", "ssh\t2"]);
     assert!(
         log[3].starts_with(
-            "scp\tzeewin:consensflow-build/app/src-tauri/target/live-matrix/long/run.md\t"
+            "scp\twinhost:consensflow-build/app/src-tauri/target/live-matrix/long/run.md\t"
         ),
         "{log:?}"
     );
@@ -578,7 +578,7 @@ fn a_run_the_machine_did_not_take_brings_no_report_back_and_asks_for_none() {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let ended = run_keeping(
             &rig.context,
-            &Machine::at("zeewin"),
+            &Machine::at("winhost"),
             &rig.options(),
             &mut Console {
                 out: &mut out,
@@ -593,7 +593,7 @@ fn a_run_the_machine_did_not_take_brings_no_report_back_and_asks_for_none() {
         let log = rig.log();
         assert_eq!(log.len(), 2, "{said}: {log:?}");
         assert!(log[0].starts_with("scp\t"), "{said}: {log:?}");
-        assert_eq!(log[1], "ssh\tzeewin", "{said}: {log:?}");
+        assert_eq!(log[1], "ssh\twinhost", "{said}: {log:?}");
     }
 }
 
@@ -607,7 +607,7 @@ fn a_command_that_ended_with_75_after_the_machine_took_it_brings_its_reports_bac
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ended = run_keeping(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut out,
@@ -627,7 +627,7 @@ fn a_run_that_could_not_be_sent_brings_nothing_back_and_asks_nothing() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ended = run_keeping(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut out,
@@ -726,11 +726,11 @@ fn the_listing_and_every_copy_of_the_reports_end_when_the_peer_goes_silent() {
     let calls = calls(&rig);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(
-        calls[0].starts_with(&format!("ssh {RUN_BOUNDS} zeewin ")),
+        calls[0].starts_with(&format!("ssh {RUN_BOUNDS} winhost ")),
         "{calls:?}"
     );
     assert!(
-        calls[1].starts_with(&format!("scp -q {RUN_BOUNDS} zeewin:")),
+        calls[1].starts_with(&format!("scp -q {RUN_BOUNDS} winhost:")),
         "{calls:?}"
     );
 }
@@ -746,7 +746,7 @@ fn a_listing_whose_connection_went_silent_says_so_and_not_that_ssh_failed() {
     ended.unwrap();
     assert_eq!(
         said,
-        "windows: the reports on the machine could not be listed, and none was brought back: the connection to zeewin went silent for 135 s\n"
+        "windows: the reports on the machine could not be listed, and none was brought back: the connection to winhost went silent for 135 s\n"
     );
 }
 
@@ -759,16 +759,16 @@ fn a_copy_whose_connection_went_silent_is_said_and_the_others_are_not_tried() {
     rig.lists(&[("a.md", 1), ("b.md", 1), ("c.md", 1)]);
     rig.program(
         "scp",
-        r#"printf 'scp\t%s\t%s\n' "$2" "$3" >> "$CF_LOG"; echo "Timeout, server zeewin not responding." >&2; exit 255"#,
+        r#"printf 'scp\t%s\t%s\n' "$2" "$3" >> "$CF_LOG"; echo "Timeout, server winhost not responding." >&2; exit 255"#,
     );
     let (ended, said) = rig.bring();
     ended.unwrap();
     assert_eq!(
         copied(&rig.log()),
-        ["zeewin:consensflow-build/app/src-tauri/target/live-matrix/a.md"]
+        ["winhost:consensflow-build/app/src-tauri/target/live-matrix/a.md"]
     );
     assert_eq!(
         said,
-        "windows: the report a.md could not be brought back: the connection to zeewin went silent for 135 s, and the others are not tried\n"
+        "windows: the report a.md could not be brought back: the connection to winhost went silent for 135 s, and the others are not tried\n"
     );
 }

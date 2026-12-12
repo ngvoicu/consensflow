@@ -809,7 +809,7 @@ fn ends_every_program_codexs_server_started(backend: &str, enough: usize) -> Out
 }
 
 /// The window's TUI ends while the server is starting programs: what the server starts as it is
-/// ended is not in what `taskkill /T` read of its tree, and lives on with a dead parent (zeewin, T-322:
+/// ended is not in what `taskkill /T` read of its tree, and lives on with a dead parent (T-322:
 /// 21 to 50 programs of a loop outlived each of 26 ends).
 #[test]
 #[cfg_attr(

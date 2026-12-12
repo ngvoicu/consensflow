@@ -18,7 +18,7 @@
 //! The case is that shape on the rig, with the chief's own `cf` in its window: T-1,
 //! T-2 and T-3 are done, each by a session of its own; T-4 follows T-1 and needs T-2
 //! and T-3; T-5 follows T-1, before T-4. Its waits leave room for Windows, where it
-//! took 68 s on zeewin (13 s on the Mac).
+//! took 68 s (13 s on the Mac).
 
 use cf_e2e::rig::{Project, Rig, OPEN};
 use cf_e2e::Error;

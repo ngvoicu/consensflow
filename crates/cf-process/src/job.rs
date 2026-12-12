@@ -7,7 +7,7 @@
 //!
 //! Ending the job ends every process in it at once, those a program starts as it is ended
 //! among them. `taskkill /T` does not: it reads the tree and ends what it read, and what the
-//! program starts while it walks lives on with a dead parent (zeewin, T-322: 21 to 50 of a
+//! program starts while it walks lives on with a dead parent (T-322: 21 to 50 of a
 //! loop's programs outlived every one of 26 stops, and about 1 in 20 of a lone child started
 //! near the stop). A job also ends when its handle closes, so no program of a daemon that
 //! died is left, nor anything it started.
@@ -470,7 +470,7 @@ const LISTED_WITHIN: usize = 16;
 /// The ids of every process of a job, as `ask` says them given room for some (256 at
 /// first): asked again with room for all it says it has, and more, until every one of
 /// them fits (as Windows asks: both reviewers' look at round 7, the list held 256 ids
-/// at most). Windows says there is not room rather than list some (zeewin 2026-10-21, a
+/// at most). Windows says there is not room rather than list some (2026-10-21, a
 /// job of 300 asked with room for 256), which round 7 took for a job of none. Why not,
 /// where an ask fails, or the list outgrows each room it is given.
 #[cfg(any(windows, test))]
@@ -575,7 +575,7 @@ impl Job {
     ///
     /// They are held before the job is ended: TerminateJobObject begins their end, and
     /// from then on the job counts and lists none of them while they are still ending
-    /// (zeewin 2026-10-17: the call took 20 ms; the job then counted none and listed
+    /// (2026-10-17: the call took 20 ms; the job then counted none and listed
     /// none, while 7 of 8 processes of 500 threads each had not ended, which all had
     /// 48 ms after it began); nor does a process's exit code say it has ended, which is
     /// set as its end begins. Each is held only where the job holds it once it is
@@ -827,7 +827,7 @@ mod tests {
         assert_eq!(listed.len(), 300);
         assert_eq!(listed, started);
         // Each is ended with the job: 300 ended at once take longer than a job's end waits
-        // for them on zeewin (4 were left at 2 s, 2026-10-21), so they are waited for here,
+        // for them on Windows (4 were left at 2 s, 2026-10-21), so they are waited for here,
         // a while longer, each by a handle opened before the end.
         let held = Held::open(job.handle.unwrap(), listed);
         let _ = job.end();
@@ -915,7 +915,7 @@ mod tests {
     fn every_process_of_a_job_that_was_ended_has_ended_once_its_end_has_returned() {
         // Round 7, decision 7: TerminateJobObject begins the end of a job's processes and
         // returns, and the job then counts and lists none of them, their exit codes set,
-        // while they are still ending (zeewin 2026-10-17: 7 of 8 had not ended, 28 ms
+        // while they are still ending (2026-10-17: 7 of 8 had not ended, 28 ms
         // more). A program held whole starts 8 that hold 500 threads each, and waits; the
         // test holds each by a handle of its own, opened before the end, which says when
         // it has ended.

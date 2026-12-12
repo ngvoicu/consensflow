@@ -4,7 +4,7 @@
 //! named, and needs each one installed and logged in, so it is ignored unless asked for and is
 //! no part of `check` or of CI.
 //!
-//! Seen on zeewin (2026-10-03): a prompt typed into a Codex chief as
+//! Seen on Windows (2026-10-03): a prompt typed into a Codex chief as
 //! a bracketed paste with its Enter, and every Codex chief on Windows needed a second Enter; in
 //! two runs even the later ones did not send it, and the screen ended with the prompt still in
 //! Codex's input (`[Pasted Content 7726 chars]`). The daemon never pastes into Codex (its
@@ -142,7 +142,7 @@ pub fn cases() -> Vec<(Shape, &'static str, String)> {
     cases
 }
 
-/// The length of the long paste: the one Codex kept in its box on zeewin.
+/// The length of the long paste: the one Codex kept in its box on Windows.
 const LONG: usize = 7700;
 
 /// What a paste came to: the Enters it took beyond its own (none: its own sent it), or none

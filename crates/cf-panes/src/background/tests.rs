@@ -169,7 +169,7 @@ fn a_server_the_harness_starts_late_is_no_work_of_the_turn_and_is_not_named() {
 
 /// A harness that ends the script of the agent's command by its number (Pi, on a stop) leaves the
 /// script's child, which no shell the harness started leads to any longer: it is left running, not
-/// named and not ended, until its window closes (T-142, P3-7, seen on zeewin with the `stuck` case:
+/// named and not ended, until its window closes (T-142, P3-7, seen on Windows with the `stuck` case:
 /// the sleep outlived the script by up to its 200 s). What the host saw to be the turn's work while
 /// the chain was whole is forgotten at the next look, as every look is made on the tree alone, and
 /// the daemon asks for none during a turn. Remembering it (what was seen the turn's, and runs
@@ -1112,7 +1112,7 @@ fn named_where_the_command_runs_in(shell: (&str, &str), rest: (&str, &str)) -> V
 fn a_windows_command_is_named_where_a_shell_runs_it_and_none_where_cmd_exe_does() {
     // T-1218. The harnesses' commands on Windows run in a shell of their own for each: Git
     // Bash for Claude Code, Pi and Devin (a Devin member's commands answered `/usr/bin/bash:
-    // line 1: …` on zeewin), a PowerShell for Codex and Muse (the brain's platform-facts says
+    // line 1: …`), a PowerShell for Codex and Muse (the brain's platform-facts says
     // where each was seen). The host names the shell and what it started, so a
     // close says what it ended. T-1207's stand-in Devin ran its command under `cmd.exe`, which
     // is no shell here (npm puts every server behind a `cmd /c`): neither the turn's work nor

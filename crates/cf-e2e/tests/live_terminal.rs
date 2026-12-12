@@ -261,20 +261,20 @@ mod tests {
 
     #[test]
     fn a_console_host_is_the_shipped_one_when_it_runs_from_the_folder_the_pane_host_is_in() {
-        let release = r"C:\Users\ngvoi\consensflow-build\app\src-tauri\target\release";
+        let release = r"C:\Users\tester\consensflow-build\app\src-tauri\target\release";
         let pane_host = format!(r"{release}\consensflow-bridge.exe");
         let ours = format!(r"{release}\OpenConsole.exe");
         assert!(beside(&hosts(&[&ours]), &pane_host));
         // Windows reads a name without regard to its case, and takes either separator.
         assert!(beside(
             &hosts(&[
-                r"c:\USERS\ngvoi\ConsensFlow-Build\app\src-tauri\target\release\openconsole.exe"
+                r"c:\USERS\tester\ConsensFlow-Build\app\src-tauri\target\release\openconsole.exe"
             ]),
             &pane_host
         ));
         assert!(beside(
             &hosts(&[&ours]),
-            "C:/Users/ngvoi/consensflow-build/app/src-tauri/target/release/consensflow-bridge.exe"
+            "C:/Users/tester/consensflow-build/app/src-tauri/target/release/consensflow-bridge.exe"
         ));
         // A path in its verbatim form is the same folder.
         assert!(beside(&hosts(&[&ours]), &format!(r"\\?\{pane_host}")));
@@ -344,7 +344,7 @@ mod tests {
         );
     }
 
-    /// A window opened as Windows' console host opens Devin's (zeewin, 2026-10-12): a
+    /// A window opened as Windows' console host opens Devin's (2026-10-12): a
     /// line break at once, and the prompt seconds after, on the first look at it being
     /// "drawn" the check read a screen of blanks and found no warning in it.
     #[cfg(unix)]

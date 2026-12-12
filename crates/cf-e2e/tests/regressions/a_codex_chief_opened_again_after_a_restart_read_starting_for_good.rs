@@ -1,6 +1,6 @@
 //! A Codex chief opened again after the app's restart read "starting" for good.
 //!
-//! Seen on 2026-10-19 by zeewin's 2-hour live long run, on 3.0.5's main (`9c460cf8`),
+//! Seen on 2026-10-19 by a 2-hour live long run, on 3.0.5's main (`9c460cf8`),
 //! Windows 11, a Codex 0.160.0 chief: its turn ended at 21:26:58.924Z, the run's restart
 //! quit the app a second later and started it again, and the owner resumed the project.
 //! ConsensFlow opened the chief's window again on its thread at 21:27:11Z, at rest, with

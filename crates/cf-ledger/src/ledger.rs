@@ -340,7 +340,7 @@ fn finish(db: Connection, file: &Path, options: Options) -> Result<Ledger, Ledge
 /// with their folders, and no test reads one back from a disk that lost power:
 /// they wait for nothing. On Windows a commit waited for is a flush: the daemon's
 /// test that writes 20,000 of them (`pages_through_thousands_of_conversations`)
-/// took 63 s on zeewin, and 14 s without the wait (2026-10-22).
+/// took 63 s, and 14 s without the wait (2026-10-22).
 fn synchronous(for_tests: bool) -> &'static str {
     if for_tests {
         "OFF"

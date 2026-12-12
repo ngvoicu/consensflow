@@ -96,11 +96,11 @@ impl Window {
     /// The job's members once one runs `sleep` for 30 s and the process that started it has
     /// gone, which is what the repair is for. That process, a forked copy of the script's
     /// shell, is there for some milliseconds after the `sleep` is (Cygwin ends the old
-    /// process once the new one has begun): on zeewin 13 ms (median; 20 ms at most) with no
+    /// process once the new one has begun): 13 ms (median; 20 ms at most) with no
     /// load, 64 ms (136 ms at most) beside five computing threads for each core. A look in
     /// those finds the sleep's parent a process of the job. These tests looked every 250 ms,
     /// which landed in them in 3 windows of 100 beside twice as many threads as cores, and
-    /// they failed once on zeewin (T-348's whole-workspace run); looked at every few
+    /// they failed once (T-348's whole-workspace run); looked at every few
     /// milliseconds, the look lands in them in every window, and waits.
     fn until_the_sleep_is_an_orphan(&self) -> Vec<Member> {
         self.until(|one| one.parent.is_none())
@@ -169,7 +169,7 @@ fn the_sleep_of_a_script_has_the_script_for_its_parent_once_git_bash_has_said_so
 
 /// The chain from a script's sleep up to the window's program is whole at the first look that
 /// finds the sleep, when the forked shell that started it is still there (some milliseconds,
-/// every time on zeewin: the state the two tests above wait out) and the sleep's parent is a
+/// every time on Windows: the state the two tests above wait out) and the sleep's parent is a
 /// process of the job, with no repair; and once that shell has gone, with the parent Git Bash
 /// says. Both are what the host follows to name the sleep as the turn's work (T-375).
 #[test]
@@ -278,13 +278,13 @@ struct Sighting {
 
 /// A script's `sleep` is started by a forked copy of the script's shell, which is there for a
 /// moment after the `sleep` is (Cygwin ends the old process once the new one has begun), and
-/// the tests above had a first look find the `sleep` with that process alive on zeewin once
+/// the tests above had a first look find the `sleep` with that process alive once
 /// (T-348's whole-workspace run, with Git's `usr\bin` first on the path): the parent it names
 /// was a process, the chain up from it was whole without the repair, and `ps` was not asked.
 /// This plays windows of Git Bash beside threads that compute on every core and looks at the
 /// job as Windows names it every `CF_PANES_LOAD_POLL_MS` (5; the tests above looked every 250)
 /// from the moment the window opens. It says how many windows had the sleep's starter alive
-/// at the first look that found the sleep (on zeewin, 2026-10-23: all of 100 with no load,
+/// at the first look that found the sleep (2026-10-23: all of 100 with no load,
 /// all of 1,800 beside none or two to five computing threads for each core, and 3 of 100 looking
 /// every 250 ms beside two), how long it lived after (in half of the windows; the median grew
 /// from 13 ms to 64 ms with the load), and how many times the host's own look (`members`,

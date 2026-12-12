@@ -89,7 +89,7 @@ fn not_found(name: &str) -> Error {
 /// in the order a shell looks, that runs: asked `probe`, it ends 0. A file a shell finds
 /// is not always a program: the Microsoft Store's app-execution alias of `python3`, on
 /// the `PATH` of a Windows 11 user who has not turned it off, ends 9009 with "Python was
-/// not found" whatever it is asked (zeewin, 2026-10-16), and may come before a Python
+/// not found" whatever it is asked (2026-10-16), and may come before a Python
 /// that runs; and a Python the Store installed is an alias of the same kind in the same
 /// folder, so only running it tells the two apart. The `probe` is never empty: the alias
 /// asked nothing opens the Store.
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_file_of_the_name_that_does_not_run_is_passed_over_for_a_later_one_that_does() {
-        // The Store's alias of `python3`, as zeewin has it first on its PATH: a shell finds
+        // The Store's alias of `python3`, as a Windows 11 PATH can have it first: a shell finds
         // it, and whatever it is asked it ends 9009 and says there is no Python.
         let (alias, real) = (
             crate::door::made("t-").unwrap(),

@@ -29,7 +29,7 @@
 //! (`pane.background`), and its harness's record what jobs and agents it runs
 //! ([`close_would_end`]). Whoever gave the task and the human are told once that it did
 //! not stop, what it runs, or that ConsensFlow can see nothing it runs (a harness hung in
-//! a model request: the zeewin long run's Pi of 2026-10-19), and that only the human can
+//! a model request: Pi in a long live run on Windows, 2026-10-19), and that only the human can
 //! end it, by deleting its session. One that runs work is asked again every ten seconds,
 //! and once its work has ended and its turn is still at work, three fresh rounds are
 //! pressed, the turn's own safe point; one that runs nothing ConsensFlow can see is asked

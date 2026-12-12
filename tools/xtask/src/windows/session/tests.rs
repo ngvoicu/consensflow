@@ -268,7 +268,7 @@ fn what_a_run_writes_is_written_as_it_comes_to_the_stream_it_came_on() {
 
 #[test]
 fn the_machines_last_line_is_how_the_command_ended_whatever_status_ssh_ends_with() {
-    // A shell that makes every failure 1 is what the line is for (zeewin's).
+    // A shell that makes every failure 1 is what the line is for (Windows PowerShell's).
     for (status, said, answer) in [
         ("1", "== exit 7", "exited 7"),
         ("1", "== exit 75", "exited 75"),

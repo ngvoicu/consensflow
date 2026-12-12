@@ -28,7 +28,7 @@
 //!
 //! ```text
 //! cargo xtask live pi-parity
-//! cargo xtask windows --host zeewin -- cargo xtask live pi-parity
+//! cargo xtask windows -- cargo xtask live pi-parity
 //! ```
 
 use std::path::Path;

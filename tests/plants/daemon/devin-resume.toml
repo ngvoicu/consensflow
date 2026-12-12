@@ -453,7 +453,7 @@ replace = '''        entries.retain(|entry| ours.contains(entry) || entry.to_str
 # The live check finds and ends its window's command among what descends from the
 # window's own process: a check that ended every process whose command line held the
 # mark ended the worker that ran it, whose brief quoted the mark (2026-10-16), and found
-# nothing on Windows, which has no `ps` (zeewin, 2026-10-16: every case failed at its
+# nothing on Windows, which has no `ps` (2026-10-16: every case failed at its
 # setup while Devin ran the command). The plants take the old way back; the outsider of
 # each test holds a mark of its own, which nothing else on the machine says.
 
@@ -517,7 +517,7 @@ file = "crates/cf-e2e/src/live/ask/readiness.rs"
 find = '''        let line = match read.recv_timeout(left) {'''
 replace = '''        let line = match read.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected) {'''
 
-# Round 5 (zeewin's after-note): an ask is made only once the window has been at rest for
+# Round 5 (the Windows run's after-note): an ask is made only once the window has been at rest for
 # a while. Round 6 (the lead): the long command ends by itself in a minute, and a run of it
 # is waited for: an interrupt for it cancelled the turn of the ask (after-note's shell ask).
 

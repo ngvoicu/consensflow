@@ -43,7 +43,7 @@
 //!   and for a round wrote them as win32-input-mode keys, after one of which the console
 //!   host held every lone Escape and no interrupt reached the window (Calliope, T-607).
 //!
-//! The run's MCP server is a Node script: zeewin has no Python.
+//! The run's MCP server is a Node script: a Windows machine may have no Python.
 
 use std::path::{Path, PathBuf};
 use std::thread::sleep;

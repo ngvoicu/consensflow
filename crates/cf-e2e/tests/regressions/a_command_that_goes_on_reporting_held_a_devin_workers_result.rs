@@ -1,6 +1,6 @@
 //! A command that goes on reporting held a finished Devin worker's task.
 //!
-//! Seen on 2026-10-14 on zeewin (Windows), in the live check of what a worker's turn
+//! Seen on 2026-10-14 on Windows, in the live check of what a worker's turn
 //! leaves (`cargo xtask live finish devin`, 3.0.4's branch): the worker, a Devin, was
 //! asked to start `ping -n 4711 127.0.0.1` in the background and answer, and it did
 //! (`Command running in background with ID: …`, and its answer: the command is

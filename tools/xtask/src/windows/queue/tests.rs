@@ -43,10 +43,10 @@ fn runs_are_ahead_of_each_other_in_the_order_they_came() {
         .collect();
     assert_eq!(behind, ["a", "b"]);
     // Another machine's queue is its own.
-    let other = queues.join("zeewin", &who("d"), DAY + 1).unwrap();
+    let other = queues.join("winhost", &who("d"), DAY + 1).unwrap();
     assert_eq!(other.ahead(now).unwrap(), []);
     assert_eq!(queues.queued("zeewin2", now).unwrap(), 3);
-    assert_eq!(queues.queued("zeewin", now).unwrap(), 1);
+    assert_eq!(queues.queued("winhost", now).unwrap(), 1);
     assert_eq!(queues.queued("nowhere", now).unwrap(), 0);
 }
 
@@ -807,15 +807,15 @@ fn a_queue_that_cannot_be_listed_when_the_run_comes_ends_it_with_the_cause_and_i
 #[test]
 fn with_both_queues_unreadable_a_run_is_ended_on_either_machine_by_its_queue() {
     let (dir, queues) = queues();
-    let elders: Vec<_> = ["zeewin2", "zeewin"]
+    let elders: Vec<_> = ["zeewin2", "winhost"]
         .iter()
         .map(|machine| queues.join(machine, &who("elder"), DAY).unwrap())
         .collect();
-    for machine in ["zeewin2", "zeewin"] {
+    for machine in ["zeewin2", "winhost"] {
         deny(&dir.path().join(machine), 0o000);
     }
     let mut ends = Vec::new();
-    for machine in ["zeewin2", "zeewin"] {
+    for machine in ["zeewin2", "winhost"] {
         let came = wait(
             Some(&queues),
             machine,
@@ -827,7 +827,7 @@ fn with_both_queues_unreadable_a_run_is_ended_on_either_machine_by_its_queue() {
         );
         ends.push(ended_in_words(came));
     }
-    for machine in ["zeewin2", "zeewin"] {
+    for machine in ["zeewin2", "winhost"] {
         deny(&dir.path().join(machine), 0o755);
     }
     drop(elders);

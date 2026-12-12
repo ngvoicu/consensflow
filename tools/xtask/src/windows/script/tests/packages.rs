@@ -1,6 +1,6 @@
 //! The packages a run without `--build` stands on: held to the lockfiles the run shipped,
 //! and made so (`npm ci` of the folder that differs, said) where they are not, never run on
-//! silently. On 2026-10-17 a plant run on zeewin used `app/node_modules` from before
+//! silently. On 2026-10-17 a plant run on Windows used `app/node_modules` from before
 //! `mermaid` was added, and 12 UI plants failed "Could not resolve mermaid".
 
 use std::fs;

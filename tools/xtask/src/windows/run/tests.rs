@@ -28,7 +28,7 @@ fn id_in(log: &[String]) -> String {
     let scp: Vec<&str> = log[0].split('\t').collect();
     assert_eq!(&scp[..2], ["scp", "-q"], "{log:?}");
     let name = scp[2]
-        .strip_prefix("zeewin:consensflow-wrun-")
+        .strip_prefix("winhost:consensflow-wrun-")
         .and_then(|rest| rest.strip_suffix("/tree.tgz"))
         .unwrap_or_else(|| panic!("not a tarball of the run's own: {}", scp[2]));
     assert_eq!(name.len(), 17, "{name}");
@@ -135,7 +135,7 @@ impl Rig {
 
     fn options(&self) -> Options {
         Options {
-            machine: Some(Machine::at("zeewin")),
+            machine: Some(Machine::at("winhost")),
             build: false,
             dir: DEFAULT_DIR.into(),
             inside: ".".into(),
@@ -175,7 +175,7 @@ const KEEPS: &str = r#"printf 'scp\t%s\t%s\n' "$1" "$3" >> "$CF_LOG"; cp "$2" "$
 const SAYS_TREE: &str =
     r#"if t=$(tar -xzOf "$CF_TARBALL" .windows-tree 2>/dev/null); then echo "== tree $t"; fi;"#;
 
-/// An ssh as zeewin's is: it says a word on each stream, the tree it unpacked (but
+/// An ssh as winhost's is: it says a word on each stream, the tree it unpacked (but
 /// for the lock's refusal, 75, which unpacks nothing), then how the command ended
 /// (`== exit N`, which is `said`), and then ends with 1 if that was a failure and 0
 /// if not, for its shell makes every failure 1.
@@ -208,7 +208,7 @@ while {owner}; do /bin/sleep 0.2; done"#,
 }
 
 fn run_it(rig: &Rig, interrupt: &Interrupt) -> (Result<Outcome, Error>, String, String) {
-    run_on(rig, &Machine::at("zeewin"), interrupt)
+    run_on(rig, &Machine::at("winhost"), interrupt)
 }
 
 /// A run of the rig's options on `machine`: how it ended, and what it wrote on each stream.
@@ -251,7 +251,7 @@ fn a_run_sends_the_tree_then_runs_the_script_there_and_answers_what_the_command_
     assert_eq!(log.len(), 2, "{log:?}");
     let id = id_in(&log);
     let ssh: Vec<&str> = log[1].split('\t').collect();
-    assert_eq!(&ssh[..2], ["ssh", "zeewin"]);
+    assert_eq!(&ssh[..2], ["ssh", "winhost"]);
     let command = command_line(&["cargo", "xtask", "test", "integration"]);
     let env = rig.options().env;
     assert_eq!(
@@ -264,9 +264,8 @@ fn a_run_sends_the_tree_then_runs_the_script_there_and_answers_what_the_command_
             command: &command,
             env: &env,
             node: r"C:\Program Files\nodejs",
-            machine: "zeewin",
+            machine: "winhost",
             marked: true,
-            limits: None,
         })
     );
 
@@ -304,9 +303,8 @@ fn a_run_sends_the_tree_then_runs_the_script_there_and_answers_what_the_command_
             command: &command,
             env: &env,
             node: r"C:\Program Files\nodejs",
-            machine: "zeewin",
+            machine: "winhost",
             marked: true,
-            limits: None,
         })
     );
     assert!(
@@ -321,7 +319,7 @@ fn a_run_sends_the_tree_then_runs_the_script_there_and_answers_what_the_command_
 }
 
 /// The laptop as a run meets it: `zeewin2`, Windows' own SSH server, which answers a script that
-/// asks for the free disk (`PSDrive`) with `free_gib` and runs any other as zeewin's does
+/// asks for the free disk (`PSDrive`) with `free_gib` and runs any other as winhost's does
 /// ([`machine`]); and `zeelin`, its Ubuntu, which says `zeelin` (`held`, `free`) of poker-lab's
 /// lock, or does not answer (`none`: ssh's 255, as a WSL that is not running gives). Each ssh is
 /// written down as its host and its command, the words before the host being ssh's options.
@@ -372,7 +370,7 @@ fn asked(log: &[String], host: &str) -> Vec<String> {
 #[test]
 fn a_run_gives_its_command_the_name_of_the_machine_it_is_sent_to() {
     // The one signal the live kit has that it was started by this runner, on a machine to test
-    // on (T-1067): each machine's own name, and a host the runner reaches as zeewin is, as it
+    // on (T-1067): each machine's own name, and a host the runner reaches as winhost is, as it
     // was named.
     let options = Options {
         machine: None,
@@ -388,7 +386,7 @@ fn a_run_gives_its_command_the_name_of_the_machine_it_is_sent_to() {
         ],
         wait: 0,
     };
-    for machine in [Machine::named("zeewin").unwrap(), Machine::at("lab-pc")] {
+    for machine in [Machine::at("winhost"), Machine::at("lab-pc")] {
         let plan = Plan::new(&machine, &options, "0000abcd-12345678").unwrap();
         assert!(
             plan.script.contains(&format!(
@@ -415,7 +413,7 @@ fn a_run_gives_its_command_the_name_of_the_machine_it_is_sent_to() {
 }
 
 #[test]
-fn a_run_on_zeewin2_goes_through_its_own_ssh_server_as_zeewins_does_with_ci_s_node() {
+fn a_run_on_zeewin2_goes_through_its_own_ssh_server_as_a_hosts_does_with_ci_s_node() {
     let rig = Rig::new();
     rig.program("scp", SENDS);
     rig.program("ssh", &laptop("free", 614));
@@ -446,12 +444,12 @@ fn a_run_on_zeewin2_goes_through_its_own_ssh_server_as_zeewins_does_with_ci_s_no
     let name = scp[2]
         .strip_prefix("zeewin2:consensflow-wrun-")
         .and_then(|rest| rest.strip_suffix("/tree.tgz"))
-        .unwrap_or_else(|| panic!("not sent to the profile as zeewin's is: {}", scp[2]));
+        .unwrap_or_else(|| panic!("not sent to the profile as winhost's is: {}", scp[2]));
     let on_zeewin2 = asked(&log, "zeewin2");
     assert_eq!(on_zeewin2.len(), 2, "the disk, then the run: {log:?}");
     let encoded = on_zeewin2[1]
         .strip_prefix("powershell -NoProfile -NonInteractive -EncodedCommand ")
-        .unwrap_or_else(|| panic!("not zeewin's line: {}", on_zeewin2[1]));
+        .unwrap_or_else(|| panic!("not winhost's line: {}", on_zeewin2[1]));
     let command = command_line(&["cargo", "xtask", "test", "integration"]);
     let env = rig.options().env;
     let script = Script {
@@ -464,7 +462,6 @@ fn a_run_on_zeewin2_goes_through_its_own_ssh_server_as_zeewins_does_with_ci_s_no
         node: r"$env:USERPROFILE\cf-tools\node",
         machine: "zeewin2",
         marked: false,
-        limits: None,
     };
     assert_eq!(script_of(encoded), remote_script(&script));
     let there = tempfile::tempdir().unwrap();
@@ -570,21 +567,17 @@ fn a_probe_ended_by_something_else_is_no_stop() {
 }
 
 #[test]
-fn a_run_on_zeewin_asks_what_holds_its_copy_first_and_nothing_of_poker_lab_nor_its_disk() {
+fn a_run_on_a_host_asks_what_holds_its_copy_first_and_nothing_of_poker_lab_nor_its_disk() {
     let rig = Rig::new();
     rig.program("scp", SENDS);
-    // A laptop's stand-in, whose zeelin holds a job and whose disk has 1 GiB: neither is zeewin's.
+    // A laptop's stand-in, whose zeelin holds a job and whose disk has 1 GiB: neither is winhost's.
     rig.program("ssh", &laptop("held", 1));
-    let (ended, _, _) = run_on(
-        &rig,
-        &Machine::named("zeewin").unwrap(),
-        &Interrupt::default(),
-    );
+    let (ended, _, _) = run_on(&rig, &Machine::at("winhost"), &Interrupt::default());
     assert_eq!(ended.unwrap(), Outcome::Exited(0));
     let log = rig.log();
     // Its state, then the tree, then the run: no ssh to zeelin.
     assert_eq!(log.len(), 3, "{log:?}");
-    assert!(log[0].starts_with("ssh\tzeewin\t"), "{log:?}");
+    assert!(log[0].starts_with("ssh\twinhost\t"), "{log:?}");
     assert!(log[1].starts_with("scp\t"), "{log:?}");
     assert!(asked(&log, "zeelin").is_empty(), "{log:?}");
 }
@@ -734,7 +727,7 @@ fn a_run_does_not_start_the_command_when_the_tree_could_not_be_sent() {
     let said = ended.unwrap_err().to_string();
     assert!(said.starts_with("`scp -q "), "{said}");
     assert!(
-        said.contains(" zeewin:consensflow-wrun-")
+        said.contains(" winhost:consensflow-wrun-")
             && said.ends_with("/tree.tgz` ended with status 3"),
         "{said}"
     );
@@ -852,7 +845,7 @@ fn a_stop_ends_the_run_there_by_a_second_ssh_that_runs_the_script_that_ends_it()
     }
     let ended = run(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut Then(&mut out, raise),
@@ -866,7 +859,7 @@ fn a_stop_ends_the_run_there_by_a_second_ssh_that_runs_the_script_that_ends_it()
     let log = rig.log();
     assert_eq!(log.len(), 3, "{log:?}");
     let ends: Vec<&str> = log[2].split('\t').collect();
-    assert_eq!(&ends[..2], ["ssh", "zeewin"]);
+    assert_eq!(&ends[..2], ["ssh", "winhost"]);
     assert_eq!(decoded(ends[2]), stop_script(DEFAULT_DIR, &id_in(&log)));
     // The ssh that held the run is gone: ended, before the machine was asked to end it.
     let held: Vec<&str> = log[1].split('\t').collect();
@@ -894,7 +887,7 @@ fn a_stop_the_machine_could_not_be_asked_to_carry_out_is_said() {
     let mut err = Vec::new();
     let ended = run(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut Then(raise),
@@ -940,7 +933,7 @@ fn a_run_whose_output_cannot_be_written_is_ended_there_too_and_says_why() {
     let mut err = Vec::new();
     let ended = run(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &rig.options(),
         &mut Console {
             out: &mut Closed,
@@ -973,7 +966,7 @@ fn what_cannot_be_sent_is_refused_before_anything_is_done() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ended = run(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &options,
         &mut Console {
             out: &mut out,
@@ -1013,7 +1006,7 @@ fn sent_to(rig: &Rig, home: &std::path::Path) -> PathBuf {
 #[test]
 fn two_runs_that_overlap_send_their_trees_to_files_of_their_own() {
     // The machine has one profile folder, and both runs scp into it. Run A's script is
-    // on its way (its ssh is held, as zeewin's takes seconds to start PowerShell) when
+    // on its way (its ssh is held, as a Windows machine's takes seconds to start PowerShell) when
     // run B, from another tree, sends its tree: what B sends must not be what A unpacks.
     let home = tempfile::tempdir().unwrap();
     let (a, b) = (Rig::on(Some(home.path())), Rig::on(Some(home.path())));
@@ -1077,7 +1070,8 @@ fn two_runs_that_overlap_send_their_trees_to_files_of_their_own() {
 
     // The file run A sent its tree to still holds A's tree, and B's holds B's.
     assert!(
-        a_held.lines().any(|name| name == "a-only.txt") && !a_held.lines().any(|name| name == "b-only.txt"),
+        a_held.lines().any(|name| name == "a-only.txt")
+            && !a_held.lines().any(|name| name == "b-only.txt"),
         "run A's tree was replaced on the machine before its script unpacked it: {} holds {a_held:?}",
         a_file.display()
     );
@@ -1403,19 +1397,19 @@ fn runs_for_one_busy_machine_from_two_trees_go_in_the_order_they_came() {
     );
 }
 
-/// A run for zeewin waits while a program outside the queue holds it, and sends nothing: zeewin
+/// A run for winhost waits while a program outside the queue holds it, and sends nothing: winhost
 /// is asked what is on its copy as the laptop is (T-777, P2-1). Before, the head of its queue
 /// uploaded its tree into the holder's 75, and each run behind did the same in its turn.
 #[test]
-fn a_run_for_zeewin_waits_while_a_program_outside_the_queue_holds_it_and_sends_nothing() {
+fn a_run_for_a_host_waits_while_a_program_outside_the_queue_holds_it_and_sends_nothing() {
     let queues = tempfile::tempdir().unwrap();
     let mut rig = Rig::new();
     rig.waits_in(queues.path());
     rig.program("scp", SENDS);
-    rig.program("ssh", &zeewin_held_while_a_holder_is_there());
+    rig.program("ssh", &host_held_while_a_holder_is_there());
     let holder = rig.bin.path().join("home").join("holder");
     fs::write(&holder, "").unwrap();
-    let zeewin = Machine::named("zeewin").unwrap();
+    let winhost = Machine::at("winhost");
     let mut options = rig.options();
     options.wait = 1;
     let states = || rig.log().iter().filter(|line| *line == "state").count();
@@ -1424,7 +1418,7 @@ fn a_run_for_zeewin_waits_while_a_program_outside_the_queue_holds_it_and_sends_n
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let ended = run(
                 &rig.context,
-                &zeewin,
+                &winhost,
                 &options,
                 &mut Console {
                     out: &mut out,
@@ -1453,7 +1447,7 @@ fn a_run_for_zeewin_waits_while_a_program_outside_the_queue_holds_it_and_sends_n
     assert!(!out.contains("busy"), "nothing was refused: {out}");
     assert!(
         err.contains(
-            "windows: waiting for zeewin, 0 s of up to 1 min: zeewin is busy: a run goes on there"
+            "windows: waiting for winhost, 0 s of up to 1 min: winhost is busy: a run goes on there"
         ),
         "{err}"
     );
@@ -1461,8 +1455,8 @@ fn a_run_for_zeewin_waits_while_a_program_outside_the_queue_holds_it_and_sends_n
     assert_eq!(log.iter().filter(|line| line.starts_with("scp")).count(), 1);
 }
 
-/// The stand-in of zeewin: it says a run holds its copy while `holder` is in its profile folder.
-fn zeewin_held_while_a_holder_is_there() -> String {
+/// The stand-in of winhost: it says a run holds its copy while `holder` is in its profile folder.
+fn host_held_while_a_holder_is_there() -> String {
     let run = machine(0);
     format!(
         r#"for word; do last=$word; done
@@ -1490,7 +1484,7 @@ fn a_run_told_not_to_wait_is_refused_while_a_run_is_queued_for_the_machine_and_s
     rig.program("ssh", &machine(0));
     let _elder = Queues::at(queues.path(), std::time::Duration::from_secs(3600))
         .join(
-            "zeewin",
+            "winhost",
             &Who {
                 tree: "another-project".into(),
                 command: "cargo test".into(),
@@ -1499,7 +1493,7 @@ fn a_run_told_not_to_wait_is_refused_while_a_run_is_queued_for_the_machine_and_s
         )
         .unwrap();
     let (ended, out, _) = run_it(&rig, &Interrupt::default());
-    let why = "zeewin is busy: 1 run is queued for it";
+    let why = "winhost is busy: 1 run is queued for it";
     assert_eq!(ended.unwrap(), Outcome::Refused(why.into()));
     assert_eq!(out, format!("{why}\n"));
     assert!(rig.log().is_empty(), "{:?}", rig.log());
@@ -1507,7 +1501,7 @@ fn a_run_told_not_to_wait_is_refused_while_a_run_is_queued_for_the_machine_and_s
 
 /// The cases of the run keep a queue of their own, whatever the home folder holds: the real one is
 /// `~/.cf-windows-queues`, and a case that read it was refused for the real runs queued while it
-/// ran (T-778: the plants' baseline failed 10 cases while the author's own runs were on zeewin,
+/// ran (T-778: the plants' baseline failed 10 cases while the author's own runs were on winhost,
 /// once a run told not to wait read the queue).
 #[test]
 fn a_case_joins_and_reads_no_queue_but_its_own_whatever_the_home_folder_holds() {
@@ -1520,7 +1514,7 @@ fn a_case_joins_and_reads_no_queue_but_its_own_whatever_the_home_folder_holds() 
     );
     let _busy = real
         .join(
-            "zeewin",
+            "winhost",
             &Who {
                 tree: "a real run".into(),
                 command: "cargo test".into(),
@@ -1573,7 +1567,7 @@ fn every_connection_a_run_makes_ends_when_the_peer_goes_silent() {
     let calls = calls(&rig);
     assert_eq!(calls.len(), 3, "{calls:?}");
     assert!(
-        calls[0].starts_with(&format!("ssh {PROBE_BOUNDS} zeewin ")),
+        calls[0].starts_with(&format!("ssh {PROBE_BOUNDS} winhost ")),
         "{calls:?}"
     );
     assert!(
@@ -1581,7 +1575,7 @@ fn every_connection_a_run_makes_ends_when_the_peer_goes_silent() {
         "{calls:?}"
     );
     assert!(
-        calls[2].starts_with(&format!("ssh {RUN_BOUNDS} zeewin ")),
+        calls[2].starts_with(&format!("ssh {RUN_BOUNDS} winhost ")),
         "{calls:?}"
     );
 }
@@ -1597,7 +1591,7 @@ fn the_ssh_that_ends_a_run_there_ends_when_the_peer_goes_silent_too() {
     let calls = calls(&rig);
     assert_eq!(calls.len(), 4, "{calls:?}");
     assert!(
-        calls[3].starts_with(&format!("ssh {RUN_BOUNDS} zeewin ")),
+        calls[3].starts_with(&format!("ssh {RUN_BOUNDS} winhost ")),
         "{calls:?}"
     );
 }
@@ -1627,12 +1621,12 @@ fn a_run_whose_connection_went_silent_says_so_and_asks_the_machine_to_end_the_ru
     let (ended, out, err) = run_it(&rig, &Interrupt::default());
     assert_eq!(out, "out\n");
     // What ssh said of it is shown as it came; the run's own words are not a note on a status.
-    assert_eq!(err, "Timeout, server zeewin not responding.\n");
+    assert_eq!(err, "Timeout, server winhost not responding.\n");
     let error = ended.unwrap_err();
     assert!(matches!(error, Error::Silent(_)), "{error}");
     assert_eq!(
         error.to_string(),
-        "the connection to zeewin went silent for 135 s and ssh ended it, so how the command ended is not known: the run was ended there"
+        "the connection to winhost went silent for 135 s and ssh ended it, so how the command ended is not known: the run was ended there"
     );
     assert_eq!(error.status(), 69);
     // The run, and then the machine asked to end it.
@@ -1650,7 +1644,7 @@ fn a_run_whose_connection_went_silent_lets_go_of_its_place_in_the_queue() {
     rig.program(
         "ssh",
         &format!(
-            r#"if [ ! -e "$CF_FIRST" ]; then ls "$CF_WINDOWS_QUEUES/zeewin" | wc -l | tr -d ' ' >> "$CF_LOG.tickets"; fi
+            r#"if [ ! -e "$CF_FIRST" ]; then ls "$CF_WINDOWS_QUEUES/winhost" | wc -l | tr -d ' ' >> "$CF_LOG.tickets"; fi
 {}"#,
             goes_silent(0)
         ),
@@ -1664,7 +1658,7 @@ fn a_run_whose_connection_went_silent_lets_go_of_its_place_in_the_queue() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let ended = run(
         &rig.context,
-        &Machine::at("zeewin"),
+        &Machine::at("winhost"),
         &options,
         &mut Console {
             out: &mut out,
@@ -1675,7 +1669,11 @@ fn a_run_whose_connection_went_silent_lets_go_of_its_place_in_the_queue() {
     assert!(matches!(ended, Err(Error::Silent(_))), "{ended:?}");
     let held = fs::read_to_string(rig.bin.path().join("log.tickets")).unwrap();
     assert_eq!(held.trim(), "1", "the run held no place while it went on");
-    assert_eq!(tickets(&rig, "zeewin"), 0, "and let go of it when it ended");
+    assert_eq!(
+        tickets(&rig, "winhost"),
+        0,
+        "and let go of it when it ended"
+    );
 }
 
 #[test]
@@ -1686,7 +1684,7 @@ fn a_run_whose_connection_went_silent_and_whose_end_could_not_be_asked_for_says_
     let (ended, ..) = run_it(&rig, &Interrupt::default());
     let said = ended.unwrap_err().to_string();
     assert!(
-        said.starts_with("the connection to zeewin went silent for 135 s and ssh ended it"),
+        said.starts_with("the connection to winhost went silent for 135 s and ssh ended it"),
         "{said}"
     );
     assert!(
@@ -1700,7 +1698,7 @@ fn a_tree_whose_sending_went_silent_is_said_and_nothing_is_started_on_the_machin
     let rig = Rig::new();
     rig.program(
         "scp",
-        r#"echo "Timeout, server zeewin not responding." >&2; exit 255"#,
+        r#"echo "Timeout, server winhost not responding." >&2; exit 255"#,
     );
     rig.program("ssh", &machine(0));
     let (ended, ..) = run_it(&rig, &Interrupt::default());
@@ -1708,7 +1706,7 @@ fn a_tree_whose_sending_went_silent_is_said_and_nothing_is_started_on_the_machin
     assert!(matches!(error, Error::Silent(_)), "{error}");
     assert_eq!(
         error.to_string(),
-        "the connection to zeewin went silent for 135 s while the tree was being sent: the upload's outcome is unknown and it may still be going"
+        "the connection to winhost went silent for 135 s while the tree was being sent: the upload's outcome is unknown and it may still be going"
     );
     assert_eq!(error.status(), 69);
     // Only the machine's state was asked: nothing was run, and nothing is to be ended.
@@ -1826,7 +1824,7 @@ fn a_run_whose_ticket_could_not_be_kept_alive_under_way_ends_as_the_command_did_
             let mut out = Vec::new();
             let ended = run(
                 &rig.context,
-                &Machine::at("zeewin"),
+                &Machine::at("winhost"),
                 &options,
                 &mut Console {
                     out: &mut out,

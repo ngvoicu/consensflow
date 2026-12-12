@@ -4,8 +4,8 @@
 # machine every 30 s for its processor load and free memory (a read-only ssh, which takes no lock). It says, in
 # <out>/summary.txt, the wall time, the build's and the tests' times, the least free memory seen and how many samples
 # read under 1 GB, so that a machine's limits (CARGO_BUILD_JOBS, RUST_TEST_THREADS, which the VAR=value words give
-# the command as --env) are chosen from numbers (T-701 item 2; T-585 measured zeewin at 0 GB free and 1,396 s).
-#   bash tools/xtask/windows-memory.sh windows-machines-3 zeewin jobs4 CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4
+# the command as --env) are chosen from numbers (T-701 item 2; T-585 measured a Windows machine at 0 GB free and 1,396 s).
+#   bash tools/xtask/windows-memory.sh windows-machines-3 zeewin2 jobs4 CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4
 # <out> is $WINDOWS_MEMORY_OUT (default: consensflow-trees/.runs/windows-memory).
 set -u
 T=${WINDOWS_TREES:-/Users/gabrielvoicu/Projects/ngvoicu/consensflow-trees}

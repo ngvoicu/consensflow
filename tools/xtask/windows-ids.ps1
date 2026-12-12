@@ -5,7 +5,7 @@
 # how many were given an id that one of the `-Window` before them had had, and the longest
 # and shortest run of starts between a program's id and its being given again.
 #
-#   cargo xtask windows --host zeewin -- powershell -NoProfile -ExecutionPolicy Bypass `
+#   cargo xtask windows --machine zeewin2 -- powershell -NoProfile -ExecutionPolicy Bypass `
 #     -File tools\xtask\windows-ids.ps1
 param(
   [int]$Starts = 60,

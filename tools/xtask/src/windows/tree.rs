@@ -128,7 +128,7 @@ const NO_COMMIT: &str = "none";
 /// from their folder, in two steps because no one `tar` line reads two folders the same on
 /// the systems the runner runs on (bsdtar reads a list of names from the last folder named);
 /// the archive is compressed here, which `gzip` would do where it is on the PATH, and it is
-/// not on zeewin's.
+/// not on every Windows machine's.
 pub fn pack(
     context: &Context,
     files: &[String],

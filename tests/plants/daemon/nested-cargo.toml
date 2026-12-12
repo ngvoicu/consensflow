@@ -5,7 +5,7 @@
 # again, and the build the test starts builds `ring` and what is over it over files of the build that
 # runs the test; with `RUSTC_BOOTSTRAP=1` set for this run and not for the one before, they are other
 # crates, and the last step of `cargo test`, rustdoc, said "can't find crate" of `cf_daemon`
-# (zeewin, 2026-10-23, T-365). The rule over the whole workspace (T-969, 2026-10-29) is
+# (Windows, 2026-10-23, T-365). The rule over the whole workspace (T-969, 2026-10-29) is
 # `tools/xtask/tests/cargo_in_tests.rs`. Every name here begins `nested cargo:`, so
 # `npm run plants:daemon -- "nested cargo"` runs them.
 

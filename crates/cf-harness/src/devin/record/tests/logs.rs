@@ -182,7 +182,7 @@ fn of_two_logs_written_at_once_the_one_listed_later_says_whether_devin_works() {
 /// A command a turn left running may go on reporting while it runs (a ping says a line a
 /// second), and a shell an Escape left running ends after its turn did: neither is new
 /// work, and a window that read them as work read as working for good, its task never
-/// done: the symptom of a worker's ping left running, on zeewin, 2026-10-14.
+/// done: the symptom of a worker's ping left running, 2026-10-14.
 #[test]
 fn what_a_tool_goes_on_saying_once_its_turn_has_ended_is_no_new_work_whatever_its_status() {
     for status in [

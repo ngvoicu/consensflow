@@ -2,7 +2,7 @@
 //! for, and the one place that says which model that is ([`model`]). A live test
 //! spends real quota, so a harness runs on the cheapest model its human's rules
 //! allow unless the run names another: a machine whose harness has other logins
-//! than the cheap one needs (zeewin's Pi has a ChatGPT login and no OpenRouter
+//! than the cheap one needs (a Pi with a ChatGPT login and no OpenRouter
 //! key) names the one it has, with `--models` ([`super::MODELS`]):
 //!
 //! ```text

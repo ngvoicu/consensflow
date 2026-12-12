@@ -85,7 +85,7 @@ echo "«tree_mark»$(Get-Content -LiteralPath (Join-Path $dir '«tree_file»') -
 ///   this process holds the only one, so that a run killed by the stop has every program
 ///   it started ended with it by the system, and not
 ///   as `taskkill /T` does, a tree it has read and then walks while the run goes on
-///   starting programs, which leaves what is started during the walk (measured on zeewin,
+///   starting programs, which leaves what is started during the walk (measured on Windows,
 ///   2026-10-23: a stop that landed while a command was starting programs left 21 to 50 of
 ///   them running every time, and a single `ping -n 60` was left 7 times in 142 stops, for
 ///   its whole 60 seconds; with the job, 0 in 142). A run that cannot be put in a job says so
@@ -118,7 +118,7 @@ $codex = (Get-Item "$env:USERPROFILE\.codex\packages\standalone\current" -ErrorA
 if ($codex) { $env:Path = "$(@($codex)[0])\bin;" + $env:Path }
 Set-Location $dir
 $ErrorActionPreference = 'Continue'
-«marker»«limits»$steps = @(«steps»)
+«marker»$steps = @(«steps»)
 «packages»foreach ($step in $steps) {
   Write-Output "== $step"
   cmd /c "$step 2>&1"

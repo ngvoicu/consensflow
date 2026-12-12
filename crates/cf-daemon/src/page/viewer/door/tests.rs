@@ -3,7 +3,7 @@
 //! checked, whatever a path names a moment later. Links, FIFOs and hard links
 //! are Unix's to make in a test; what Windows's sharing keeps out of a held
 //! folder is Windows's own test, run there (`cargo test -p cf-daemon --lib
-//! viewer` on zeewin).
+//! viewer`).
 
 use std::fs;
 use std::io::Read;

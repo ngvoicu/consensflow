@@ -58,7 +58,7 @@ const ROLE: &str =
 
 /// How often the places Devin writes in are read, how long a turn may take, and how
 /// soon after its Enter a message's history row must be there: at rest, and queued
-/// behind a turn at work (2.0 s to 2.3 s measured on the Mac and zeewin; a loaded machine
+/// behind a turn at work (2.0 s to 2.3 s measured on the Mac and Windows; a loaded machine
 /// takes longer, and 10 s is still well before the take-in, behind a 30 s command).
 const LOOK: Duration = Duration::from_millis(200);
 const TURN: Duration = Duration::from_secs(180);

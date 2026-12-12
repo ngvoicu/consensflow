@@ -135,7 +135,7 @@ pub fn as_a_shell_finds(name: &str) -> std::path::PathBuf {
 /// Git Bash, where Claude Code looks for it: the file `CLAUDE_CODE_GIT_BASH_PATH` names,
 /// then the `bin\bash.exe` of the Git whose `git.exe` is on the PATH (`…\Git\cmd` or
 /// `…\Git\bin`), then Git's own install folder. The shell Claude Code runs an agent's commands
-/// in on Windows, and Devin too (its commands answer `/usr/bin/bash: line 1: …` on zeewin,
+/// in on Windows, and Devin too (its commands answer `/usr/bin/bash: line 1: …`,
 /// `devin-shell-on-windows-does-not-find-cf`): a stand-in that runs a command for its agent
 /// runs it so, for the host proves the work of a turn by a shell that started it, and `cmd.exe`
 /// is none (`cf-panes`' `background::work`).

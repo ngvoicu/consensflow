@@ -269,7 +269,7 @@ fn a_home_holds_a_login_when_it_holds_the_place_the_harness_keeps_it() {
 
 #[test]
 fn devin_keeps_its_login_in_devin_under_appdata_on_windows_and_in_the_xdg_places_elsewhere() {
-    // A Windows profile as zeewin has it: Devin's login, config and sessions are in
+    // A Windows profile as a test machine had it: Devin's login, config and sessions are in
     // `AppData\Roaming\devin`, and `.config` and `.local` are not there at all.
     let windows = crate::door::made("cf-test-").unwrap();
     crate::door::make_dir(windows.path().join("AppData/Roaming/devin/cli")).unwrap();
@@ -602,8 +602,8 @@ fn the_user_whose_keychain_a_harness_asks_is_the_user_of_the_machine() {
 #[test]
 fn a_windows_window_has_the_machines_folders_for_settings_and_programs_that_it_has_and_no_others() {
     let machine = |name: &str| match name {
-        "APPDATA" => Some(r"C:\Users\ngvoi\AppData\Roaming".to_owned()),
-        "LOCALAPPDATA" => Some(r"C:\Users\ngvoi\AppData\Local".to_owned()),
+        "APPDATA" => Some(r"C:\Users\tester\AppData\Roaming".to_owned()),
+        "LOCALAPPDATA" => Some(r"C:\Users\tester\AppData\Local".to_owned()),
         "OS" => Some("Windows_NT".to_owned()),
         "ProgramFiles(x86)" => Some(r"C:\Program Files (x86)".to_owned()),
         "HOME" => Some("not a Windows variable".to_owned()),

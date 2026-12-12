@@ -82,7 +82,6 @@ impl Plan {
             node: &machine.node,
             machine: &machine.name,
             marked: machine.marked,
-            limits: machine.limits,
         };
         let upload = upload_name(&options.dir, id);
         Ok(Self {
@@ -113,7 +112,7 @@ pub const REFUSED: i32 = 75;
 /// starts and before a machine is chosen. What goes on the line, the bootstrap and the stop, is
 /// the same for every machine (the Node's folder is the run script's, in the tarball).
 pub fn check(options: &Options) -> Result<(), Refusal> {
-    Plan::new(&Machine::at("zeewin"), options, &run_id()).map(drop)
+    Plan::new(&Machine::laptop(), options, &run_id()).map(drop)
 }
 
 /// ssh to `host`, asked to run `line` there, and ended when the peer goes silent ([`reach::RUN`]).

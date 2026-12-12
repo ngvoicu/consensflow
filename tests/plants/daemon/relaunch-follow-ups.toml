@@ -220,7 +220,7 @@ replace = "                .find(|(pid, status)| status.session == *session && !
 
 # A window ended for the relaunch leaves its Claude status file, and Windows gives its number to a
 # program begun since: read as a second Claude on the conversation, the next window's record was
-# "shared" and no answer of it taken for its task's result (zeewin, the live matrix's field7 red
+# "shared" and no answer of it taken for its task's result (the live matrix's field7 red
 # with its evidence; CI runs 41787972093 and 41792519144's field6 pair; T-1226).
 
 [[plant]]

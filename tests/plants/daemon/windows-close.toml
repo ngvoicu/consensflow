@@ -56,8 +56,8 @@
 # program let go of its console and asks whether the program runs at the moment the host hands
 # `pane.exit` to the bridge (`EXIT_HANDED`). The three plants of the handoff (`windows close: a
 # program that outlived`, `the daemon is told before`, `the host tells`) are caught by it on
-# zeewin, and on a Mac by the tests of the table and of the headless helper:
-# `cargo xtask windows --host zeewin -- cargo xtask plants daemon "windows close: the host
+# Windows, and on a Mac by the tests of the table and of the headless helper:
+# `cargo xtask windows --machine zeewin2 -- cargo xtask plants daemon "windows close: the host
 # tells"`, and so on for the other two.
 #
 # - the windows a pane host still has open when its peer ends its input are ended with it, and it

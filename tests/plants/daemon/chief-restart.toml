@@ -1,4 +1,4 @@
-# A chief opened again after the app's restart is not left "starting" (zeewin's 2-hour
+# A chief opened again after the app's restart is not left "starting" (the 2-hour
 # live run of 2026-10-19: a Codex chief whose turn ended a second before the restart
 # was opened again at rest on its thread, its broker never named the thread, and its
 # lane read "starting" for the 78 minutes left while a worker's result waited for it).

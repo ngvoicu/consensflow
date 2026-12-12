@@ -14,7 +14,7 @@ use cf_process::pane_argv;
 use super::npm_global::{text, Machine};
 use super::*;
 
-/// The `pi.cmd` Pi's Windows installer writes, byte for byte (read on zeewin,
+/// The `pi.cmd` Pi's Windows installer writes, byte for byte (read on
 /// 2026-10-20): `node` bare, not an npm shim's quoted program.
 const MANAGED_CMD: &str = "@ECHO off\nnode \"%~dp0pi-launcher.js\" %*\r\n";
 

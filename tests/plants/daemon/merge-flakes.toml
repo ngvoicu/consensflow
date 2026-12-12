@@ -11,7 +11,7 @@
 # the rig's own, `crates/cf-e2e/src/process/tests.rs`.
 #
 # Folder trust's late-keys case, `a_worker_that_reads_the_humans_keys_late…`, timed out after
-# 30 s on zeewin once in the same merge, and did not on main in 73 runs of it, 12 at a time,
+# 30 s on Windows once in the same merge, and did not on main in 73 runs of it, 12 at a time,
 # nor in a whole crate's run. On T-358's tree (turn-end, whose workers' windows close once
 # their task is done) 8 of 48 copies did, each with the human's yes taken in one window, its
 # task done and its window closed, and the other window asking still, no key of ConsensFlow's

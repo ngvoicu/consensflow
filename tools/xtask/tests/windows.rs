@@ -137,7 +137,7 @@ fn arg_lines_without_the_bounds(report: &str) -> Vec<&str> {
 /// The run's own name in the folder its scp was asked to send to.
 fn id_in_scp(destination: &str) -> String {
     let name = destination
-        .strip_prefix("arg: \"zeewin:consensflow-wrun-")
+        .strip_prefix("arg: \"winhost:consensflow-wrun-")
         .and_then(|rest| rest.strip_suffix("/tree.tgz\""))
         .unwrap_or_else(|| panic!("not a tarball for the machine: {destination}"));
     assert_eq!(name.len(), 17, "{name}");
@@ -201,23 +201,23 @@ fn the_commands_refuse_the_words_they_do_not_take_and_start_nothing() {
         (
             vec!["windows"],
             "xtask: windows takes the command to run there after a --: cargo xtask windows \
-             [--machine zeewin2|zeewin | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>\n",
+             [--machine zeewin2 | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>\n",
         ),
         (
-            vec!["windows", "--host", "zeewin"],
+            vec!["windows", "--host", "winhost"],
             "xtask: windows takes the command to run there after a --: cargo xtask windows \
-             [--machine zeewin2|zeewin | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>\n",
+             [--machine zeewin2 | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>\n",
         ),
         (
-            vec!["windows", "--host", "zeewin", "--nope", "--", "x"],
+            vec!["windows", "--host", "winhost", "--nope", "--", "x"],
             "xtask: unknown option: --nope\n",
         ),
         (
-            vec!["windows", "--host", "zeewin", "--dir", "..", "--", "x"],
+            vec!["windows", "--host", "winhost", "--dir", "..", "--", "x"],
             "xtask: --dir is a folder name: ..\n",
         ),
         (
-            vec!["windows", "--host", "zeewin", "--env", "NOVALUE", "--", "x"],
+            vec!["windows", "--host", "winhost", "--env", "NOVALUE", "--", "x"],
             "xtask: --env is NAME=VALUE, a variable's name and what to give it: NOVALUE\n",
         ),
         (
@@ -276,7 +276,7 @@ fn a_run_sends_the_tree_as_it_is_and_has_the_machine_run_the_script_the_javascri
         &[
             "windows",
             "--host",
-            "zeewin",
+            "winhost",
             "--",
             "cargo",
             "xtask",
@@ -297,12 +297,12 @@ fn a_run_sends_the_tree_as_it_is_and_has_the_machine_run_the_script_the_javascri
     let id = id_in_scp(scp[2]);
     assert_eq!(
         scp[2],
-        arg_line(format!("zeewin:consensflow-wrun-{id}/tree.tgz"))
+        arg_line(format!("winhost:consensflow-wrun-{id}/tree.tgz"))
     );
 
     let ssh = arg_lines_without_the_bounds(programs[1]);
     assert_eq!(ssh.len(), 2, "{ssh:?}");
-    assert_eq!(ssh[0], arg_line("zeewin"));
+    assert_eq!(ssh[0], arg_line("winhost"));
     let script = script_in(ssh[1]);
     assert_eq!(
         id_in_script(&script),
@@ -333,7 +333,7 @@ fn a_run_answers_what_the_machine_says_of_the_command_not_what_ssh_ends_with() {
         &tree,
         fakes.path(),
         &[("FAKE_CHILD_LAST", "== exit 7")],
-        &["windows", "--host", "zeewin", "--", "cmd", "/c", "exit 7"],
+        &["windows", "--host", "winhost", "--", "cmd", "/c", "exit 7"],
     );
     assert_eq!(ran.status.code(), Some(7), "{}", err(&ran));
     assert!(out(&ran).ends_with("== exit 7\n"), "{}", out(&ran));
@@ -348,7 +348,7 @@ fn a_run_whose_machine_did_not_say_how_the_command_ended_answers_1_though_ssh_sa
         &tree,
         fakes.path(),
         &[],
-        &["windows", "--host", "zeewin", "--", "cmd", "/c", "exit 0"],
+        &["windows", "--host", "winhost", "--", "cmd", "/c", "exit 0"],
     );
     assert_eq!(ran.status.code(), Some(1), "{}", err(&ran));
     assert_eq!(
@@ -365,7 +365,7 @@ fn a_run_starts_no_ssh_when_the_tree_could_not_be_sent() {
         &tree,
         fakes.path(),
         &[("FAKE_CHILD_EXIT", "3")],
-        &["windows", "--host", "zeewin", "--", "x"],
+        &["windows", "--host", "winhost", "--", "x"],
     );
     assert_eq!(ran.status.code(), Some(1));
     let said = err(&ran);
@@ -374,7 +374,7 @@ fn a_run_starts_no_ssh_when_the_tree_could_not_be_sent() {
         "{said}"
     );
     assert!(
-        said.contains(" zeewin:consensflow-wrun-")
+        said.contains(" winhost:consensflow-wrun-")
             && said.ends_with("/tree.tgz` ended with status 3\n"),
         "{said}"
     );
@@ -445,7 +445,7 @@ fn a_run_asks_for_the_folder_the_build_and_the_variables_it_was_given() {
         &[
             "windows",
             "--host",
-            "zeewin",
+            "winhost",
             "--build",
             "--dir",
             "build-2",
@@ -464,7 +464,7 @@ fn a_run_asks_for_the_folder_the_build_and_the_variables_it_was_given() {
     let id = id_in_scp(arg_lines_without_the_bounds(programs[0])[2]);
     assert_eq!(
         arg_lines_without_the_bounds(programs[0])[2],
-        arg_line(format!("zeewin:consensflow-wrun-{id}/tree.tgz"))
+        arg_line(format!("winhost:consensflow-wrun-{id}/tree.tgz"))
     );
     // The folder is on the command line, and nothing the run is asked for is.
     let script = script_in(arg_lines_without_the_bounds(programs[1])[1]);
@@ -519,7 +519,7 @@ esac
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// What zeewin does: the command's own status is said in the last line, and ssh
+/// What a Windows machine does: the command's own status is said in the last line, and ssh
 /// ends with 1 for any failure, the command's own and the lock's refusal alike. The
 /// tree it unpacked is said before the command's words, but for the refusal, which
 /// unpacks nothing.
@@ -547,7 +547,7 @@ fn a_run_answers_the_status_the_machine_says_though_its_ssh_ends_with_1() {
             &tree,
             fakes.path(),
             &[("CF_KEPT", kept.to_str().unwrap())],
-            &["windows", "--host", "zeewin", "--", "cmd", "/c", "x"],
+            &["windows", "--host", "winhost", "--", "cmd", "/c", "x"],
         );
         assert_eq!(ran.status.code(), Some(answer), "said {said}");
         let said_tree = if said == 75 {
@@ -587,7 +587,7 @@ fn a_run_told_another_tree_than_it_sent_fails_loud_and_is_ended_there() {
             ("CF_LOG", log.to_str().unwrap()),
             ("CF_FIRST", first.to_str().unwrap()),
         ],
-        &["windows", "--host", "zeewin", "--", "cmd", "/c", "x"],
+        &["windows", "--host", "winhost", "--", "cmd", "/c", "x"],
     );
     assert_eq!(ran.status.code(), Some(1), "{}", err(&ran));
     let said = err(&ran);
@@ -646,7 +646,7 @@ fn a_run_that_is_stopped_ends_ssh_and_asks_the_machine_to_end_the_run_and_answer
         .env("CARGO_MANIFEST_DIR", manifest)
         .env("CF_LOG", &log)
         .env("CF_FIRST", &first)
-        .args(["windows", "--host", "zeewin", "--", "sleep", "1"])
+        .args(["windows", "--host", "winhost", "--", "sleep", "1"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -696,9 +696,9 @@ fn a_run_that_is_stopped_ends_ssh_and_asks_the_machine_to_end_the_run_and_answer
     assert_eq!(stop.replace(&id, "0000abcd-12345678"), golden("xtask-stop"));
 }
 
-/// The Windows machine the live case below runs on: `CF_WINDOWS_MACHINE` (zeewin2 or zeewin,
-/// as `--machine` names them), else the ssh host `CF_WINDOWS_HOST` (a name of a machine there
-/// is that machine, as `--host` reads it), else zeewin.
+/// The Windows machine the live case below runs on: `CF_WINDOWS_MACHINE` (zeewin2, as
+/// `--machine` names it), else the ssh host `CF_WINDOWS_HOST` (a name of a machine there is that
+/// machine, as `--host` reads it), else zeewin2.
 #[cfg(unix)]
 fn live_machine() -> Option<String> {
     std::env::var("CF_WINDOWS_MACHINE").ok()
@@ -709,7 +709,7 @@ fn live_machine() -> Option<String> {
 fn live_host() -> String {
     live_machine()
         .or_else(|| std::env::var("CF_WINDOWS_HOST").ok())
-        .unwrap_or_else(|| "zeewin".into())
+        .unwrap_or_else(|| "zeewin2".into())
 }
 
 /// The words that name the live case's machine to the runner.
@@ -852,7 +852,7 @@ impl Drop for Folder {
 /// `cargo test -p xtask --test windows -- --ignored two_runs_started_together`.
 #[cfg(unix)]
 #[test]
-#[ignore = "runs on the Windows machine over ssh (zeewin, or CF_WINDOWS_MACHINE, or CF_WINDOWS_HOST), for about a minute"]
+#[ignore = "runs on the Windows machine over ssh (zeewin2, or CF_WINDOWS_MACHINE, or CF_WINDOWS_HOST), for about a minute"]
 fn two_runs_started_together_from_two_trees_each_run_their_own_tree_or_are_refused() {
     let folder = format!("cf-test-two-runs-{}", std::process::id());
     let _cleanup = Folder(folder.clone());

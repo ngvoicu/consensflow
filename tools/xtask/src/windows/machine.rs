@@ -1,15 +1,15 @@
-//! The Windows machines a run can go to. Both are reached alike: Windows' own OpenSSH server,
-//! whose default shell is Windows PowerShell 5.1 and whose login folder is the profile, so ssh
-//! hands each the line `powershell -NoProfile -NonInteractive -EncodedCommand …` and what scp
-//! sends to a name lands in the profile, beside the copy.
+//! The Windows machine a run goes to, and any host `--host` names. Each is reached alike: Windows'
+//! own OpenSSH server, whose default shell is Windows PowerShell 5.1 and whose login folder is the
+//! profile, so ssh hands each the line `powershell -NoProfile -NonInteractive -EncodedCommand …`
+//! and what scp sends to a name lands in the profile, beside the copy.
 //!
-//! - **zeewin** (`ssh zeewin`, 10.6.0.10, user `ngvoi`): the old PC, 7 GB of memory. A host
-//!   named by `--host` that is not one of these is reached as it is.
 //! - **zeewin2** (`ssh zeewin2`, 10.6.0.6 port 2222, user `AGV`): Gabriel's laptop
 //!   (`DESKTOP-HK83944`, 16 threads, 31 GB), its copy `C:\Users\AGV\consensflow-build`. Its runs
 //!   put CI's Node (`C:\Users\AGV\cf-tools\node`) first on PATH, not the laptop's own. Its ssh
-//!   session has the user's full administrator token and `SeDebugPrivilege` enabled, as zeewin's
-//!   has: the scripts are the same on both and rely on nothing either lacks.
+//!   session has the user's full administrator token and `SeDebugPrivilege` enabled: the scripts
+//!   rely on nothing it lacks.
+//! - A host `--host` names that is not zeewin2 is reached as it is: a test machine of its own,
+//!   with Node in Program Files.
 //!
 //! The laptop is poker-lab's too: its jobs hold `~/.compile-lock` (with an `owner` file in it)
 //! in the laptop's Ubuntu, `zeelin` (10.6.0.6 port 22, in WSL2), while they run. So before a run
@@ -32,7 +32,7 @@
 //! A run neither takes the lock nor waits on it, and a poker-lab job that starts while a run
 //! goes on is not seen.
 //!
-//! **Every machine is asked what is on its copy** (the runner's own zeewin too, T-777 P2-1): a
+//! **Every machine is asked what is on its copy** (a host `--host` names too, T-777 P2-1): a
 //! run in the copy, or a program that holds its run lock, makes it busy, and the head of a queue
 //! waits for it instead of uploading its tree into a 75 (and each run behind it after it). Only a
 //! machine the runner shares has poker-lab to ask of and a disk floor.
@@ -41,47 +41,23 @@
 //! profile's disk has [`FLOOR_GIB`] free, as the laptop's PowerShell says it, and is refused with
 //! 75 below it.
 //!
-//! The default, where neither `--machine` nor `--host` is given, is zeewin2 while it is free
-//! (poker-lab does not hold it, its disk has the floor free, and no run of this runner holds its
-//! copy), and else zeewin.
+//! The default, where neither `--machine` nor `--host` is given, is zeewin2: a run that finds it
+//! busy waits its turn in its queue, as a run that names it does.
 
-use super::interrupt::Interrupt;
-use super::queue::{queued_words, Queues};
 use super::reach;
 use super::script::{encode_script, LOCK, OWNER};
-use cf_base::time::{Clock, SystemClock};
 
 use crate::context::Context;
-use crate::dispatch::Console;
 use crate::process::{self, Invocation};
 
 /// The machines `--machine` names.
-pub const NAMES: [&str; 2] = ["zeewin2", "zeewin"];
+pub const NAMES: [&str; 1] = ["zeewin2"];
 
 /// How much of zeewin2's C: must be free for a run to be sent, in GiB. It is Gabriel's laptop,
-/// and a run's build is tens of GB (zeewin's build folder held 64 GB of `debug` a day after it was
+/// and a run's build is tens of GB (a build folder held 64 GB of `debug` a day after it was
 /// emptied, 2026-10-25): a run that filled the disk would stop the laptop, and poker-lab's jobs,
 /// whose WSL disk grows on the same C:.
 const FLOOR_GIB: u64 = 50;
-
-/// What a machine takes at once, less than all it has: the run script gives the builds and the
-/// tests these (`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`), and a run that names its own wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Limits {
-    /// How many crates cargo builds at once, and with them the compilers' memory.
-    pub build_jobs: u32,
-    /// How many tests a test program runs at once.
-    pub test_threads: u32,
-}
-
-/// zeewin's: with 7.4 GB and 12 threads it had 0 GB free in both of T-585's workspace runs, one
-/// of them 1,396 s (the other 585 s) with two lock cases failing on its time. Measured with
-/// four jobs and four test threads (T-701, `tools/xtask/windows-memory.sh`): least free memory
-/// 1.59 GB, the build 151 s (it was 128 s and 131 s) and the tests 747 s, the lock cases passing.
-const ZEEWIN_LIMITS: Limits = Limits {
-    build_jobs: 4,
-    test_threads: 4,
-};
 
 /// A Windows machine, as a run reaches it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,8 +70,6 @@ pub struct Machine {
     pub node: String,
     /// What a run must find before it is sent, on a machine that is not the runner's alone.
     pub shared: Option<Shared>,
-    /// What the machine takes at once, where it takes less than all it has.
-    pub limits: Option<Limits>,
     /// Whether it is a test machine: an account and a login store of its own, which the live kit
     /// may renew a login in (`CONSENSFLOW_TEST_MACHINE`). zeewin2 is none: since 2026-11-22 its
     /// account is its owner's own (T-2007 round 3).
@@ -120,34 +94,33 @@ impl Machine {
     /// The machine `--machine` calls `name`, if it is one.
     pub fn named(name: &str) -> Option<Self> {
         match name {
-            "zeewin" => Some(Self {
-                limits: Some(ZEEWIN_LIMITS),
-                ..Self::at("zeewin")
-            }),
-            "zeewin2" => Some(Self {
-                name: name.into(),
-                host: name.into(),
-                node: r"$env:USERPROFILE\cf-tools\node".into(),
-                shared: Some(Shared {
-                    linux: "zeelin".into(),
-                    lock: ".compile-lock/owner".into(),
-                    floor_gib: FLOOR_GIB,
-                }),
-                limits: None,
-                marked: false,
-            }),
+            "zeewin2" => Some(Self::laptop()),
             _ => None,
         }
     }
 
-    /// The machine `--host` names, reached as zeewin is.
+    /// zeewin2, Gabriel's laptop: the machine a run goes to when it names none.
+    pub fn laptop() -> Self {
+        Self {
+            name: "zeewin2".into(),
+            host: "zeewin2".into(),
+            node: r"$env:USERPROFILE\cf-tools\node".into(),
+            shared: Some(Shared {
+                linux: "zeelin".into(),
+                lock: ".compile-lock/owner".into(),
+                floor_gib: FLOOR_GIB,
+            }),
+            marked: false,
+        }
+    }
+
+    /// The machine `--host` names, reached as it is: a test machine of its own.
     pub fn at(host: &str) -> Self {
         Self {
             name: host.into(),
             host: host.into(),
             node: PROGRAM_FILES_NODE.into(),
             shared: None,
-            limits: None,
             marked: true,
         }
     }
@@ -251,27 +224,6 @@ impl Machine {
                 self.name, answer.stdout
             )
         })
-    }
-
-    /// Whether this machine is free for a run in the copy `dir`: [`Machine::ready`], no run of
-    /// this runner holding its copy, no program holding its lock, and no run queued for it.
-    fn free(&self, context: &Context, dir: &str) -> Free {
-        let queued = match Queues::of(&context.env) {
-            Some(queues) => match queues.queued(&self.name, SystemClock.now_ms()) {
-                Ok(queued) => queued,
-                Err(why) => return Free::No(why.to_string()),
-            },
-            None => 0,
-        };
-        if queued > 0 {
-            return Free::No(queued_words(queued));
-        }
-        match self.look(context, dir) {
-            Ok((Ready::Go(_), Busy::No)) => Free::Yes,
-            Ok((Ready::Go(_), Busy::Run)) => Free::No("a run goes on there".into()),
-            Ok((Ready::Go(_), Busy::Lock)) => Free::No(LOCK_HELD.into()),
-            Ok((Ready::Refused(why), _)) | Err(why) => Free::No(why),
-        }
     }
 }
 
@@ -418,50 +370,6 @@ fn said_as(stderr: &str) -> String {
     } else {
         format!(": {}", said.join("; "))
     }
-}
-
-/// Whether a machine is free, and why not.
-#[derive(Debug, PartialEq, Eq)]
-enum Free {
-    Yes,
-    No(String),
-}
-
-/// The machine a run in the copy `dir` goes to when none is named: zeewin2 if it is free, else
-/// zeewin, whatever it is (it refuses a run itself while one goes on). Which, and why, is said on
-/// the error stream. None if a stop was heard while zeewin2 was asked: the Ctrl-C ended the
-/// probes, so that nothing they said is a reason, and nothing is said.
-pub fn choose(
-    context: &Context,
-    dir: &str,
-    console: &mut Console,
-    interrupt: &Interrupt,
-) -> std::io::Result<Option<Machine>> {
-    let (Some(first), Some(other)) = (Machine::named("zeewin2"), Machine::named("zeewin")) else {
-        return Err(std::io::Error::other("the machines are not named"));
-    };
-    choose_between(context, dir, first, other, console, interrupt)
-}
-
-/// [`choose`] between `first`, if it is free, and `other`.
-fn choose_between(
-    context: &Context,
-    dir: &str,
-    first: Machine,
-    other: Machine,
-    console: &mut Console,
-    interrupt: &Interrupt,
-) -> std::io::Result<Option<Machine>> {
-    let free = first.free(context, dir);
-    if matches!(free, Free::No(_)) && interrupt.heard_after_failure() {
-        return Ok(None);
-    }
-    let (machine, why) = match free {
-        Free::Yes => (first, String::new()),
-        Free::No(why) => (other, format!(", as {} is not free: {why}", first.name)),
-    };
-    writeln!(console.err, "windows: on {}{why}", machine.name)?;
-    Ok(Some(machine))
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ fn the_notes_of_work_are_the_chiefs_notes_that_say_the_window_of_the_task_closed
     let closed =
         "T-1's window closed with background work running, which its close ended: sleep 4711";
     let inbox = vec![
-        json!({ "kind": "result", "body": "ZEEWIN", "state": "delivered" }),
+        json!({ "kind": "result", "body": "WINHOST", "state": "delivered" }),
         json!({ "kind": "note", "body": closed }),
         // 3.0.4's note of what a turn's end ended, which 3.0.6 never writes.
         json!({ "kind": "note", "body": "T-1's turn left background work running. Ended: sleep 9." }),
@@ -91,11 +91,11 @@ fn the_chief_was_given_the_first_result_of_its_inbox_that_was_delivered_and_none
     let inbox = [
         json!({ "id": 1, "kind": "note", "state": "delivered", "body": "a note" }),
         json!({ "id": 2, "kind": "result", "state": "queued", "body": "on its way" }),
-        json!({ "id": 3, "kind": "result", "state": "delivered", "body": "ZEEWIN" }),
+        json!({ "id": 3, "kind": "result", "state": "delivered", "body": "WINHOST" }),
         json!({ "id": 4, "kind": "result", "state": "delivered", "body": "a later one" }),
     ];
     // A result still on its way is not the chief's yet, and a note is no result.
-    assert_eq!(delivered_result(&inbox).as_deref(), Some("ZEEWIN"));
+    assert_eq!(delivered_result(&inbox).as_deref(), Some("WINHOST"));
     assert_eq!(delivered_result(&inbox[..2]), None);
     assert_eq!(delivered_result(&[]), None);
     // A body that is no text is said as JSON says it.

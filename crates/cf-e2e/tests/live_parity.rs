@@ -16,7 +16,7 @@
 //! cargo xtask live parity                                   every part
 //! cargo xtask live parity muse -- a_codex_or_devin_worker   Muse Code's worker alone
 //! cargo xtask live parity -- a_claude_member                Claude Code's alone
-//! cargo xtask windows --host zeewin -- cargo xtask live parity -- a_claude_member
+//! cargo xtask windows -- cargo xtask live parity -- a_claude_member
 //! ```
 
 use std::time::Duration;

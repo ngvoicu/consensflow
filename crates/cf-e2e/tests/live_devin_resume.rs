@@ -69,7 +69,7 @@
 //! window is looked at, whatever its command line says, and nothing is ended: what the
 //! cut window left of the command runs out its minute. The check looked among all of the
 //! machine's processes before, with `ps`: on Windows, which has none, it saw nothing and
-//! failed every case at its setup while Devin ran the command (zeewin, 2026-10-16), and
+//! failed every case at its setup while Devin ran the command (2026-10-16), and
 //! it ended every process whose command line held the mark, the worker that ran it among
 //! them, whose brief quoted it (2026-10-16).
 //!

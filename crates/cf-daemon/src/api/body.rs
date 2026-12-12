@@ -66,7 +66,7 @@ impl Body {
     /// what is left and lets it go, [`DRAIN_BYTES`] at most and for
     /// [`DRAIN_WAIT`] at most, as Node's server read the rest once a response
     /// ended: a client still sending reads its answer, where Windows resets a
-    /// socket closed with bytes unread, and the answer with it (seen on zeewin).
+    /// socket closed with bytes unread, and the answer with it (seen on Windows).
     ///
     /// `arrived` is called as the connection's own reads are followed, each
     /// time something the handler waits for has come: a chunk handed over, and

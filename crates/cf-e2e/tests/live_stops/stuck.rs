@@ -57,7 +57,7 @@ pub fn brief() -> String {
 
 /// A program as a command line names it: by its path or not, with either separator, with
 /// `.exe` or without, in any case, and, on Windows, in double quotes where the path holds a
-/// space (`"C:\Program Files\Git\usr\bin\sh.exe" ./x`, as zeewin lists Git Bash's).
+/// space (`"C:\Program Files\Git\usr\bin\sh.exe" ./x`, as Windows lists Git Bash's).
 fn program(name: &str) -> String {
     format!(r#"(?:"(?:[^"]*[\\/])?(?i:{name}(?:\.exe)?)"|(?:\S*[\\/])?(?i:{name}(?:\.exe)?))"#)
 }

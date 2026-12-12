@@ -1,4 +1,4 @@
-# The Windows runner (`cargo xtask windows`): zeewin's results are the tree's and nothing else's
+# The Windows runner (`cargo xtask windows`): a machine's results are the tree's and nothing else's
 # (2026-10-16, after 87 files of other trees' runs were found in its copy and a `cli` test named
 # them).
 #
@@ -17,7 +17,7 @@
 #
 # - Several workers' runs queue for the one machine, and each run is its own (2026-10-22, T-219:
 #   every run sent to the same `<folder>.tgz`, so a run whose script had not unpacked yet was handed
-#   the tree of the run that sent after it, and zeewin's green was another tree's). A run's tarball
+#   the tree of the run that sent after it, and the machine's green was another tree's). A run's tarball
 #   is named by the run (`<folder>.<id>.tgz`) and the script unpacks that one and removes it
 #   however it ends, a refusal by the lock too, and takes the lock away only if it holds it; the
 #   lock stays the process alone, as every version of the script reads it, and the run that holds
@@ -42,7 +42,7 @@
 # - A stop ends everything the run started (T-322): the run is put in a job that the system ends with
 #   the run's process (`CfJob` in the run script), released where the run ends by itself. A stop that
 #   was `taskkill /T /F` alone read the tree and then ended what it read, so what a run started while
-#   it went on was left running (zeewin, 2026-10-23: 21 to 50 programs of a run that kept starting
+#   it went on was left running (2026-10-23: 21 to 50 programs of a run that kept starting
 #   them, a single `ping -n 60` 7 times in 142 stops, none in 142 with the job). The plants marked `(on the machine)` are of the
 #   tests that run PowerShell on Windows; they say `platforms = ["windows"]` and are tried there.
 #
@@ -674,7 +674,7 @@ replace = ""
 # "the runs were never ready", and a sweep that ended with 1 and `#< CLIXML`). The walk is plant
 # "a stop walks the tree of a run that is in its job", by its text; there is none for it on the
 # machine, for the case that shows it (bystanders ended by a walk of a long tree) goes red by
-# chance only (1 run of 20 under load, zeewin, 2026-10-25).
+# chance only (1 run of 20 under load, 2026-10-25).
 
 
 
@@ -686,7 +686,7 @@ replace = ""
 
 
 # A stop says nothing of its records (T-545): a run that ends by itself takes them away too, and the stop
-# that read them before it did said PowerShell's "Cannot find path" (zeewin under load, 2026-10-25).
+# that read them before it did said PowerShell's "Cannot find path" (under load, 2026-10-25).
 
 
 
@@ -933,14 +933,13 @@ file = "tools/xtask/src/windows/script/templates.rs"
 find = "if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) {"
 replace = "if ($false) {"
 
-# Two machines (T-559, T-591, 2026-10-25): zeewin, and zeewin2, Gabriel's laptop, both through
-# Windows' own SSH server, alike but for zeewin2's Node (CI's, in its profile). poker-lab's jobs
+# The machine (T-559, T-591, 2026-10-25): zeewin2, Gabriel's laptop, through Windows' own SSH
+# server, with CI's Node in its profile; a host `--host` names runs Program Files' Node. poker-lab's jobs
 # hold the laptop at times (`~/.compile-lock/owner` in its Ubuntu, zeelin): zeelin is asked first,
 # with a short timeout, and a run it says is held is refused with 75, sending nothing; a zeelin
 # that does not answer is an Ubuntu that is not running, which holds no lock, and the run goes on.
 # A run is sent to zeewin2 only with 50 GiB of its disk free, as its PowerShell says. The default
-# goes to zeewin while zeewin2 is not free (those two, or a run holding its copy). zeewin's lines
-# and scripts are what they were: the goldens hold them.
+# is zeewin2, and a run that finds it busy waits its turn in its queue.
 
 [[plant]]
 name = "windows runner: a run goes on zeewin2 while poker-lab holds it"
@@ -969,12 +968,12 @@ runs = ["xtask-lib-windows"]
 
 [[plant.edit]]
 file = "tools/xtask/src/windows/machine.rs"
-find = '''                    lock: ".compile-lock/owner".into(),'''
-replace = '''                    lock: ".compile-lock".into(),'''
+find = '''                lock: ".compile-lock/owner".into(),'''
+replace = '''                lock: ".compile-lock".into(),'''
 
 [[plant]]
 name = "windows runner: zeelin is waited on as long as ssh likes"
-meant = "a_run_on_zeewin2_goes_through_its_own_ssh_server_as_zeewins_does_with_ci_s_node"
+meant = "a_run_on_zeewin2_goes_through_its_own_ssh_server_as_a_hosts_does_with_ci_s_node"
 runs = ["xtask-lib-windows"]
 
 [[plant.edit]]
@@ -1004,7 +1003,7 @@ replace = "            let _ = why;\n            None"
 
 [[plant]]
 name = "windows runner: zeewin2 runs the Node in Program Files"
-meant = "a_run_on_zeewin2_goes_through_its_own_ssh_server_as_zeewins_does_with_ci_s_node"
+meant = "a_run_on_zeewin2_goes_through_its_own_ssh_server_as_a_hosts_does_with_ci_s_node"
 runs = ["xtask-lib-windows"]
 
 [[plant.edit]]
@@ -1031,26 +1030,6 @@ runs = ["xtask-lib-windows"]
 file = "tools/xtask/src/windows/machine.rs"
 find = "(Join-Path $env:USERPROFILE '{dir}') '{OWNER}'"
 replace = "(Join-Path $env:USERPROFILE '{dir}') '.windows-run.lock'"
-
-[[plant]]
-name = "windows runner: the default takes zeewin2 whoever holds it"
-meant = "the_default_is_zeewin_while_zeewin2_is_not_free_and_says_why"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/machine.rs"
-find = "    let free = first.free(context, dir);"
-replace = "    let _ = Machine::free;\n    let free = Free::Yes;"
-
-[[plant]]
-name = "windows runner: the default does not see a run on zeewin2"
-meant = "the_default_is_zeewin_while_zeewin2_is_not_free_and_says_why"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/machine.rs"
-find = '''            Ok((Ready::Go(_), Busy::Run)) => Free::No("a run goes on there".into()),'''
-replace = '''            Ok((Ready::Go(_), Busy::Run)) => Free::Yes,'''
 
 [[plant]]
 name = "windows runner: --machine and --host together are taken"
@@ -1237,16 +1216,6 @@ find = "            if !matches!(asked, Ok(Ready::Go(_))) && pace.stopped_after_
 replace = "            if false {"
 
 [[plant]]
-name = "windows runner: a stop heard while the default is chosen is read as zeewin2 not free"
-meant = "a_stop_heard_while_the_default_is_chosen_chooses_nothing_and_says_nothing"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/machine.rs"
-find = "    if matches!(free, Free::No(_)) && interrupt.heard_after_failure() {"
-replace = "    if false {"
-
-[[plant]]
 name = "windows runner: a refused run brings the reports back"
 meant = "a_run_the_machine_was_refused_asks_nothing_of_it_after_the_refusal"
 runs = ["xtask-lib-windows"]
@@ -1277,7 +1246,7 @@ file = "tools/xtask/src/windows/machine.rs"
 find = '''         exit 0\n"'''
 replace = '''         \n"'''
 
-# T-701: one tree for both machines, what every run makes sure of, the queue, the limits.
+# T-701: one tree for every machine, what every run makes sure of, the queue.
 
 [[plant]]
 name = "windows runner: a run's own files are written in the checkout it packs"
@@ -1319,36 +1288,6 @@ file = "tools/xtask/src/windows/script/templates.rs"
 find = "    Exit-Run $LASTEXITCODE\n  }\n}\n«given»"
 replace = "  }\n}\n«given»"
 
-
-[[plant]]
-name = "windows runner: a machine that takes less at once is given all it has"
-meant = "a_machine_that_takes_less_at_once_has_its_limits_given_before_the_steps_and_the_command"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/script.rs"
-find = "            (\"limits\", &limits_of(script.limits)),"
-replace = "            (\"limits\", \"\"),"
-
-[[plant]]
-name = "windows runner: zeewin is not asked for less than it has"
-meant = "the_names_are_the_two_machines_and_a_host_is_reached_as_zeewin_is"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/machine.rs"
-find = "                limits: Some(ZEEWIN_LIMITS),"
-replace = "                limits: None,"
-
-[[plant]]
-name = "windows runner: a run named by --env gives way to the machine's limits"
-meant = "a_machine_that_takes_less_at_once_has_its_limits_given_before_the_steps_and_the_command"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/script/templates.rs"
-find = "«limits»$steps = @(«steps»)\n"
-replace = "$steps = @(«steps»)\n"
 
 [[plant]]
 name = "windows runner: a run goes ahead of the runs that came before it"
@@ -1401,16 +1340,6 @@ find = "        } else if state.held {\n            Busy::Lock\n"
 replace = "        } else if false {\n            Busy::Lock\n"
 
 [[plant]]
-name = "windows runner: a ticket is kept by a run that is queued for the default machine"
-meant = "the_default_is_zeewin_while_runs_are_queued_for_zeewin2_and_says_how_many"
-runs = ["xtask-lib-windows"]
-
-[[plant.edit]]
-file = "tools/xtask/src/windows/machine.rs"
-find = "        if queued > 0 {"
-replace = "        if queued > 1000 {"
-
-[[plant]]
 name = "windows runner: a queue that cannot be joined is ignored and the run goes alone"
 meant = "a_queue_folder_that_cannot_be_made_ends_the_run_with_the_cause"
 runs = ["xtask-lib-windows"]
@@ -1433,8 +1362,8 @@ find = "        let state = self.state(context, dir)?;\n        if let Some(shar
 replace = "        if self.shared.is_none() {\n            return Ok((Ready::Go(said), Busy::No));\n        }\n        let state = self.state(context, dir)?;\n        if let Some(shared)"
 
 [[plant]]
-name = "windows runner: the head of zeewin's queue sends its tree into a holder outside the queue"
-meant = "a_run_for_zeewin_waits_while_a_program_outside_the_queue_holds_it_and_sends_nothing"
+name = "windows runner: the head of a host's queue sends its tree into a holder outside the queue"
+meant = "a_run_for_a_host_waits_while_a_program_outside_the_queue_holds_it_and_sends_nothing"
 runs = ["xtask-lib-windows"]
 
 [[plant.edit]]
@@ -1912,7 +1841,7 @@ file = "tools/xtask/tests/shell_status.rs"
 find = '''        if command.contains("$(") || command.contains('`') {'''
 replace = '''        if command.contains("$(x") || command.contains('`') {'''
 
-# A run without `--build` stands on the packages an earlier build installed (T-1333, T-138; zeewin,
+# A run without `--build` stands on the packages an earlier build installed (T-1333, T-138;
 # 2026-10-17: 12 UI plants failed "Could not resolve mermaid"). The run script holds them to the
 # lockfiles it shipped (`script::packages_check`, a Node program piped to `node -`): each folder whose
 # `node_modules` are not its lockfile's gets its own `npm ci` among the run's steps, and a line says

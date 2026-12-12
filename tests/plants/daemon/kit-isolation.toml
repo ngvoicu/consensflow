@@ -723,8 +723,8 @@ runs = ["ki-xtask-windows"]
 
 [[plant.edit]]
 file = "tools/xtask/src/windows/machine.rs"
-find = '''                marked: false,'''
-replace = '''                marked: true,'''
+find = '''            marked: false,'''
+replace = '''            marked: true,'''
 
 [[plant]]
 name = "K3 doors: a renewal's record is taken away on an account that is no test machine (T-2086 N1)"
