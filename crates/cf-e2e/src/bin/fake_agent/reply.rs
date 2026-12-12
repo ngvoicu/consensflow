@@ -43,7 +43,7 @@
 //!   the words say. A window whose terminal is not read on stops in the middle of it,
 //!   as a harness's write to its terminal does.
 //! - A line `HANG <seconds> <words>` is a turn hung that long, as a harness hung
-//!   in its model request is (Pi on zeewin's long run, 2026-10-19): an Escape does
+//!   in its model request is (Pi in a long run on Windows, 2026-10-19): an Escape does
 //!   nothing to it, and only the end of the window ends it before its time. Then it
 //!   does what the words say.
 //! - A line `HOOKS <seconds> <words>` is a first turn still in the hooks of its
@@ -458,7 +458,7 @@ pub fn reply_to(text: &str, window: &Window) -> Result<Reply, String> {
         // returns once its shell has ended, and only then does the agent answer: an
         // answer while the shell still ran left the job under a running shell, the
         // turn's work by the chain (a PowerShell's `Start-Process` takes a second or
-        // two: Windows CI and zeewin, 2026-10-14).
+        // two: Windows CI and a Windows PC, 2026-10-14).
         let (shell_ended, ended) = std::sync::mpsc::channel();
         let file = window
             .jobs

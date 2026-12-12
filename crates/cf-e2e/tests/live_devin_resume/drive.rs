@@ -138,7 +138,7 @@ fn window_process(scene: &Scene) -> Result<Identity> {
 /// window's own and holds the command's mark. A process outside the window that holds it
 /// (an editor, the worker that runs the check) is none of it. The check looked among all
 /// of the machine's before, with `ps`, which Windows has none of, so no case could run
-/// there (zeewin, 2026-10-16), and which found the worker whose brief quoted the mark.
+/// there (2026-10-16), and which found the worker whose brief quoted the mark.
 /// Nothing of the command is ended: it ends by itself ([`crate::LONG`]).
 pub fn command_running(scene: &Scene) -> Result<bool> {
     Ok(!LONG

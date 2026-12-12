@@ -5,12 +5,12 @@
 use super::*;
 
 #[test]
-fn the_names_are_the_two_machines_and_a_host_is_reached_as_zeewin_is() {
-    let zeewin = Machine::named("zeewin").unwrap();
-    assert_eq!(zeewin.name, "zeewin");
-    assert_eq!(zeewin.host, "zeewin");
-    assert_eq!(zeewin.node, r"C:\Program Files\nodejs");
-    assert_eq!(zeewin.shared, None);
+fn the_name_is_the_laptops_and_a_host_is_reached_as_it_is() {
+    let host = Machine::at("winhost");
+    assert_eq!(host.name, "winhost");
+    assert_eq!(host.host, "winhost");
+    assert_eq!(host.node, r"C:\Program Files\nodejs");
+    assert_eq!(host.shared, None);
     let zeewin2 = Machine::named("zeewin2").unwrap();
     assert_eq!(
         (zeewin2.name.as_str(), zeewin2.host.as_str()),
@@ -25,26 +25,13 @@ fn the_names_are_the_two_machines_and_a_host_is_reached_as_zeewin_is() {
             floor_gib: 50,
         })
     );
-    // How much each machine takes at once (T-585: zeewin ran out of memory under the workspace's
-    // tests with a build job and a test thread for each of its 12 threads; the laptop did not).
-    assert_eq!(
-        Machine::named("zeewin").unwrap().limits,
-        Some(Limits {
-            build_jobs: 4,
-            test_threads: 4
-        })
-    );
-    assert_eq!(zeewin2.limits, None);
-    assert_eq!(
-        Machine::at("zeewin").limits,
-        None,
-        "a host named by --host is not asked for less"
-    );
     assert_eq!(Machine::named("laptop"), None);
     for name in NAMES {
         assert_eq!(Machine::named(name).unwrap().name, name);
     }
     assert_eq!(Machine::at("box").shared, None);
+    // The machine a run goes to when it names none.
+    assert_eq!(Machine::laptop(), Machine::named("zeewin2").unwrap());
 }
 
 #[test]
@@ -365,66 +352,44 @@ esac
                 .unwrap()
                 .ready(&self.context, "consensflow-build")
         }
-
-        fn choose(&self) -> (String, String) {
-            let (chosen, said) = self.choose_with(&Interrupt::default());
-            (chosen.expect("a machine was chosen").name, said)
-        }
-
-        /// The machine chosen, or none if the stop was heard, and what was said.
-        fn choose_with(&self, interrupt: &Interrupt) -> (Option<Machine>, String) {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let chosen = choose(
-                &self.context,
-                "consensflow-build",
-                &mut Console {
-                    out: &mut out,
-                    err: &mut err,
-                },
-                interrupt,
-            )
-            .unwrap();
-            assert!(out.is_empty());
-            (chosen, String::from_utf8(err).unwrap())
-        }
     }
 
-    /// zeewin is no one's but the runner's, and its queue is the runner's too: a run is asked
-    /// what is on its copy (a run, a program holding its lock) as the laptop's are, so that the
-    /// head of its queue waits for an holder outside the queue instead of uploading its tree
+    /// A host `--host` names is no one's but the runner's, and its queue is the runner's too: a
+    /// run is asked what is on its copy (a run, a program holding its lock) as the laptop's are,
+    /// so that the head of its queue waits for an holder outside the queue instead of uploading its tree
     /// into a 75 (T-777, P2-1: that drained the queue, one upload for each run behind). It has
     /// no poker-lab to ask of, and no disk floor.
     #[test]
     fn a_machine_the_runner_does_not_share_is_asked_what_holds_its_copy_and_nothing_of_poker_lab_nor_its_disk(
     ) {
-        let zeewin = Machine::named("zeewin").unwrap();
+        let host = Machine::at("winhost");
         // The stand-in answers every machine but zeelin with the one answer: a nearly full disk
         // is no reason, a run on the copy is.
         let laptop = Laptop::new("held", "free 1");
         assert_eq!(
-            zeewin.ready(&laptop.context, "consensflow-build"),
+            host.ready(&laptop.context, "consensflow-build"),
             Ok(Ready::Go(Vec::new()))
         );
-        assert_eq!(laptop.asked(), ["zeewin"]);
+        assert_eq!(laptop.asked(), ["winhost"]);
         let laptop = Laptop::new("held", "free 614\nrun");
         assert_eq!(
-            zeewin.ready(&laptop.context, "consensflow-build"),
+            host.ready(&laptop.context, "consensflow-build"),
             Ok(Ready::Refused(
-                "zeewin is busy: a run goes on there, and no run goes while it does.".into()
+                "winhost is busy: a run goes on there, and no run goes while it does.".into()
             ))
         );
         let laptop = Laptop::new("held", "free 614\nheld");
-        let refused = zeewin.ready(&laptop.context, "consensflow-build").unwrap();
+        let refused = host.ready(&laptop.context, "consensflow-build").unwrap();
         assert!(
-            matches!(&refused, Ready::Refused(why) if why.starts_with("zeewin is busy: its run lock is held")),
+            matches!(&refused, Ready::Refused(why) if why.starts_with("winhost is busy: its run lock is held")),
             "{refused:?}"
         );
         // A machine that cannot say what it has is the error, as the laptop is.
         let laptop = Laptop::new("held", "none");
-        assert!(zeewin
+        assert!(host
             .ready(&laptop.context, "consensflow-build")
             .unwrap_err()
-            .starts_with("zeewin did not say what it has free"));
+            .starts_with("winhost did not say what it has free"));
     }
 
     #[test]
@@ -574,73 +539,7 @@ esac
     }
 
     #[test]
-    fn the_default_is_zeewin_while_runs_are_queued_for_zeewin2_and_says_how_many() {
-        let queues = tempfile::tempdir().unwrap();
-        let mut laptop = Laptop::new("free", "free 614");
-        laptop.context.env = Env::from_vars(
-            laptop
-                .context
-                .env
-                .iter()
-                .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                .chain([("CF_WINDOWS_QUEUES".into(), queues.path().into())]),
-        );
-        let now = SystemClock.now_ms();
-        let who = Who {
-            tree: "a".into(),
-            command: "cargo test".into(),
-        };
-        let kept = Queues::of(&laptop.context.env)
-            .unwrap()
-            .join("zeewin2", &who, now)
-            .unwrap();
-        assert_eq!(
-            laptop.choose(),
-            (
-                "zeewin".into(),
-                "windows: on zeewin, as zeewin2 is not free: 1 run is queued for it\n".into()
-            )
-        );
-        drop(kept);
-        assert_eq!(laptop.choose().0, "zeewin2");
-    }
-
-    #[test]
-    fn the_default_is_zeewin_while_zeewin2s_queue_cannot_be_read_and_says_why() {
-        let queues = tempfile::tempdir().unwrap();
-        let mut laptop = Laptop::new("free", "free 614");
-        laptop.context.env = Env::from_vars(
-            laptop
-                .context
-                .env
-                .iter()
-                .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                .chain([("CF_WINDOWS_QUEUES".into(), queues.path().into())]),
-        );
-        let who = Who {
-            tree: "a".into(),
-            command: "cargo test".into(),
-        };
-        let kept = Queues::of(&laptop.context.env)
-            .unwrap()
-            .join("zeewin2", &who, SystemClock.now_ms())
-            .unwrap();
-        let folder = queues.path().join("zeewin2");
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
-        let (chosen, said) = laptop.choose();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
-        drop(kept);
-        assert_eq!(chosen, "zeewin", "{said}");
-        assert!(
-            said.starts_with(
-                "windows: on zeewin, as zeewin2 is not free: could not read the queue in "
-            ),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn with_both_queues_unreadable_the_default_names_the_first_and_the_second_ends_the_run() {
+    fn an_unreadable_queue_ends_the_run() {
         use crate::windows::interrupt::Interrupt;
         use crate::windows::queue::{wait, Real};
 
@@ -659,42 +558,22 @@ esac
             command: "cargo test".into(),
         };
         let all = Queues::of(&laptop.context.env).unwrap();
-        let kept: Vec<_> = ["zeewin2", "zeewin"]
-            .iter()
-            .map(|machine| all.join(machine, &who, SystemClock.now_ms()).unwrap())
-            .collect();
-        for machine in ["zeewin2", "zeewin"] {
-            fs::set_permissions(
-                queues.path().join(machine),
-                fs::Permissions::from_mode(0o000),
-            )
-            .unwrap();
-        }
-        let (chosen, said) = laptop.choose();
+        let kept = all.join("zeewin2", &who, SystemClock.now_ms()).unwrap();
+        let folder = queues.path().join("zeewin2");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
         let interrupt = Interrupt::default();
         let mut pace = Real::new(&interrupt, &laptop.context.env);
         let came = wait(
             Some(&all),
-            &chosen,
+            "zeewin2",
             &who,
             60,
             &mut || Ok(Ready::Go(Vec::new())),
             &mut pace,
             &mut |_| Ok(()),
         );
-        for machine in ["zeewin2", "zeewin"] {
-            fs::set_permissions(
-                queues.path().join(machine),
-                fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-        }
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         drop(kept);
-        assert_eq!(chosen, "zeewin", "{said}");
-        assert!(
-            said.contains("as zeewin2 is not free: could not read the queue in "),
-            "{said}"
-        );
         let error = came
             .err()
             .map(|error| error.to_string())
@@ -703,86 +582,6 @@ esac
             error.starts_with("could not take a place in the queue in "),
             "{error}"
         );
-    }
-
-    #[test]
-    fn the_default_is_zeewin2_while_it_is_free_and_says_so() {
-        let laptop = Laptop::new("free", "free 614");
-        assert_eq!(
-            laptop.choose(),
-            ("zeewin2".into(), "windows: on zeewin2\n".into())
-        );
-        let laptop = Laptop::new("none", "free 614");
-        assert_eq!(
-            laptop.choose().0,
-            "zeewin2",
-            "an Ubuntu that is down holds nothing"
-        );
-    }
-
-    #[test]
-    fn the_default_is_zeewin_while_zeewin2_is_not_free_and_says_why() {
-        for (zeelin, zeewin2, why) in [
-            (
-                "held",
-                "free 614",
-                "zeewin2 is busy: poker-lab's job holds it (~/.compile-lock/owner on zeelin), and no run goes while it does.",
-            ),
-            (
-                "free",
-                "free 30",
-                "zeewin2 is short of disk: a run needs 50 GiB free there, and it has 30.",
-            ),
-            ("free", "free 614\\nrun", "a run goes on there"),
-            (
-                "free",
-                "free 614\\nheld",
-                "its run lock is held by a program that is not a run of this runner (another tool's session)",
-            ),
-        ] {
-            let laptop = Laptop::new(zeelin, zeewin2);
-            assert_eq!(
-                laptop.choose(),
-                (
-                    "zeewin".into(),
-                    format!("windows: on zeewin, as zeewin2 is not free: {why}\n")
-                ),
-                "{zeelin} {zeewin2}"
-            );
-        }
-        let laptop = Laptop::new("stalled", "free 614");
-        let (chosen, said) = laptop.choose();
-        assert_eq!(chosen, "zeewin");
-        assert!(
-            said.starts_with("windows: on zeewin, as zeewin2 is not free: zeewin2 may be busy: zeelin answered, but not with whether poker-lab's job holds it (ssh ended with status 255: Connection timed out during banner exchange"),
-            "{said}"
-        );
-        let laptop = Laptop::new("free", "none");
-        let (chosen, said) = laptop.choose();
-        assert_eq!(chosen, "zeewin");
-        assert!(
-            said.starts_with("windows: on zeewin, as zeewin2 is not free: zeewin2 did not say what it has free (ssh ended with status 255"),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn a_stop_heard_while_the_default_is_chosen_chooses_nothing_and_says_nothing() {
-        // The Ctrl-C ended the probes with this program: zeewin2 is not "not free" for it (T-610).
-        for zeelin in ["killed", "down"] {
-            let laptop = Laptop::new(zeelin, "free 614");
-            let interrupt = Interrupt::default();
-            interrupt.raise();
-            let (chosen, said) = laptop.choose_with(&interrupt);
-            // A zeelin that is not running still leaves zeewin2 free, and the run goes on to
-            // look for the stop itself; one ended by the signal leaves it not free, and that
-            // is the stop.
-            if zeelin == "killed" {
-                assert_eq!((chosen, said.as_str()), (None, ""), "{zeelin}");
-            } else {
-                assert_eq!(chosen.map(|machine| machine.name), Some("zeewin2".into()));
-            }
-        }
     }
 
     #[test]
@@ -823,10 +622,9 @@ esac
 
 /// T-2007 round 3 (N1): zeewin2's account is its owner's own since 2026-11-22, so it is no test
 /// machine: a run there is given no `CONSENSFLOW_TEST_MACHINE`, and nothing the kit does writes or
-/// removes in that account's login store. A machine reached by `--host`, and zeewin, keep it.
+/// removes in that account's login store. A machine reached by `--host` keeps it.
 #[test]
 fn zeewin2_is_no_marked_test_machine_and_the_others_are() {
     assert!(!Machine::named("zeewin2").unwrap().marked);
-    assert!(Machine::named("zeewin").unwrap().marked);
     assert!(Machine::at("a-contributors-vm").marked);
 }

@@ -180,7 +180,7 @@ fn a_worker_that_reads_the_humans_keys_late_takes_their_yes_and_goes_on_after() 
 #[test]
 fn a_worker_the_human_said_yes_in_that_is_gone_before_the_next_look_still_has_its_yes_carried(
 ) -> Outcome {
-    // T-358's merge of turn-end with main, on zeewin (2026-10-23, and 8 of 48 copies of the
+    // T-358's merge of turn-end with main, on Windows (2026-10-23, and 8 of 48 copies of the
     // case above on its tree): a worker's window closes once its task is done, which can be
     // within the half second between two looks at the screen. The human's yes was banked
     // only by a look that saw the window's prompt, so the other window was never answered.

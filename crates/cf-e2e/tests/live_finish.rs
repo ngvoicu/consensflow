@@ -88,7 +88,7 @@
 //! cargo xtask live finish fake                     the rig's stand-in worker: no model, no quota
 //! cargo xtask live finish devin --keep             leaves the run's home and project where they are
 //! cargo xtask live finish -- --list                lists the steps
-//! cargo xtask windows --host zeewin -- cargo xtask live finish devin
+//! cargo xtask windows -- cargo xtask live finish devin
 //! ```
 //!
 //! The run fails when a worker's task did not end as it should have. Each worker has a

@@ -105,7 +105,7 @@ fn what_ssh_says_of_a_peer_it_gave_up_on_is_known_by_its_words() {
         assert!(!says_silence(line), "{line}");
     }
     assert!(went_silent(
-        "noise\nTimeout, server zeewin not responding.\n"
+        "noise\nTimeout, server winhost not responding.\n"
     ));
     assert!(!went_silent("noise\nmore noise\n"));
 }

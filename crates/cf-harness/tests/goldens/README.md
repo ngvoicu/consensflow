@@ -167,7 +167,7 @@ once, with the reason here and in the commit.
   the window switched to the conversation the new log names.
 
 - **A Codex window opened on a thread waits for its broker to name it**
-  (2026-10-20, zeewin's 2-hour live run of 2026-10-19: a Codex chief opened again
+  (2026-10-20, a 2-hour live run on Windows of 2026-10-19: a Codex chief opened again
   at rest after the app's restart read "starting" for 78 minutes, and nothing
   reached it). Node's `started` of a window opened on a thread answered at once,
   with no question of the broker, so a broker that never named the thread was
@@ -189,7 +189,7 @@ once, with the reason here and in the commit.
   `agent_thread_id`, and for a command's `aggregated_output` its `formatted_output`
   or its `stdout` and `stderr` joined. No rollout of Codex holds one of them in
   place of the usual name (619 rollouts on the Mac, 0.77 to 0.163.0, and 119 on
-  zeewin), so the Rust reader reads the usual names only
+  Windows), so the Rust reader reads the usual names only
   (`codex/record.rs`, `codex/record/fields.rs`). `records/` moved for it in one
   scenario of `sweep`: `sweep 7: codex/errored-task-complete.jsonl, record 8,
   payload.item.agent_thread_id nulled`. Node took the record's `id` for the

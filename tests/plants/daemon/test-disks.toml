@@ -1,5 +1,5 @@
 # What the commits of a ledger made for a test wait for: nothing, where the product's wait for the
-# disk (`crates/cf-ledger/src/ledger.rs`, `synchronous`). A commit waited for is a flush on Windows: on zeewin
+# disk (`crates/cf-ledger/src/ledger.rs`, `synchronous`). A commit waited for is a flush on Windows: there
 # the daemon's `pages_through_thousands_of_conversations`, which writes 20,000, took 63 s, and 14 s
 # without the wait (T-221, 2026-10-22).
 

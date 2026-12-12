@@ -7,7 +7,7 @@
 # (`crates/cf-panes/src/pty/conpty.rs`, `PROC_THREAD_ATTRIBUTE_JOB_LIST`): the program is the job's
 # from its first instruction (T-137, 3.0.6).
 #
-# The case is `pty::conpty::tests`, on zeewin: a launcher that starts a PING at once, with a
+# The case is `pty::conpty::tests`, on Windows: a launcher that starts a PING at once, with a
 # console of its own (`start "" /min`: one started with `/b` shares the window's console, whose own
 # end kills it whatever its job), and waits, its start held five seconds once it has been made (where the host used to put it in
 # its job), and the window's close. The moment the old code left was a few system calls long, where
@@ -31,11 +31,11 @@
 # value that is not Unicode goes too; a form that cannot be read is said once in the pane
 # host's log. A folder with a NUL in its name is refused before the folder is chosen.
 #
-# **Where each is caught.** A plant whose name says `(Windows: zeewin)` is of code only Windows
+# **Where each is caught.** A plant whose name says `(Windows)` is of code only Windows
 # compiles: a Mac runs no test of it, and reads it MISSED. Run them there:
-# `cargo xtask windows --host zeewin -- cargo xtask plants daemon "(Windows: zeewin)"`. The plant
+# `cargo xtask windows --machine zeewin2 -- cargo xtask plants daemon "windows job (Windows)"`. The plant
 # whose name says `(a Mac)` is of the audit of who may end a process, which reads the sources of
-# every system and is a module of the macOS process tree: zeewin runs no test of it, and reads it
+# every system and is a module of the macOS process tree: Windows runs no test of it, and reads it
 # MISSED. Every name holds `windows job`.
 
 [run]
@@ -43,7 +43,7 @@ panes-conpty = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "pty::c
 panes-audit = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "process_tree::audit::"]
 
 [[plant]]
-name = "windows job (Windows: zeewin): the launcher joins its job only once it runs, as portable-pty's start had it"
+name = "windows job (Windows): the launcher joins its job only once it runs, as portable-pty's start had it"
 meant = "a_child_a_launcher_starts_at_once_is_the_jobs_and_the_close_ends_it"
 runs = ["panes-conpty"]
 
@@ -70,7 +70,7 @@ replace = '''    std::thread::sleep(HOLD_STARTED.get());
 '''
 
 [[plant]]
-name = "windows job (Windows: zeewin): the launcher is started in no job"
+name = "windows job (Windows): the launcher is started in no job"
 meant = "a_child_a_launcher_starts_at_once_is_the_jobs_and_the_close_ends_it"
 runs = ["panes-conpty"]
 
@@ -90,7 +90,7 @@ find = "TerminateProcess(process.as_raw_handle(), 1)"
 replace = "TerminateProcess(process.as_raw_handle(), 2)"
 
 [[plant]]
-name = "windows job (Windows: zeewin): a window that fails as it opens is ended with its reader held"
+name = "windows job (Windows): a window that fails as it opens is ended with its reader held"
 meant = "a_window_whose_exit_watcher_fails_lets_go_of_its_output_before_its_console_is_closed"
 runs = ["panes-conpty"]
 
@@ -106,7 +106,7 @@ replace = """
 """
 
 [[plant]]
-name = "windows job (Windows: zeewin): the master closes its console before its ends of the pipes, as portable-pty did"
+name = "windows job (Windows): the master closes its console before its ends of the pipes, as portable-pty did"
 meant = "a_window_whose_exit_watcher_fails_lets_go_of_its_output_before_its_console_is_closed"
 runs = ["panes-conpty"]
 
@@ -128,7 +128,7 @@ struct Master {
 }"""
 
 [[plant]]
-name = "windows job (Windows: zeewin): a value that is not Unicode is left out of the environment"
+name = "windows job (Windows): a value that is not Unicode is left out of the environment"
 meant = "a_value_that_is_not_unicode_reaches_the_program_as_it_is"
 runs = ["panes-conpty"]
 
@@ -138,7 +138,7 @@ find = "let Some(value) = command.get_env(name) else {"
 replace = "let Some(value) = command.get_env(name).filter(|value| value.to_str().is_some()) else {"
 
 [[plant]]
-name = "windows job (Windows: zeewin): a library without a pseudoconsole stays loaded"
+name = "windows job (Windows): a library without a pseudoconsole stays loaded"
 meant = "a_library_without_a_pseudoconsole_is_let_go"
 runs = ["panes-conpty"]
 
@@ -148,7 +148,7 @@ find = "unsafe { FreeLibrary(module) };"
 replace = "let _ = (module, FreeLibrary);"
 
 [[plant]]
-name = "windows job (Windows: zeewin): a program with a NUL in its name is started"
+name = "windows job (Windows): a program with a NUL in its name is started"
 meant = "a_program_with_a_nul_in_its_name_is_refused"
 runs = ["panes-conpty"]
 
@@ -158,7 +158,7 @@ find = """    whole(named, "program")?;"""
 replace = """    let _ = named;"""
 
 [[plant]]
-name = "windows job (Windows: zeewin): an empty environment ends with one NUL"
+name = "windows job (Windows): an empty environment ends with one NUL"
 meant = "an_empty_environment_is_two_nuls"
 runs = ["panes-conpty"]
 
@@ -173,7 +173,7 @@ replace = """
 """
 
 [[plant]]
-name = "windows job (Windows: zeewin): the console inherits its cursor, and asks where it is"
+name = "windows job (Windows): the console inherits its cursor, and asks where it is"
 meant = "a_windows_console_does_not_ask_where_the_cursor_is"
 runs = ["panes-conpty"]
 
@@ -183,7 +183,7 @@ find = "                PSEUDOCONSOLE_RESIZE_QUIRK | PSEUDOCONSOLE_WIN32_INPUT_M
 replace = "                1 | PSEUDOCONSOLE_RESIZE_QUIRK | PSEUDOCONSOLE_WIN32_INPUT_MODE,"
 
 [[plant]]
-name = "windows job (Windows: zeewin): a pane closes its console before it lets go of its input"
+name = "windows job (Windows): a pane closes its console before it lets go of its input"
 meant = "a_window_killed_as_it_opens_lets_go_of_its_input_before_its_console_and_closes_in_its_bound"
 runs = ["panes-conpty"]
 
@@ -199,7 +199,7 @@ replace = """
 """
 
 [[plant]]
-name = "windows job (Windows: zeewin): the environment's names are the builder's Unicode ones alone"
+name = "windows job (Windows): the environment's names are the builder's Unicode ones alone"
 meant = "a_variable_only_the_builder_holds_whose_value_is_not_unicode_is_passed_on"
 runs = ["panes-conpty"]
 
@@ -215,7 +215,7 @@ replace = """    block_of(
     )"""
 
 [[plant]]
-name = "windows job (Windows: zeewin): a form that cannot be read is said each time"
+name = "windows job (Windows): a form that cannot be read is said each time"
 meant = "a_form_that_cannot_be_read_is_said_once_and_its_unicode_variables_go"
 runs = ["panes-conpty"]
 
@@ -227,7 +227,7 @@ find = """    if !said.get_or_insert_with(HashSet::new).insert(line.clone()) {
 replace = """    said.get_or_insert_with(HashSet::new).insert(line.clone());"""
 
 [[plant]]
-name = "windows job (Windows: zeewin): a folder with a NUL in its name is let through"
+name = "windows job (Windows): a folder with a NUL in its name is let through"
 meant = "a_folder_with_a_nul_in_its_name_is_refused"
 runs = ["panes-conpty"]
 

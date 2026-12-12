@@ -240,7 +240,7 @@ fn the_holders_of_a_conversation_are_the_live_claudes_that_show_it_but_a_parked_
 /// began after the file was last written: Windows gives a number back at once and to any
 /// program. That program is no Claude showing the conversation, and the next window on it is
 /// its only holder; read as a second holder, its record was "shared" and no answer of the next
-/// window's was taken for its task's result (zeewin, the live matrix's field7 and field6 pair,
+/// window's was taken for its task's result (the live matrix's field7 and field6 pair,
 /// T-1226). A Claude that began before its file was last written is the one that wrote it.
 #[test]
 fn a_status_file_whose_number_a_later_program_took_names_no_claude() {

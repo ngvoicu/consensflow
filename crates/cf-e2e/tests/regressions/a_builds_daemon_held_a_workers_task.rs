@@ -177,7 +177,7 @@ fn a_workers_build_that_leaves_its_daemon_running_has_its_task_done_and_the_daem
 /// The order the product keeps: the worker's answer is taken for T-1's result, and only
 /// then is its window closed, the turn's ending having left the daemon alone. On Windows
 /// that close comes at once and ends the daemon with the window, so the daemon may be
-/// gone by the time T-1 is seen done (zeewin, 2026-10-16: the case asserted it ran then,
+/// gone by the time T-1 is seen done (2026-10-16: the case asserted it ran then,
 /// and lost to the close); what says there that the ending never touched it is that it
 /// was never asked to end, and nothing was told of it. On the Mac it runs at T-1's end
 /// and past the close.

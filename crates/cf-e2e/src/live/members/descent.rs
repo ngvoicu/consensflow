@@ -837,7 +837,7 @@ fn image_folder(exe: &str) -> Option<String> {
 /// `listed` (Windows' table) with the parent Git Bash says for each Cygwin program whose own
 /// has gone ([`Link::Created::described`]). Git Bash's `sh` runs a program of its own kind from a
 /// script by forking a copy of itself, which starts the program and is gone by the time anyone
-/// looks (zeewin, 2026-10-21: the sleep of the `stuck` script, started by `sh ./script`, names a
+/// looks (2026-10-21: the sleep of the `stuck` script, started by `sh ./script`, names a
 /// parent that no process has). `ps -W` of the folder of the image the program runs (`ps`, asked
 /// once for each folder: its text, or none where there is no `ps` there) says its Cygwin parent,
 /// and which Windows process that is. That parent decides nothing by itself (T-2228): its numbers

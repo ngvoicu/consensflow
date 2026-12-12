@@ -440,7 +440,7 @@ fn held_whole_what_a_program_left_running_is_ended_once_it_has_ended() {
 #[cfg(unix)]
 #[test]
 fn held_whole_a_program_has_ended_when_it_exits_though_what_it_left_holds_its_streams() {
-    // zeewin, round 7, decision 8: a run held whole was read until its streams closed,
+    // Round 7, decision 8: a run held whole was read until its streams closed,
     // as long as a grandchild given them lived, and only then ended. Its child holds
     // them, and would write a moment later.
     let dir = tempfile::tempdir().unwrap();
@@ -596,7 +596,7 @@ fn held_whole_a_grandchild_started_at_once_is_in_the_job_and_ends_with_it() {
     // Both reviewers' look at round 5: the program ran before it was put in its job, and
     // what it started at once was not in it. It starts a grandchild at once, with none of
     // its streams, and ends at once; the grandchild would write a moment later. Round 7,
-    // decision 8 (zeewin): the grandchild inherits the program's streams as Windows hands
+    // decision 8: the grandchild inherits the program's streams as Windows hands
     // a child every handle it may inherit, and the run, read until they closed, ended
     // only with it, 3.24 s later.
     let dir = tempfile::tempdir().unwrap();

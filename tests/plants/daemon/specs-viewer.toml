@@ -16,7 +16,7 @@
 # Content-Security-Policy (`tauri.conf.json`), with a label sanitizer and a check of the drawing
 # behind it. One plant takes one rule out; a test of it fails. The daemon's plants run its tests
 # (`page::viewer::`, `page::tests::viewer`, the names of the page's operations in `cf-proto`, and
-# cf-process's `hand_over`); three run the door's tests on Windows, on zeewin (`viewer-windows`).
+# cf-process's `hand_over`); three run the door's tests on Windows (`viewer-windows`).
 # The page's arranging runs the Node tests of `app/ui/core/specs-folder.js`, and the rest the
 # browser's (`app/tests/specs-viewer.spec.mjs`, served under the app's policy, beside a server of
 # its own whose arrivals are what left the page, on fixture folders of each Specmint variant and
@@ -29,12 +29,12 @@ viewer-folder = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page
 # How the opener is handed a file and let go (cf-process).
 viewer-hand-over = ["cargo", "test", "--offline", "-p", "cf-process", "--lib", "hand_over"]
 # What Windows's sharing keeps out of a held folder, and a junction on the copies' way: the viewer's
-# tests on Windows, on zeewin, over ssh (`cargo xtask windows`), from a checkout whose app/.cache and
+# tests on Windows, over ssh (`cargo xtask windows`), from a checkout whose app/.cache and
 # resources are folders of its own.
-viewer-windows = ["cargo", "xtask", "windows", "--host", "zeewin", "--", "cargo", "test", "-p", "cf-daemon", "--lib", "page::viewer::"]
-# A short name given by hand, which takes zeewin's ssh shell to be an administrator's (the test is
+viewer-windows = ["cargo", "xtask", "windows", "--machine", "zeewin2", "--", "cargo", "test", "-p", "cf-daemon", "--lib", "page::viewer::"]
+# A short name given by hand, which takes the machine's ssh shell to be an administrator's (the test is
 # ignored elsewhere): `fsutil file setshortname`.
-viewer-windows-admin = ["cargo", "xtask", "windows", "--host", "zeewin", "--", "cargo", "test", "-p", "cf-daemon", "--lib", "short_name_given_by_hand", "--", "--ignored"]
+viewer-windows-admin = ["cargo", "xtask", "windows", "--machine", "zeewin2", "--", "cargo", "test", "-p", "cf-daemon", "--lib", "short_name_given_by_hand", "--", "--ignored"]
 # The operations over the bridge, and the fixture folders read as the page's stand-in answers.
 viewer-page = ["cargo", "test", "--offline", "-p", "cf-daemon", "--lib", "page::tests::viewer"]
 # The names of the page's operations, which the app forwards, and which of them wake the dispatcher.

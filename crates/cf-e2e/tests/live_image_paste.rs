@@ -175,7 +175,7 @@ fn ask(sum: (u32, u32)) -> String {
 
 /// Whether Claude Code makes attachments of the native paths of the machine's images where
 /// it is Windows, a drive letter and backslashes (`C:\Users\…\desk.png`). It does, in each
-/// of the shapes as on the Mac: the run on zeewin on 2026-10-22 (T-265), Claude Code 2.1.308,
+/// of the shapes as on the Mac: the run on Windows on 2026-10-22 (T-265), Claude Code 2.1.308,
 /// whose placeholders, wrapper and companion records were those of the Mac. A run that finds
 /// it does not is the answer changing, and says so in the shape's check.
 const WINDOWS_CONVERTS: bool = true;

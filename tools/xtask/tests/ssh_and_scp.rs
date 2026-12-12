@@ -309,7 +309,7 @@ fn the_rule_calls_a_command_that_runs_ssh_whatever_way_it_is_named() {
         "ls ~/.ssh",
         r#"cat > "$out/bin/ssh" <<WRAPPER"#,
         r#"chmod +x "$out/bin/relay.sh" "$out/bin/ssh""#,
-        r#"bash "$tool" "$tree" --machine zeewin cargo test"#,
+        r#"bash "$tool" "$tree" --machine zeewin2 cargo test"#,
     ] {
         assert!(!runs_ssh_or_scp(line), "{line}");
     }

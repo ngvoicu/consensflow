@@ -22,7 +22,7 @@
 //! - A chief at rest (`--rest`): a real harness is the chief, and its one member the
 //!   stand-in, as for a chief. A result of the member's is delivered to the chief,
 //!   and the app quits the moment the turn the chief takes on it ends, the member at
-//!   work on another task: zeewin's 2-hour run of 2026-10-19, where a Codex chief
+//!   work on another task: the 2-hour Windows run of 2026-10-19, where a Codex chief
 //!   opened again so read "starting" for good. The Resume brings the chief back on
 //!   its conversation, told nothing; it reads idle, and the member's next result
 //!   reaches it. Whether it came up by itself, or was given up and opened again (the

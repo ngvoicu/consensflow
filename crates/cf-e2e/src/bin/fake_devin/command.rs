@@ -50,7 +50,7 @@ pub fn start(
     // The `true` after it keeps the shell from becoming the command it runs: it stays a
     // shell that waits for it, as a harness's shell tool does. Windows has no `/bin/sh`: Devin's
     // shell there is Git Bash, which runs a command as `bash -c "<command>"` (its commands
-    // answer `/usr/bin/bash: line 1: …` on zeewin), and `sleep` is Git Bash's own. The host
+    // answer `/usr/bin/bash: line 1: …`), and `sleep` is Git Bash's own. The host
     // proves a turn's work by a shell that started it, which `cmd.exe` is none (`cf-panes`'
     // `background::work`: npm puts every server behind a `cmd /c`), so a command left under
     // `cmd` was never named at the window's close (T-1218; T-1207's stand-in ran it so).

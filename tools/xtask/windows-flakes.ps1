@@ -5,7 +5,7 @@
 # processes of its own, each ended by its own clock). It ends with the status of the loaded runs:
 # 0 if every one of them passed.
 #
-#   cargo xtask windows --host zeewin -- powershell -NoProfile -ExecutionPolicy Bypass `
+#   cargo xtask windows --machine zeewin2 -- powershell -NoProfile -ExecutionPolicy Bypass `
 #     -File tools\xtask\windows-flakes.ps1
 param(
   [int]$Runs = 20,

@@ -395,7 +395,7 @@ export class TerminalsView {
    * too, where the console host the app ships gives a window that reads key presses (Devin,
    * Codex) every character written to it as text whole. Written as win32-input-mode keys
    * instead, one such key makes that host hold every lone Escape after it, and the
-   * Escapes of an interrupt never arrive (T-548, zeewin).
+   * Escapes of an interrupt never arrive (T-548).
    */
   input(pane, data) {
     return this.#link.input(pane, data)

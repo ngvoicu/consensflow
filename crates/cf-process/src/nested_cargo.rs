@@ -16,7 +16,7 @@
 //! features may be used into the crate, and cargo watches the variable only for the packages
 //! whose build scripts ask it to, so a run with it set keeps the files of the others as an
 //! earlier run without it made them. `cargo test` ends with rustdoc, which meets a library it
-//! cannot load and says only "can't find crate" (E0463) of the first: `Doc-tests cf` on zeewin
+//! cannot load and says only "can't find crate" (E0463) of the first: `Doc-tests cf` on Windows
 //! (T-365, 2026-10-23).
 //!
 //! So the cargo a test starts is started as a shell would start it: in the environment of the

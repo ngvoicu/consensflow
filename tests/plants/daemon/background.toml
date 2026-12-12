@@ -61,7 +61,7 @@ panes-lib-close = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "clo
 panes-lib-cygwin = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "cygwin"]
 # What the Windows tests of a pane's job read of it, held on a list of members.
 panes-lib-job = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "leaving_tests::job"]
-# The job of a Windows window as a script of Git Bash's leaves it, on real processes (zeewin): the
+# The job of a Windows window as a script of Git Bash's leaves it, on real processes: the
 # parent of the script's sleep and the chain up from it (T-375).
 panes-lib-job-object = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "job_object::tests::"]
 panes-lib-job-pane = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "a_git_bash_scripts_sleep"]
@@ -84,7 +84,7 @@ panes-headless-window-ends = ["cargo", "test", "--offline", "-p", "cf-panes", "-
 panes-headless-possibly-left = ["cargo", "test", "--offline", "-p", "cf-panes", "--test", "headless", "a_window_closed_names_a_server"]
 panes-headless-not-named = ["cargo", "test", "--offline", "-p", "cf-panes", "--test", "headless", "a_window_closed_does_not_name"]
 # A Windows window whose program exits by itself, whose job is ended before its exit is
-# handed to the bridge (T-422, zeewin).
+# handed to the bridge (T-422).
 panes-handlers-windows-exit = ["cargo", "test", "--offline", "-p", "cf-panes", "--lib", "a_window_whose_program_exits_by_itself"]
 # The app's quit, which closes the windows within the grace they are given.
 app-test-quitting = ["cargo", "xtask", "app", "test", "quitting"]
@@ -109,7 +109,7 @@ e2e-lib-closing = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "live:
 e2e-lib-git-bash = ["cargo", "test", "--offline", "-p", "cf-e2e", "--lib", "process::tests::git_bash"]
 # T-15's shape: a command that never exits, and the final answer of the worker that left it.
 regression-never-exits = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "regressions", "a_command_that_never_exits"]
-# The same of a Devin worker whose command goes on reporting on its wire after its turn ended (zeewin, 2026-10-14).
+# The same of a Devin worker whose command goes on reporting on its wire after its turn ended (2026-10-14).
 regression-reporting-command = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "regressions", "a_command_that_goes_on_reporting"]
 # Claude Code's own status line, told as work its window left (T-42, 3.0.3, 2026-10-14): the three cases of its regression.
 regression-status-line = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "regressions", "claude_status_line"]
@@ -1027,7 +1027,7 @@ replace = '    if unsafe { kill(-process_group_id, signal | 0) } == 0 {'
 # What a Devin window reads as working, which decides whether a worker's answer is its task's
 # result at once: a command the turn left running may go on reporting while it runs, and what a
 # tool says of a call it began after its turn ended is no new work (a ping the worker left, on
-# zeewin, 2026-10-14: the window read as working and the task was never done).
+# Windows, 2026-10-14: the window read as working and the task was never done).
 
 [[plant]]
 name = "background: a command the turn left running that goes on reporting keeps its Devin window working"
@@ -1730,7 +1730,7 @@ replace = ""
 # The sleep of a script of Git Bash's, on real processes (T-375): the forked shell that started it is
 # there for some milliseconds after it, and the tests wait for it to go and look every few
 # milliseconds, so that they are about the repair of the parent it leaves and not about when they
-# looked. A Windows machine's plants (`cargo xtask windows --host zeewin -- cargo xtask plants daemon
+# looked. A Windows machine's plants (`cargo xtask windows --machine zeewin2 -- cargo xtask plants daemon
 # "background windows"`), skipped elsewhere.
 
 [[plant]]

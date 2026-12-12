@@ -477,7 +477,7 @@ impl Timed for std::os::unix::net::UnixStream {
 /// Whether a request to resume a thread goes unanswered: while the file
 /// `CF_TEST_CODEX_RESUME_HANGS` names is there. A window opened on a thread then
 /// never shows it, as a Codex chief opened again after the app's restart never did
-/// (zeewin, 2026-10-19), and once the file is gone the next window does.
+/// (2026-10-19), and once the file is gone the next window does.
 fn resume_hangs() -> bool {
     own_var("CF_TEST_CODEX_RESUME_HANGS").is_some_and(|file| std::path::Path::new(&file).exists())
 }

@@ -351,7 +351,7 @@ enum Held {
 
 /// How a program held whole ends (`capture_whole`): when it exits, whatever still
 /// holds its streams (a grandchild given them as Windows gives a child every handle it
-/// may inherit, which held a run as long as it lived, zeewin 2026-10-17), its streams
+/// may inherit, which held a run as long as it lived, 2026-10-17), its streams
 /// read meanwhile. Then what it left is ended (`end_the_rest`), and only then are its
 /// streams read to their ends, for a moment at most. Where it said too much or its
 /// time ran out, it is asked to end and forced as Node's is, and what it left with it.

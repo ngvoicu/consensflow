@@ -95,8 +95,8 @@ fn the_live_tests_are_one_command_whatever_their_names() {
     );
     assert_eq!(parsed("live"), "run live []");
     assert_eq!(
-        parsed("windows --host zeewin -- cargo xtask check"),
-        r#"run windows ["--host", "zeewin", "--", "cargo", "xtask", "check"]"#
+        parsed("windows --host zeewin2 -- cargo xtask check"),
+        r#"run windows ["--host", "zeewin2", "--", "cargo", "xtask", "check"]"#
     );
     assert_eq!(
         parsed("scrub-transcript a.jsonl b.jsonl"),

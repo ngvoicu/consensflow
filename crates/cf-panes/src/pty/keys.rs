@@ -251,7 +251,7 @@ mod conpty {
     /// only until it has parsed one such sequence (`EncounteredWin32InputModeSequence`,
     /// never reset; Calliope, T-607), and holds every one after it. After one mark typed
     /// as a key, the engine's round of Escapes reached a program that reads key events as
-    /// no key at all (zeewin, 2026-10-25), and no interrupt of Devin's or Codex's would
+    /// no key at all (2026-10-25), and no interrupt of Devin's or Codex's would
     /// stop it. If this fails, the host no longer holds them.
     #[test]
     fn after_one_key_in_win32_input_mode_the_console_host_holds_the_lone_escapes_the_engine_presses(

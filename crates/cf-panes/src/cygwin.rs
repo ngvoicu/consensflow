@@ -2,7 +2,7 @@
 //!
 //! A program of Git Bash's own kind (`sleep`, `grep`, `ls`: they run on Cygwin's layer) is
 //! started from a script by a forked copy of the shell, which starts it and has gone a few
-//! milliseconds after, when anyone looks (zeewin, 2026-10-21: the sleep of `sh ./script` names
+//! milliseconds after, when anyone looks (2026-10-21: the sleep of `sh ./script` names
 //! a parent that no process has; `exec sleep` and a job in the background do the same). So the
 //! parent Windows names for it is no process of the window's tree, and the chain of processes
 //! that run, up from it to the shell the harness started, which is what the host takes for a

@@ -716,7 +716,7 @@ fn seed_claude_trust_checked(config: &Path, home: &Owned, check_owner: bool) -> 
 
 /// A folder as Claude Code keeps it in the record of its projects (the keys of `projects` in
 /// its `.claude.json`): on Windows with `/` where the system writes `\` (its own
-/// `normalizePathForConfigKey`, read in 2.1.312; on zeewin and zeewin2 a suite that looked for
+/// `normalizePathForConfigKey`, read in 2.1.312; on zeewin2 a suite that looked for
 /// a yes under the system's separator found none), as the system writes it elsewhere.
 pub fn claude_project_key(folder: &str) -> String {
     project_key(folder, cfg!(windows))

@@ -77,7 +77,7 @@ fn a_task_cancelled_after_images_were_attached_to_the_words_that_resumed_it_has_
     cancelled_while_at_work(true)
 }
 
-// A task's `\n` is a line break, which a Windows path (`C:\Users\ngvoi\…`) has in it.
+// A task's `\n` is a line break, which a Windows path (`C:\Users\tester\…`) has in it.
 #[cfg(unix)]
 #[test]
 fn the_brief_a_window_is_handed_once_up_is_a_paste_whose_picture_is_attached_and_its_answer_is_the_result(

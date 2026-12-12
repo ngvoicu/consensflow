@@ -1,5 +1,5 @@
 //! The hold on a process, on the machine the tests run on: the Mac's, and Windows'
-//! handle on zeewin.
+//! handle.
 
 use std::time::Duration;
 

@@ -29,7 +29,7 @@ pub(crate) enum Reach {
 /// Windows the call returns once `taskkill` has. A process started through
 /// this crate is ended by its owner (`Child::terminate`, `Ender::force`,
 /// `Owned::end`), which holds the job it runs in: `taskkill` ends what it has
-/// read of a tree, and leaves what the tree starts meanwhile (zeewin, T-322)
+/// read of a tree, and leaves what the tree starts meanwhile (T-322)
 /// and what has lost its parent.
 pub fn terminate(pid: u32, how: Ending) {
     end(pid, how, Reach::Process, true, &Job::unheld());

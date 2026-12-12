@@ -174,7 +174,7 @@ pub fn stream(
 ///
 /// `said` is the status the machine gave in the last line of the output, if it
 /// gave one: it is the command's own, whatever ssh answered, which the machine's
-/// shell may turn into another (zeewin's PowerShell makes every failure 1). Where
+/// shell may turn into another (Windows PowerShell as the SSH shell makes every failure 1). Where
 /// it gave none, nothing is known of how the command ended but what ssh answered,
 /// and that is the answer if it is a failure ssh's own (ssh's 255 and a signal
 /// first wait for the stop that may have made them: ssh gets the Ctrl-C the

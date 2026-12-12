@@ -64,7 +64,7 @@ enum Rest {
 /// How long the window is to have been at rest, with nothing of the long command running,
 /// before an ask goes in: a window whose run of the long command was ended looked at rest
 /// for a moment and ran it again, and an ask pasted then went into that turn and was
-/// cancelled with it (zeewin, 2026-10-16).
+/// cancelled with it (2026-10-16).
 const STILL: Duration = Duration::from_secs(5);
 
 /// Whether an ask may go in, where the window runs the long command (`running`) and has
@@ -493,7 +493,7 @@ mod tests {
     fn an_ask_waits_for_a_run_of_the_long_command_to_end_by_itself_and_the_window_to_be_still() {
         // The window ran the long command again: ended alone, Devin ran it again in the same
         // turn, the window looked at rest for a moment, and the ask pasted then was
-        // cancelled with that turn (zeewin, 2026-10-16); and an interrupt for it cancelled
+        // cancelled with that turn (2026-10-16); and an interrupt for it cancelled
         // the turn of the ask (after-note's shell ask). The run is waited for, however long
         // the window was still before it.
         let secs = Duration::from_secs;

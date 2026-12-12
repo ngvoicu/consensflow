@@ -249,7 +249,7 @@ mod windows {
         // Both pings run once the shell has started its own; the look finds the
         // shell's ping itself. The shell's own command line says `-n 1002` too, and
         // a look that comes before the shell has started its ping finds no ping
-        // (zeewin, 2026-10-14).
+        // (2026-10-14).
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let found = listed(&table, &key);

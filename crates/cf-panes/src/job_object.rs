@@ -35,7 +35,7 @@
 //!
 //! A program of Git Bash's own kind that a script started (`sleep`, `grep`) names a parent that
 //! has gone, a forked copy of the shell (it goes a few milliseconds after the program has
-//! begun, T-375: on zeewin 13 ms, and 64 ms beside five computing threads for each core; a
+//! begun, T-375: 13 ms, and 64 ms beside five computing threads for each core; a
 //! look before that finds a parent that is a process of the job, a chain whole without the
 //! repair, and `ps` is asked for none): the parent
 //! `ps -W` of Git Bash says it has is given instead ([`repair_cygwin_parents`],
@@ -701,7 +701,7 @@ impl Process {
     }
 
     /// Whether the process ends within [`ENDING`]: one that was being ended as it was read
-    /// (T-906 on zeewin: a shell `Stop-Process` had ended, its path no longer to be read
+    /// (T-906: a shell `Stop-Process` had ended, its path no longer to be read
     /// while its last thread went) fails a read before its handle is signalled.
     fn ends_soon(&self) -> bool {
         // SAFETY: the handle is open, and was opened with the right to wait on it.

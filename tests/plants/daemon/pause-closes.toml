@@ -1,5 +1,5 @@
 # A pause never closes a window (T-1199, the owner's rule of 2026-11-03: "pause should never
-# close the window"; before it, from the zeewin long run of 2026-10-19, a window that ignored
+# close the window"; before it, from the Windows long run of 2026-10-19, a window that ignored
 # every round of Escape was closed). A window that ignores every round of a pause is kept,
 # its task paused, and whoever gave the task and the human are told once that it did not
 # stop, what it runs as far as ConsensFlow can tell (nothing it can see, for a hung harness),

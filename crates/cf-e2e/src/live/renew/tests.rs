@@ -16,8 +16,8 @@ fn a_run_is_on_a_test_machine_only_where_the_runner_says_which() {
     assert_eq!(TEST_MACHINE, "CONSENSFLOW_TEST_MACHINE");
     assert_eq!(machine().name(), "zeewin2");
     assert_eq!(
-        TestMachine::signalled(Some(" zeewin ")).unwrap().name(),
-        "zeewin"
+        TestMachine::signalled(Some(" winhost ")).unwrap().name(),
+        "winhost"
     );
     assert_eq!(TestMachine::signalled(None), None);
     assert_eq!(TestMachine::signalled(Some("")), None);

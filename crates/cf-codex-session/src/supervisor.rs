@@ -29,7 +29,7 @@
 //!
 //! Each program is started through cf-process's `start_owned`, which on Windows runs it in a job of
 //! its own: ending it ends everything it started, what it starts as it is ended included (its id
-//! alone, ended with `taskkill /T`, leaves those; zeewin, T-322). A program that ended of itself has
+//! alone, ended with `taskkill /T`, leaves those; T-322). A program that ended of itself has
 //! its job released, and what it left is left.
 
 use std::cell::RefCell;

@@ -1,6 +1,6 @@
 //! A pause that a hung worker ignored stranded its task.
 //!
-//! Seen on zeewin on 2026-10-19, in the two-hour live long run of the 3.0.5
+//! Seen on 2026-10-19, in the two-hour live long run of the 3.0.5
 //! candidate (main with B5 and T-442's fix), Pi 1.3.0 on Windows under a Codex
 //! chief. The worker's Pi was hung in a model request (its session's last write
 //! was its turn's tool results, nine minutes before) when the run paused its task,

@@ -1,7 +1,7 @@
 //! What ending a capture ends with it when its program is still starting programs: all of
 //! them, and what it starts as it is ended. `taskkill /T` reads the tree and then ends what
 //! it read, so a program that starts one every few milliseconds leaves the ones started
-//! after the read, each with a dead parent (zeewin, T-322: 21 to 50 of a loop's pings
+//! after the read, each with a dead parent (T-322: 21 to 50 of a loop's pings
 //! survived every one of 26 stops).
 //!
 //! Each test runs `keeps_starting_programs`, waits until it has started some, ends the

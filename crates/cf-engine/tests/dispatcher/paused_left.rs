@@ -1,6 +1,6 @@
 //! A paused task's window that stops at rest stays open, and what its turn left
 //! running runs on: the work in its tree, and what may be the window's outside it, a
-//! loop a tool shell detached (T-160's zeewin retry loop, paused for disk on 2026-10-22,
+//! loop a tool shell detached (T-160's retry loop, paused for disk on 2026-10-22,
 //! ran on 37 minutes with nobody told). ConsensFlow names it and ends none of it (the
 //! chief's decision of 2026-10-24, a detached job is reported, never ended; T-487).
 
@@ -41,7 +41,7 @@ fn a_pause_whose_window_stops_names_what_its_turn_left_running_once_and_ends_non
         total: 1,
         processes: vec![BackgroundProcess {
             pid: 4711,
-            command: "bash retry-zeewin.sh".to_owned(),
+            command: "bash retry-windows.sh".to_owned(),
         }],
         possibly_left: vec![PossiblyLeft {
             pid: 4242,
@@ -75,7 +75,7 @@ fn the_note_that_a_paused_window_stays_open_is_shown_on_its_line_and_never_typed
         total: 1,
         processes: vec![BackgroundProcess {
             pid: 4711,
-            command: "bash retry-zeewin.sh".to_owned(),
+            command: "bash retry-windows.sh".to_owned(),
         }],
         possibly_left: Vec::new(),
     }));
@@ -172,7 +172,7 @@ fn a_pause_resumed_before_its_window_stopped_says_nothing_of_what_it_left() {
         total: 1,
         processes: vec![BackgroundProcess {
             pid: 4711,
-            command: "bash retry-zeewin.sh".to_owned(),
+            command: "bash retry-windows.sh".to_owned(),
         }],
         ..Background::default()
     }));
@@ -202,7 +202,7 @@ fn a_pause_of_a_task_held_for_its_job_names_the_job_and_the_loop_it_left() {
         total: 1,
         processes: vec![BackgroundProcess {
             pid: 4711,
-            command: "bash retry-zeewin.sh".to_owned(),
+            command: "bash retry-windows.sh".to_owned(),
         }],
         possibly_left: vec![PossiblyLeft {
             pid: 4242,
@@ -215,7 +215,7 @@ fn a_pause_of_a_task_held_for_its_job_names_the_job_and_the_loop_it_left() {
     context.pass().unwrap();
     context.adapter.answer_leaving(
         "zeus",
-        "The zeewin run retries until it gets the queue",
+        "The Windows run retries until it gets the queue",
         Pending {
             agents: 0,
             jobs: 1,

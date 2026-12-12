@@ -119,7 +119,7 @@ const RELAUNCH_MAX_MS: i64 = 5 * 60_000;
 /// before it settles without the exit ([`Dispatcher::close_own_within`]). The pane host
 /// answers once the window's programs are gone: on the Mac in about 7 ms, and in the
 /// whole close grace ([`CLOSE_GRACE`], 10 s; 10.02 s measured) where the window leaves
-/// a job that ignores the request to end; on Windows (zeewin) in 2 to 10 ms, its tree
+/// a job that ignores the request to end; on Windows in 2 to 10 ms, its tree
 /// ended at once (T-77, `kill_answer_times_with_the_real_grace` in `cf-panes`). Three
 /// times the longest, derived from the grace so that the two move together (T-414 P3-6).
 const KILL_ANSWER_WAIT: Duration = Duration::from_secs(3 * CLOSE_GRACE.as_secs());
@@ -1300,7 +1300,7 @@ impl Dispatcher {
         let started = match started {
             // A window that never came up is given up, with its first message or
             // without one: a Codex chief opened again at rest after the app's restart
-            // has none, and read "starting" for good (zeewin, 2026-10-19). What it
+            // has none, and read "starting" for good (2026-10-19). What it
             // shows is asked first, for the screen goes with it, and its harness once
             // more after that: one that came up in that last moment is kept (Sol on
             // round 1 of the chief's restart).

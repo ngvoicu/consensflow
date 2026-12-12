@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 
-const NAME: &str = "ZEEWIN";
+const NAME: &str = "WINHOST";
 const NOTE: &str =
     "T-1's window closed with background work running, which its close ended: devin.exe; node.exe";
 
@@ -65,15 +65,15 @@ fn a_task_done_with_its_result_holding_the_output_and_nothing_said_of_work_passe
 #[test]
 fn the_output_may_be_in_any_case_and_between_marks_and_on_a_line_of_words() {
     for result in [
-        "ZEEWIN",
-        "zeewin",
-        "The machine is `zeewin`.",
-        "  Zeewin \n",
-        "hostname printed:\nZEEWIN",
+        "WINHOST",
+        "winhost",
+        "The machine is `winhost`.",
+        "  Winhost \n",
+        "hostname printed:\nWINHOST",
     ] {
         assert!(says(result, NAME), "{result}");
     }
-    for result in ["", "zee win", "the machine's name", "ZEEWI"] {
+    for result in ["", "win host", "the machine's name", "WINHOS"] {
         assert!(!says(result, NAME), "{result}");
     }
     // An output of two words is a phrase, whatever breaks the line between them.
@@ -108,7 +108,7 @@ fn every_way_the_task_fell_short_is_said_and_the_result_without_the_output_is_qu
     let problems = judge(&seen, NAME).unwrap_err();
     assert_eq!(
         problems,
-        ["the result does not hold what the command printed (ZEEWIN): I could not run it"]
+        ["the result does not hold what the command printed (WINHOST): I could not run it"]
     );
 }
 

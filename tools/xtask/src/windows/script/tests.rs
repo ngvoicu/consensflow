@@ -118,7 +118,6 @@ fn script(steps: &[&str], command: &str, env: &[(String, String)]) -> String {
         node: r"C:\Program Files\nodejs",
         machine: "zeewin2",
         marked: true,
-        limits: None,
     })
 }
 
@@ -231,7 +230,9 @@ fn what_a_powershell_said_on_its_error_stream_is_read_as_text_and_a_stream_with_
     let error = |text: &str| format!("<S S=\"Error\">{text}</S>");
     let stream = format!(
         "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">{}{}</Objs>",
-        error("Get-Content : The process cannot access the file &apos;C:\\a\\x_x005F_y&apos; because it is being used by another process._x000D__x000A_"),
+        error(
+            "Get-Content : The process cannot access the file &apos;C:\\a\\x_x005F_y&apos; because it is being used by another process._x000D__x000A_"
+        ),
         error("At line:5 char:1 &lt;here&gt;_x000D__x000A_"),
     );
     assert_eq!(
@@ -313,7 +314,9 @@ fn the_test_machine_marker_is_refused_as_an_env_word_in_any_case() {
             .to_string();
         assert_eq!(
             said,
-            format!("--env {name} says whether the machine is a test machine, which only the runner says, from the machine it runs on"),
+            format!(
+                "--env {name} says whether the machine is a test machine, which only the runner says, from the machine it runs on"
+            ),
         );
     }
     assert!(parse_env(&strings(&["CONSENSFLOW_TEST_MACHINE_NOT=1"])).is_ok());
@@ -684,7 +687,9 @@ fn powershell_ends_the_line_a_command_left_unfinished_before_it_says_how_it_went
     ] {
         let finally = text.rsplit_once("} finally {").unwrap().1;
         let folder = temporary.path().display().to_string().replace('\'', "''");
-        let script = format!("$ProgressPreference = 'SilentlyContinue'\n$runFolder = '{folder}'\n$recordable = $true\n$job = $null\n$held = $false\n$lock = $null\n{function}\ntry {{ {body} }} finally {{{finally}");
+        let script = format!(
+            "$ProgressPreference = 'SilentlyContinue'\n$runFolder = '{folder}'\n$recordable = $true\n$job = $null\n$held = $false\n$lock = $null\n{function}\ntry {{ {body} }} finally {{{finally}"
+        );
         let ran = process::capture(
             &Invocation::new("powershell", ".")
                 .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
@@ -740,7 +745,6 @@ fn script_of_run(id: &str) -> String {
         node: r"C:\Program Files\nodejs",
         machine: "zeewin2",
         marked: true,
-        limits: None,
     })
 }
 
@@ -918,7 +922,7 @@ fn a_command_whose_last_output_has_no_line_end_still_passes() {
     // The command's output goes to the stream as it writes it, so it may end inside a line
     // (`type` of a file with no final line end does, and the script's line was written onto
     // it: `marker of tree A== exit 0`, which is no exit line, and a pass was answered as 1,
-    // seen on zeewin 2026-10-22). The line the run ends by begins with a line feed, and
+    // seen on Windows 2026-10-22). The line the run ends by begins with a line feed, and
     // that is the only line of the script that is read back, so it is the only one that must.
     let text = bootstrap();
     assert!(
@@ -1035,7 +1039,6 @@ fn what_a_run_is_asked_for_is_in_the_run_script_and_the_bootstrap_does_not_depen
             node: r"C:\Program Files\nodejs",
             machine: "zeewin2",
             marked: true,
-            limits: None,
         }
     }
     let (plain, heavy) = (
@@ -1212,7 +1215,6 @@ fn longest(env: &[&str]) -> Script<'static> {
         node: r"C:\Program Files\nodejs",
         machine: "zeewin2",
         marked: true,
-        limits: None,
     }
 }
 
@@ -1319,50 +1321,6 @@ fn each_step_of_the_build_is_a_line_the_machines_shell_reads_whole() {
         let words: Vec<&str> = step.split(' ').collect();
         assert_eq!(command_line(&words), step);
     }
-}
-
-/// What a machine takes at once: the run script gives the process the builds' jobs and the tests'
-/// threads that machine's memory carries, before the steps and the command (T-585: zeewin, with 7 GB
-/// and 12 threads, had 0 GB free in both of its workspace runs, one of them 1,396 s and two lock
-/// cases failed on its time). A machine that carries all it is given says nothing, and a variable
-/// the run names itself, which is given after, wins.
-#[test]
-fn a_machine_that_takes_less_at_once_has_its_limits_given_before_the_steps_and_the_command() {
-    let limited = run_script(&Script {
-        limits: Some(Limits {
-            build_jobs: 4,
-            test_threads: 3,
-        }),
-        ..longest(&["CARGO_BUILD_JOBS=2"])
-    });
-    let at = |needle: &str| {
-        limited
-            .find(needle)
-            .unwrap_or_else(|| panic!("no {needle:?} in\n{limited}"))
-    };
-    let jobs = at("$env:CARGO_BUILD_JOBS = '4'");
-    let threads = at("$env:RUST_TEST_THREADS = '3'");
-    assert!(
-        limited.contains("== limits: CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=3"),
-        "{limited}"
-    );
-    let steps = at("foreach ($step in @(");
-    assert!(jobs < steps && threads < steps, "before the steps");
-    // The run's own variable is given after, so it is the command's.
-    let given = at("$env:CARGO_BUILD_JOBS = '2'");
-    assert!(
-        jobs < given && given < at("cmd /c \"$run 2>&1\""),
-        "{limited}"
-    );
-    // A machine with no limits says nothing of them.
-    let free = run_script(&Script {
-        limits: None,
-        ..longest(&[])
-    });
-    assert!(
-        !free.contains("RUST_TEST_THREADS") && !free.contains("== limits"),
-        "{free}"
-    );
 }
 
 /// A run is sent the steps that make sure of what its tests run on, after the build's steps and

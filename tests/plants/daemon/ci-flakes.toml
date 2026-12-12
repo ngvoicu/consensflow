@@ -24,7 +24,7 @@
 #     runner names its temp folder short (`C:\Users\RUNNER~1`), and the stand-in compared the
 #     folder trusted before, written whole, by its spelling (`crates/cf-e2e/src/bin/fake_agent/trust.rs`).
 #
-# A plant whose name says `(Windows: zeewin)` is of code only Windows compiles: a Mac runs no test
+# A plant whose name says `(Windows)` is of code only Windows compiles: a Mac runs no test
 # of it and reads it MISSED. Run it there, through the Windows runner.
 #
 # Every name holds `ci flakes`, so `npm run plants:daemon -- "ci flakes"` runs them all.
@@ -277,7 +277,7 @@ find = '''
 replace = ""
 
 [[plant]]
-name = "ci flakes (Windows: zeewin): the panes open their consoles with the system's host, whatever conpty.dll is beside them"
+name = "ci flakes (Windows): the panes open their consoles with the system's host, whatever conpty.dll is beside them"
 meant = "a_mark_reaches_a_program_that_reads_key_events_as_itself_written_as_text_or_as_a_key"
 runs = ["panes-keys"]
 

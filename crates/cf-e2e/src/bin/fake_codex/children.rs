@@ -9,7 +9,7 @@
 //! starts a program and ends at once, as a shell command that leaves a background program
 //! does, and the program has no parent left to be found by.
 //!
-//! Bounded, because a loop that is not has flooded a machine (zeewin, T-322: 15,800
+//! Bounded, because a loop that is not has flooded a machine (T-322: 15,800
 //! pings): [`STARTS`] programs at most, each running [`RUNS_FOR`] seconds unless it is
 //! ended. They are not waited for, nor ended when the server is: the case asks what the
 //! window's end left.
@@ -30,7 +30,7 @@ pub const LAUNCHER: &str = "--launcher";
 /// How many programs the server starts, at most: about six seconds of starting (10 ms apart, and
 /// the time each takes to start), against the second or so a window takes to end the server once
 /// the case has ended its TUI. At 80 the margin was 3: the window ended the server with 24 of its
-/// 80 started (zeewin, T-404), and a runner under load that took three times as long to react as it
+/// 80 started (T-404), and a runner under load that took three times as long to react as it
 /// took to start programs finished the loop first. At 200 it is 8; a program still alive at the
 /// end of 20 seconds is far past what a case waits for, and 200 are no flood (T-322 had 15,800).
 const STARTS: usize = 200;

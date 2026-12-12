@@ -1,5 +1,5 @@
-//! The cargo a test starts is started without the variables cargo gave the test (issue
-//! `zeewin-doc-tests-cf-cannot-find-cf-daemon`, T-365, 2026-10-23). `cargo test` gives each test the
+//! The cargo a test starts is started without the variables cargo gave the test (doc tests
+//! on Windows that could not find cf_daemon, T-365, 2026-10-23). `cargo test` gives each test the
 //! variables of its crate (`CARGO_MANIFEST_DIR`, `CARGO_PKG_NAME`...), a cargo the test starts takes
 //! them as its own, and a build script that watches one (`ring`'s does) makes it build the package
 //! and all that is over it again, over files of the build that runs the test: with

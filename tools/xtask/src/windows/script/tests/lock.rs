@@ -82,7 +82,6 @@ fn tarball(scratch: &Path, context: &Context, identity: &str, command: &str, id:
         node: r"C:\Program Files\nodejs",
         machine: "zeewin2",
         marked: false,
-        limits: None,
     });
     let into = scratch.join(id);
     fs::create_dir_all(&into).unwrap();
@@ -249,7 +248,6 @@ fn bootstrap_invocation(
         node: r"C:\Program Files\nodejs",
         machine: "zeewin2",
         marked: false,
-        limits: None,
     });
     let file = scratch.join(format!("run-{id}.ps1"));
     fs::write(&file, format!("{before}{sent}")).unwrap();
@@ -295,7 +293,7 @@ fn gits_usr_bin(env: &Env) -> PathBuf {
 
 /// How long a program a case holds lives if the case never ends it, in seconds: longer than
 /// any case takes on a machine under load (a case that took more than the minute the sleepers
-/// had found them gone, zeewin, 2026-10-25), and not for ever.
+/// had found them gone, 2026-10-25), and not for ever.
 const HELD_SECONDS: u32 = 300;
 
 /// A program a case started and waits on, ended when the case ends however it ends: a case
@@ -989,7 +987,7 @@ const SPAWNED_SECONDS: usize = 3;
 /// landed on a run was seen to find, and never a machine full: it was three thousand pings of
 /// twelve seconds, started as fast as the machine could, and under load a thousand and more
 /// were alive at once, the whole suite took four times as long, and other cases' PowerShells
-/// were starved of their start, zeewin and CI, 2026-10-24/25), and last one program that
+/// were starved of their start, on Windows and CI, 2026-10-24/25), and last one program that
 /// the run waits for, five minutes at the most, so that the run is there for the stop to land
 /// on however slow the machine is. `mark` is the address they ping; the wait between two
 /// starts is a ping of an address nothing answers, for a tenth of a second.
@@ -1008,7 +1006,7 @@ fn spawner(mark: &str, long: usize) -> Vec<u8> {
 
 #[test]
 fn a_stop_that_lands_while_the_run_is_starting_programs_leaves_none_of_them_running() {
-    // Seen on zeewin, 2026-10-23: the stop was `taskkill /T /F`, which reads the tree and then
+    // Seen on Windows, 2026-10-23: the stop was `taskkill /T /F`, which reads the tree and then
     // ends what it read, leaves first and the program that starts the others last (about 7 ms
     // each), and whatever is started while it goes on it never read. A stop that landed on a
     // run starting programs left 21 to 50 of them running, every time (and a single `ping -n 60` 7
@@ -1183,7 +1181,7 @@ fn a_stop_of_a_run_that_is_starting_programs_ends_no_program_that_is_not_the_run
             ended_otherwise.len()
         );
         // Some were started while the stop went on: how many depends on how fast the machine
-        // starts a program (8 in the 1.7 s of a stop under load, zeewin, 2026-10-25), and the
+        // starts a program (8 in the 1.7 s of a stop under load, 2026-10-25), and the
         // case proves nothing if none was.
         assert!(
             started >= 1,
@@ -1251,7 +1249,7 @@ fn a_stop_that_cannot_take_the_records_away_says_nothing_of_it() {
     // The run that ends by itself takes its records away too, and one that does so between the
     // stop's reading of the owner file and its removal of it, or holds it open, left PowerShell's
     // own "Cannot find path" / "being used by another process" on the stop's error stream (CI,
-    // and zeewin under load, 2026-10-25): the stop says nothing, whatever becomes of its records.
+    // and Windows under load, 2026-10-25): the stop says nothing, whatever becomes of its records.
     // The owner file is held open for reading by this test, so that it cannot be removed.
     use std::os::windows::fs::OpenOptionsExt;
 

@@ -935,7 +935,7 @@ fn a_renewals_record_is_taken_away_only_on_a_marked_test_machine() {
     );
     assert!(record.path().is_dir(), "taken on an unmarked account");
 
-    let marked = crate::live::renew::TestMachine::signalled(Some("zeewin"));
+    let marked = crate::live::renew::TestMachine::signalled(Some("winhost"));
     assert_eq!(
         door.remove_record_on(&record, marked.as_ref()),
         Removed::Removed(record.path())

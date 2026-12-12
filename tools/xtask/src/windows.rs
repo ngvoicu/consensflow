@@ -1,12 +1,11 @@
-//! `cargo xtask windows`: the Windows machines this checkout is tried on
-//! (`zeewin` and `zeewin2`, over ssh).
+//! `cargo xtask windows`: the Windows machine this checkout is tried on (`zeewin2`, over ssh).
 //!
-//! `--machine zeewin2|zeewin` names the machine, `--host` an ssh host (one of those names is
-//! that machine, with all it is asked; any other is reached as zeewin is), and with neither
-//! the run goes to zeewin2 while it is free and else to zeewin ([`machine`]: zeewin2 is
-//! Gabriel's laptop, and poker-lab's jobs hold it at times, which its Ubuntu beside it says; it
-//! is asked before a run is sent, and a run it refuses ends with 75 having sent nothing). Each
-//! machine is its own copy and its own lock: what follows holds on each.
+//! `--machine zeewin2` names the machine, `--host` an ssh host (zeewin2's name is that machine,
+//! with all it is asked; any other is reached as it is), and with neither the run goes to zeewin2
+//! ([`machine`]: zeewin2 is Gabriel's laptop, and poker-lab's jobs hold it at times, which its
+//! Ubuntu beside it says; it is asked before a run is sent, and a run it refuses ends with 75
+//! having sent nothing). Each machine is its own copy and its own lock: what follows holds on
+//! each.
 //!
 //! `windows` runs a command on a Windows machine, over SSH, on this working tree
 //! as it is now: every tracked file, and new ones not ignored, go over as one
@@ -65,7 +64,7 @@
 //! connection went silent is ended there as a stop's is, if the machine can be asked (that ssh is
 //! bounded too), and says whether it was: a machine that cannot be reached keeps the run, and
 //! the lock with it, as above; the next run is told that a run goes on there and waits for it in
-//! its queue (`windows-silent.sh` shows it on zeewin). A `--host` that was never reached fails
+//! its queue (`windows-silent.sh` shows it). A `--host` that was never reached fails
 //! on its host key instead of asking for it: `BatchMode`.
 //!
 //! A run frees the machine before it says how it ended: its records and its lock go first
@@ -98,9 +97,7 @@
 //! no report: T-627), and the console host beside the `debug` and the `release` builds, where
 //! cargo puts the tests' PATH (a copy where nobody had built ran the panes on Windows' own
 //! console host and read Alt as key 18: T-487). A step that cannot be done ends the run with its
-//! status, saying what it needed, and the command is not run on what happens to be there. A
-//! machine that takes less at once than it has ([`machine::Limits`]: zeewin, 7.4 GB) gives the run
-//! `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`, which a variable the run names itself overrides.
+//! status, saying what it needed, and the command is not run on what happens to be there.
 //!
 //! Two scripts are sent. The bootstrap goes on ssh's command line, which holds 8,000
 //! characters of it ([`script::ENCODED_LIMIT`]) and is the same for every run but for
@@ -129,15 +126,15 @@
 //!
 //! The status is said by the script, as the last line it writes (`== exit N`),
 //! and not taken from ssh, because what ssh answers is the machine's shell's.
-//! Measured on zeewin, whose SSH server's default shell is PowerShell
+//! Measured on a machine whose SSH server's default shell is PowerShell
 //! (`HKLM\SOFTWARE\OpenSSH\DefaultShell` is
 //! `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`):
 //!
-//! - `ssh zeewin "cmd /c exit 7"` ends with 1, with no runner involved, and so
-//!   does `ssh zeewin "powershell -NoProfile -NonInteractive -Command exit 75"`;
+//! - `ssh <machine> "cmd /c exit 7"` ends with 1, with no runner involved, and so
+//!   does `ssh <machine> "powershell -NoProfile -NonInteractive -Command exit 75"`;
 //! - a script sent as this one is, which wrote `last=7` and ended with `exit
 //!   $LASTEXITCODE`, ended ssh with 1, and the lock's own `exit 75` did too;
-//! - `ssh zeewin 'powershell -NoProfile -NonInteractive -Command "exit 7"; exit
+//! - `ssh <machine> 'powershell -NoProfile -NonInteractive -Command "exit 7"; exit
 //!   $LASTEXITCODE'` ended with 7: the outer PowerShell answers 1 for any
 //!   command whose last program failed, and keeps the status only if it is
 //!   told to.
@@ -220,7 +217,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         words: &["windows"],
         about: "Run a command on the Windows machine this checkout is tried on, over ssh",
-        usage: "[--machine zeewin2|zeewin | --host HOST] [--build] [--dir DIR] [--in DIR] [--wait MINUTES] [--env NAME=VALUE ...] -- <command ...>",
+        usage: "[--machine zeewin2 | --host HOST] [--build] [--dir DIR] [--in DIR] [--wait MINUTES] [--env NAME=VALUE ...] -- <command ...>",
         run: Run::Native(windows),
     },
 
@@ -346,16 +343,7 @@ fn windows(context: &Context, args: &[OsString], console: &mut Console) -> Resul
     let mut options = Options::parse(args).map_err(Failure::Usage)?;
     run::check(&options).map_err(|refusal| Failure::Usage(refusal.to_string()))?;
     let interrupt = Interrupt::listen()?;
-    let Some(machine) = on(
-        context,
-        &mut options.machine,
-        &options.dir,
-        console,
-        &interrupt,
-    )?
-    else {
-        return Ok(STOPPED);
-    };
+    let machine = options.machine.get_or_insert_with(Machine::laptop).clone();
     match fetch::run_keeping(context, &machine, &options, console, &interrupt) {
         Ok(Outcome::Exited(status) | Outcome::NotStarted(status)) => Ok(status),
         Ok(Outcome::Refused(_)) => Ok(run::REFUSED),
@@ -365,24 +353,4 @@ fn windows(context: &Context, args: &[OsString], console: &mut Console) -> Resul
             Ok(error.status())
         }
     }
-}
-
-/// The machine a run goes to: the one `asked` names, or the default, which is then written into
-/// it ([`machine::choose`], which says which). None if a stop was heard while it was chosen.
-fn on(
-    context: &Context,
-    asked: &mut Option<Machine>,
-    dir: &str,
-    console: &mut Console,
-    interrupt: &Interrupt,
-) -> io::Result<Option<Machine>> {
-    let machine = match asked {
-        Some(machine) => machine.clone(),
-        None => match machine::choose(context, dir, console, interrupt)? {
-            Some(machine) => machine,
-            None => return Ok(None),
-        },
-    };
-    *asked = Some(machine.clone());
-    Ok(Some(machine))
 }

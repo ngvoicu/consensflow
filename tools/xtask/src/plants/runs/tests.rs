@@ -1032,7 +1032,7 @@ test('another fails', () => {
 
 /// Where the Playwright fixtures of these tests go, in the checkout `root` (where the specs
 /// find `@playwright/test`): built from its parts, so that a path Playwright says of one,
-/// with the system's own separator, is the path built here (zeewin, 2026-10-17).
+/// with the system's own separator, is the path built here (Windows, 2026-10-17).
 fn plants_fixtures(root: &Path) -> PathBuf {
     ["app", "src-tauri", "target", "plants-fixtures"]
         .iter()
@@ -3115,7 +3115,7 @@ fn the_state_of_a_checkout_is_its_commit_and_the_bytes_of_what_changed_and_nothi
 fn no_plant_is_tried_in_a_checkout_git_says_nothing_of_and_one_is_checked_there() {
     // Both reviewers' look at round 6: one state for a checkout git says nothing of let
     // a clean pass of another state stand, and a state of its own each time made every
-    // plant UNSTABLE on zeewin. Plants need git; `--check` does not.
+    // plant UNSTABLE on Windows. Plants need git; `--check` does not.
     assert!(on_path("node"), "node is not on the PATH");
     let (_folder, checkout, plant) = tried_by(words(&[
         "node",

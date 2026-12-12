@@ -3,7 +3,7 @@
 # fails here. It is for the Windows runner's own tests (`windows::script`), which start
 # PowerShell, ping and cmd by the dozen:
 #
-#   cargo xtask windows --host zeewin -- powershell -NoProfile -ExecutionPolicy Bypass `
+#   cargo xtask windows --machine zeewin2 -- powershell -NoProfile -ExecutionPolicy Bypass `
 #     -File tools\xtask\windows-load.ps1 -Runs 20 -Filter windows::script
 #
 # The load is a fixed number of processes, every one of them ended by its own clock: `-Burners`

@@ -27,8 +27,6 @@ use std::hash::{BuildHasher, Hasher};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use super::machine::Limits;
-
 mod templates;
 use templates::{
     JOB_SOURCE, PACKAGES_JS, PACKAGES_TEMPLATE, REMOTE, REPORTS, RUN_TEMPLATE, STOP, SWEEP_TEMPLATE,
@@ -97,7 +95,7 @@ pub const RUN: &str = ".windows-run.ps1";
 /// reads it; a folder is kept whole and not looked into). Every other file there that
 /// the list of what went over ([`SYNCED`]) does not name is removed after the unpack,
 /// wherever it came from: a run of another tree left 87 files there no sync listed,
-/// which a test of the `cli` suite named (zeewin, 2026-10-16).
+/// which a test of the `cli` suite named (2026-10-16).
 pub const KEPT: [&str; 19] = [
     // The run's own: the list of what went over, the tree's identity, the sweep and the run
     // script (the tarball holds them beside the files, and the list names the files only),
@@ -203,9 +201,13 @@ pub enum Refusal {
     EnvNotAscii(String),
     #[error("--env {0} is given twice")]
     EnvTwice(String),
-    #[error("--env {0} says whether the machine is a test machine, which only the runner says, from the machine it runs on")]
+    #[error(
+        "--env {0} says whether the machine is a test machine, which only the runner says, from the machine it runs on"
+    )]
     EnvMarker(String),
-    #[error("the script for the machine is {length} characters encoded, and its shell reads {ENCODED_LIMIT} at most: use a shorter --dir")]
+    #[error(
+        "the script for the machine is {length} characters encoded, and its shell reads {ENCODED_LIMIT} at most: use a shorter --dir"
+    )]
     TooLong { length: usize },
 }
 
@@ -394,8 +396,6 @@ pub struct Script<'a> {
     /// Whether the machine is a test machine, with an account and a login store of its own
     /// ([`super::machine::Machine::marked`]): only then is the command given [`TEST_MACHINE`].
     pub marked: bool,
-    /// What the machine takes at once, if less than all it has ([`Limits`]).
-    pub limits: Option<Limits>,
 }
 
 /// The bootstrap: the run's own tarball ([`upload_name`]) unpacked into `dir` under the
@@ -421,8 +421,8 @@ pub struct Script<'a> {
 /// and a PATH with Git's `usr\bin` before System32 (CI's Git Bash puts it there) gives
 /// Git's GNU tar, which takes `C:\…` for a host to reach and ends 2 before anything is
 /// unpacked (CI run 39896583469, six cases of the lock). The other programs the scripts
-/// call by name, `cmd`, `git` and `taskkill`, are none of Git's `usr\bin` (Git 2.55 on
-/// zeewin, 2026-10-23: it holds `tar`, `find`, `sort`, `timeout`, `hostname`, `whoami`,
+/// call by name, `cmd`, `git` and `taskkill`, are none of Git's `usr\bin` (Git 2.55,
+/// 2026-10-23: it holds `tar`, `find`, `sort`, `timeout`, `hostname`, `whoami`,
 /// `ssh`, `scp` and `gzip`), and `git` is wanted wherever it is found.
 ///
 /// The unpack is `-xmzf`: each file is given the time of the unpack (`-m`,
@@ -491,7 +491,6 @@ pub fn run_script(script: &Script) -> String {
             ("tarball", &upload_name(script.dir, script.id)),
             ("command_file", COMMAND_FILE),
             ("marker", &marker_of(script)),
-            ("limits", &limits_of(script.limits)),
             ("steps", &steps.join(", ")),
             ("prepare", &prepare.join(", ")),
             ("given", &given),
@@ -518,23 +517,6 @@ fn marker_of(script: &Script) -> String {
     }
 }
 
-/// The lines of the run script that give the process what the machine takes at once: the jobs of
-/// the builds and the threads of the tests, said in the output, before any step or command. A
-/// variable the run names (`--env`) is given after them, and is the command's.
-fn limits_of(limits: Option<Limits>) -> String {
-    let Some(Limits {
-        build_jobs,
-        test_threads,
-    }) = limits
-    else {
-        return String::new();
-    };
-    format!(
-        "$env:CARGO_BUILD_JOBS = '{build_jobs}'\n$env:RUST_TEST_THREADS = '{test_threads}'\n\
-         Write-Output \"== limits: CARGO_BUILD_JOBS={build_jobs} RUST_TEST_THREADS={test_threads} (what this machine takes at once)\"\n"
-    )
-}
-
 /// The sweep ([`SWEEP`]), which the run's script reads and runs in its own scope once
 /// the tarball is unpacked, with `$dir` the copy's folder: every file of the copy that
 /// the list of what went over does not name is removed, and every folder that is then
@@ -557,7 +539,7 @@ fn limits_of(limits: Option<Limits>) -> String {
 ///   the link is removed: what it points at is no file of the copy.
 /// - Files and folders are removed by .NET's `Delete`, which asks nothing (PowerShell's
 ///   `Remove-Item` asks before it takes a folder, and a run cannot answer: it stopped a
-///   run on zeewin, 2026-10-16), a file's read-only mark taken away first.
+///   run, 2026-10-16), a file's read-only mark taken away first.
 /// - A folder [`KEPT`] names is not walked: the build folder holds hundreds of thousands
 ///   of files.
 /// - And `.runs`, which is kept as well ([`RUNS_KEPT_DAYS`]), by the same pass with its own
@@ -573,7 +555,7 @@ fn limits_of(limits: Option<Limits>) -> String {
 ///   tree that matched). (This is the same hash [`crate::windows::tree::identity`] makes.)
 /// - Then the copy is made a checkout of git's whose one commit is what went over, so
 ///   that what a run changes in it can be told (the plants' runner asks git, and a copy
-///   git says nothing of told it nothing: every plant was UNSTABLE on zeewin, 2026-10-17):
+///   git says nothing of told it nothing: every plant was UNSTABLE, 2026-10-17):
 ///   its repository made the first time and kept ([`KEPT`]), with git's line ends left as
 ///   they are (`core.autocrlf false`, kept in it, so that what git says later of a file
 ///   is of its bytes as they were added); its index emptied and given the files the list
@@ -673,7 +655,7 @@ fn fill(template: &str, parts: &[(&str, &str)]) -> String {
 /// what its lockfile says gets its own `npm ci`, among the run's steps, and a line that says why.
 /// It ends the question the build's `npm ci` answers, for the runs that do not build: `--build`
 /// installs the packages and a run without it used whatever an earlier build had installed, saying
-/// nothing (12 UI plants failed on zeewin, 2026-10-17, "Could not resolve mermaid").
+/// nothing (12 UI plants failed, 2026-10-17, "Could not resolve mermaid").
 ///
 /// It makes the packages so and does not refuse, as [`PREPARE_STEPS`] does for the crates and the
 /// console host: a copy that nobody has built in is not left to run on what happens to be there,

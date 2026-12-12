@@ -545,8 +545,8 @@ fn off_windows_the_app_never_comes_in_front_for_a_drop() {
     );
 }
 
-/// On Windows, against the volume the tests write to (`cargo xtask app test file_drop` on
-/// zeewin). Where the volume keeps no 8.3 names a test says so, and why, and asserts nothing.
+/// On Windows, against the volume the tests write to (`cargo xtask app test file_drop`).
+/// Where the volume keeps no 8.3 names a test says so, and why, and asserts nothing.
 #[cfg(windows)]
 mod on_windows {
     use std::os::windows::ffi::OsStrExt;

@@ -803,7 +803,7 @@ mod tests {
         // An agent that runs a command by `%ComSpec% /c` (cmd.exe) has one that starts
         // anything past cmd's own (`powershell -Command Start-Process …`, the
         // brief of the live suite's second step) found on the `PATH` or "not recognized"
-        // (T-379, zeewin, where the rig's `PATH` ended at `System32`).
+        // (T-379, where the rig's `PATH` ended at `System32`).
         let expected = [
             r"C:\WINDOWS\System32",
             r"C:\WINDOWS",
@@ -816,7 +816,7 @@ mod tests {
         assert_eq!(system_folders(true, false, None)[0], r"C:\Windows\System32");
     }
 
-    /// The field shape (T-379, zeewin): a command interpreter started in the rig's
+    /// The field shape (T-379): a command interpreter started in the rig's
     /// environment, as an agent's shell tool starts one, finds `powershell`.
     #[cfg(windows)]
     #[test]

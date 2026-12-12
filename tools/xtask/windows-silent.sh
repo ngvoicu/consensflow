@@ -1,5 +1,5 @@
 #!/bin/bash
-# windows-silent.sh <tree> [seconds]: what a run's connection that goes silent leaves on zeewin (T-804). A run of
+# windows-silent.sh <tree> [seconds]: what a run's connection that goes silent leaves on a Windows machine (T-804). A run of
 # `ping -n <seconds> 127.0.0.1` (300 by default) goes through the lead tool as any run does, over an ssh whose
 # connection is made through a relay (`nc`) that is stopped (SIGSTOP) once the command has said its first word: the
 # peer then says nothing and answers nothing, and ssh gives it up after the bounds of the runner (`reach.rs`: 135 s
@@ -15,7 +15,7 @@ T=${WINDOWS_TREES:-/Users/gabrielvoicu/Projects/ngvoicu/consensflow-trees}
 tool=${WINDOWS_FROM_TREE:-/Users/gabrielvoicu/Projects/ngvoicu/consensflow-sme/operations/lead-tools/windows-from-tree.sh}
 out=${WINDOWS_SILENT_OUT:-$T/.runs/windows-silent}
 tree=$1; seconds=${2:-300}
-machine=zeewin
+machine=zeewin2
 rm -rf "$out"; mkdir -p "$out/bin" "$out/state"
 log=$out/run.log; poll=$out/poll.log; second=$out/second.log; times=$out/times.log
 : > "$poll"; : > "$times"

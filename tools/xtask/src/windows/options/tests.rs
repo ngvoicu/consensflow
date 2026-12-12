@@ -12,9 +12,9 @@ fn run(line: &str) -> Result<Options, String> {
 #[test]
 fn a_host_and_a_command_are_all_a_run_needs_and_the_rest_is_the_usual() {
     assert_eq!(
-        run("--host zeewin -- npm run live:paste"),
+        run("--host winhost -- npm run live:paste"),
         Ok(Options {
-            machine: Machine::named("zeewin"),
+            machine: Some(Machine::at("winhost")),
             build: false,
             dir: "consensflow-build".into(),
             inside: ".".into(),
@@ -54,8 +54,8 @@ fn a_machine_is_named_or_a_host_given_and_with_neither_the_default_is_chosen_whe
     assert_eq!(named.machine, Machine::named("zeewin2"));
     assert!(named.machine.and_then(|machine| machine.shared).is_some());
     assert_eq!(
-        run("--machine=zeewin -- x").unwrap().machine,
-        Machine::named("zeewin")
+        run("--machine=zeewin2 -- x").unwrap().machine,
+        Machine::named("zeewin2")
     );
     assert_eq!(run("-- npm test").unwrap().machine, None);
     assert_eq!(run("--build npm test").unwrap().machine, None);
@@ -74,11 +74,7 @@ fn a_host_that_is_a_machines_name_is_that_machine_with_its_guards_and_its_node()
         assert!(machine.shared.is_some(), "{line}");
         assert_eq!(machine.node, r"$env:USERPROFILE\cf-tools\node", "{line}");
     }
-    // zeewin is the same machine whichever way it is named; any other host is reached as it is.
-    assert_eq!(
-        run("--host zeewin -- x").unwrap().machine,
-        Machine::named("zeewin")
-    );
+    // Any other host is reached as it is.
     assert_eq!(
         run("--host box -- x").unwrap().machine,
         Some(Machine::at("box"))
@@ -88,12 +84,12 @@ fn a_host_that_is_a_machines_name_is_that_machine_with_its_guards_and_its_node()
 #[test]
 fn every_option_is_read_by_name_with_its_value_after_it_or_after_an_equals_sign() {
     let options = run(
-        "--host=zeewin --build --dir build-2 --in=app/src-tauri --env A=1 --env=B=x=y -- cargo test",
+        "--host=winhost --build --dir build-2 --in=app/src-tauri --env A=1 --env=B=x=y -- cargo test",
     )
     .unwrap();
     assert_eq!(
         (options.machine.clone(), options.build),
-        (Machine::named("zeewin"), true),
+        (Some(Machine::at("winhost")), true),
         "{options:?}"
     );
     assert_eq!(options.dir, "build-2");
@@ -111,7 +107,7 @@ fn every_option_is_read_by_name_with_its_value_after_it_or_after_an_equals_sign(
 
 #[test]
 fn the_command_is_what_follows_the_first_double_dash_as_it_was_written() {
-    let options = run("--host zeewin -- cargo xtask live paste -- --help --build -x").unwrap();
+    let options = run("--host winhost -- cargo xtask live paste -- --help --build -x").unwrap();
     assert_eq!(
         options.command,
         strings(&["cargo", "xtask", "live", "paste", "--", "--help", "--build", "-x"])
@@ -121,7 +117,7 @@ fn the_command_is_what_follows_the_first_double_dash_as_it_was_written() {
 
 #[test]
 fn the_command_begins_at_the_first_word_that_is_no_option_when_there_is_no_double_dash() {
-    let options = run("--host zeewin --build cargo test --build").unwrap();
+    let options = run("--host winhost --build cargo test --build").unwrap();
     assert!(options.build);
     assert_eq!(options.command, strings(&["cargo", "test", "--build"]));
 }
@@ -130,11 +126,11 @@ fn the_command_begins_at_the_first_word_that_is_no_option_when_there_is_no_doubl
 fn what_is_missing_or_wrong_is_refused_in_words() {
     for (line, said) in [
         (
-            "--host zeewin",
+            "--host winhost",
             "windows takes the command to run there after a --",
         ),
         (
-            "--host zeewin --",
+            "--host winhost --",
             "windows takes the command to run there after a --",
         ),
         (
@@ -143,10 +139,10 @@ fn what_is_missing_or_wrong_is_refused_in_words() {
         ),
         (
             "--machine laptop -- x",
-            "--machine is one of zeewin2, zeewin, not laptop",
+            "--machine is one of zeewin2, not laptop",
         ),
         (
-            "--machine zeewin2 --host zeewin -- x",
+            "--machine zeewin2 --host winhost -- x",
             "--machine and --host name the same thing: give one",
         ),
         ("--host= -- x", "--host is an ssh host, not an empty word"),
@@ -162,37 +158,37 @@ fn what_is_missing_or_wrong_is_refused_in_words() {
             "--host --build -- x",
             "--host takes a value (to start one with a dash: --host=-value)",
         ),
-        ("--host zeewin --build=1 -- x", "--build takes no value"),
+        ("--host winhost --build=1 -- x", "--build takes no value"),
         (
             "--host=-oProxyCommand=x -- cmd",
             "--host is an ssh host, not an option of ssh: -oProxyCommand=x",
         ),
-        ("--host zeewin --nope -- x", "unknown option: --nope"),
-        ("--host zeewin -x -- x", "unknown option: -x"),
+        ("--host winhost --nope -- x", "unknown option: --nope"),
+        ("--host winhost -x -- x", "unknown option: -x"),
         (
-            "--host zeewin --dir a/b -- x",
+            "--host winhost --dir a/b -- x",
             "--dir is a folder name: a/b",
         ),
-        ("--host zeewin --dir .. -- x", "--dir is a folder name: .."),
-        ("--host zeewin --dir . -- x", "--dir is a folder name: ."),
+        ("--host winhost --dir .. -- x", "--dir is a folder name: .."),
+        ("--host winhost --dir . -- x", "--dir is a folder name: ."),
         (
-            "--host zeewin --in ../x -- x",
+            "--host winhost --in ../x -- x",
             "--in is a folder of the copy: ../x",
         ),
         (
-            "--host zeewin --in a/../b -- x",
+            "--host winhost --in a/../b -- x",
             "--in is a folder of the copy: a/../b",
         ),
         (
-            "--host zeewin --in a;b -- x",
+            "--host winhost --in a;b -- x",
             "--in is a folder of the copy: a;b",
         ),
         (
-            "--host zeewin --env NOVALUE -- x",
+            "--host winhost --env NOVALUE -- x",
             "--env is NAME=VALUE, a variable's name and what to give it: NOVALUE",
         ),
         (
-            "--host zeewin --env A=1 --env A=2 -- x",
+            "--host winhost --env A=1 --env A=2 -- x",
             "--env A is given twice",
         ),
     ] {
@@ -206,7 +202,7 @@ fn what_is_missing_or_wrong_is_refused_in_words() {
 fn a_word_that_is_no_text_is_refused_not_changed() {
     use std::os::unix::ffi::OsStringExt;
 
-    let mut args = words("--host zeewin --");
+    let mut args = words("--host winhost --");
     args.push(OsString::from_vec(vec![b'a', 0xff]));
     assert_eq!(
         Options::parse(&args).unwrap_err(),

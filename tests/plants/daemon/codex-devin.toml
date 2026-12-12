@@ -2,7 +2,7 @@
 # Calliope's review T-607). What the human types into a Devin or Codex window on Windows goes as
 # it was typed: the console host the app ships gives such a window every character written as
 # text whole, and a key written in win32-input-mode instead makes that host hold every lone
-# Escape after it, so no interrupt reached the window (zeewin, 2026-10-25). Codex's
+# Escape after it, so no interrupt reached the window (2026-10-25). Codex's
 # `config.toml` is read again only when its size or modification time changed. The live kit's
 # long command is the process whose command line ends with its mark: a Codex member's TUI,
 # whose first message quotes the command, is not it. One plant takes one rule out; a test of it

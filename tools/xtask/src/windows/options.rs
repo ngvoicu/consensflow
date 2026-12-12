@@ -70,10 +70,10 @@ impl Options {
 }
 
 const USAGE: &str = "windows takes the command to run there after a --: \
-    cargo xtask windows [--machine zeewin2|zeewin | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>";
+    cargo xtask windows [--machine zeewin2 | --host <ssh host>] [--build] [--wait MINUTES] [--env NAME=VALUE] -- <command>";
 
 /// The machine the words name: by `--machine`, one of [`NAMES`]; by `--host`, an ssh host
-/// reached as zeewin is (it is given to `ssh` and `scp` as a word, so it may not be one that
+/// reached as it is (it is given to `ssh` and `scp` as a word, so it may not be one that
 /// they would take for an option), unless it is one of [`NAMES`], which is that machine with
 /// its guards and its Node (the laptop is poker-lab's too); none when they name neither, and
 /// never both.

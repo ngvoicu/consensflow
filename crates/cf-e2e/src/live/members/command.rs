@@ -218,7 +218,7 @@ fn ticking_script(ticks: u64, every_ms: u64) -> String {
 /// exactly the command's words and nothing after them. A shell's line that ends with the
 /// command runs it too (`/bin/sh -c "$0" "$@" sleep 119`). Windows' PowerShell starts a
 /// program it finds on the `PATH` by its path, and the line of a `ping -n 120 127.0.0.1`
-/// it ran is `"C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1` (zeewin, 2026-10-16). A
+/// it ran is `"C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1` (2026-10-16). A
 /// command that names its program by a path (`/sbin/ping`, as the Mac's member is told
 /// it, T-1117) is run by a line that names it by any path, or bare.
 pub fn runs_command(line: &str, command: &str) -> bool {
@@ -537,7 +537,7 @@ mod tests {
             "/bin/sh -c \"$0\" \"$@\" sleep 119",
             "sleep 119"
         ));
-        // As PowerShell started it on zeewin: its path quoted, the name in capitals, `.exe`.
+        // As PowerShell started it on Windows: its path quoted, the name in capitals, `.exe`.
         assert!(runs_command(
             r#""C:\WINDOWS\System32\PING.EXE" -n 120 127.0.0.1"#,
             ping

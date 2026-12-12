@@ -267,7 +267,7 @@ fn the_daemon_stays_up_delivers_every_task_and_logs_nothing_wrong_while_several_
 /// printed (T-139, the rig's capture was unbounded: every byte a window printed was kept
 /// for the rig's life, and a failure's report made a string of each of its lines). What
 /// this process holds once the window is done, and at its peak as the rig makes the report
-/// a failed case leaves of it, stays under [`CAPTURE_LIMIT_MB`]: zeewin has 7 GB.
+/// a failed case leaves of it, stays under [`CAPTURE_LIMIT_MB`].
 #[cfg(unix)]
 #[test]
 #[ignore = "opt-in: cargo xtask test load (npm run load)"]

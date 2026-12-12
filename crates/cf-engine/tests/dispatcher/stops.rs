@@ -129,7 +129,7 @@ fn told(context: &Context, project: i64) -> [Vec<String>; 2] {
 }
 
 /// The window at work on T-1 ignores every key, as a harness hung in a model
-/// request does (Pi on zeewin's long run, 2026-10-19): T-1 is paused and its three
+/// request does (Pi in a long live run on Windows, 2026-10-19): T-1 is paused and its three
 /// rounds are pressed, three seconds apart. The pane it was pressed into.
 fn ignored_three_rounds(context: &Context, project: i64) -> Pane {
     context.adapter.busy("zeus");
@@ -266,7 +266,7 @@ fn a_task_resumed_while_its_window_ignores_the_rounds_has_its_words_go_into_that
     context.adapter.busy("zeus");
     context.pause_task(project, 1);
     context.pass().unwrap();
-    // The chief resumes it at once, as zeewin's did 16 s after its pause: the words
+    // The chief resumes it at once, as the live run's did 16 s after its pause: the words
     // wait for a window at rest, which this one is not.
     context.resume_task(project, 1, "Carry on");
     for _ in 0..3 {

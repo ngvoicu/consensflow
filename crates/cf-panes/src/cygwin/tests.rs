@@ -1,6 +1,6 @@
 use super::*;
 
-/// What Git Bash's `ps -W` said on zeewin (2026-10-21) while `bash -c "sh ./plain.sh"` ran a
+/// What Git Bash's `ps -W` said (2026-10-21) while `bash -c "sh ./plain.sh"` ran a
 /// script that ran `sleep 40`: a Windows program is listed by a number that is its Windows
 /// number plus 0x400000 and a parent of 0, a Cygwin program by a number of its own, its parent
 /// that Cygwin number, and its Windows number in the fourth column.

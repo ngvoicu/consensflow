@@ -2603,7 +2603,7 @@ fn keeps_its_record(fake: &Rc<FakeAdapter>, handle: &'static str) {
     }));
 }
 
-/// zeewin's 2-hour live run of 2026-10-19: a Codex chief whose turn ended a second
+/// A 2-hour live run on Windows of 2026-10-19: a Codex chief whose turn ended a second
 /// before the app's restart was opened again at rest, on its thread, with nothing to
 /// begin a turn; its broker never named the thread, and its lane read "starting" for
 /// the 78 minutes left while its worker's result waited for it. A launch whose window

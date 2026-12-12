@@ -1,4 +1,4 @@
-# The live suites' support on a Windows user's machine (zeewin, Windows 11, 2026-10-16), whose
+# The live suites' support on a Windows user's machine (Windows 11, 2026-10-16), whose
 # tests of cf-e2e failed where CI's `windows-latest` never runs them (CI runs cf-e2e's
 # `daemon`, `rig`, `regressions` and `cli` tests and its library, not the `live_*` ones):
 #
@@ -203,7 +203,7 @@ replace = "    pid.parse::<u64>().ok().map(|_| process)"
 
 # What the `stuck` case reads of the machine's processes (T-2, T-75): a program is listed by
 # its path, with backslashes, and in double quotes where it holds a space (Git Bash's `sh.exe`
-# on zeewin, 2026-10-21; since T-1137 the script is Node's, `"C:\Program Files\nodejs\node.exe"
+# on Windows, 2026-10-21; since T-1137 the script is Node's, `"C:\Program Files\nodejs\node.exe"
 # ./ignore-signals-cf-stops-live.cjs`).
 [[plant]]
 name = "live windows: the stuck case reads a program's path with a slash only"
