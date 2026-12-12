@@ -1,8 +1,8 @@
 #!/bin/sh
-# ConsensFlow's installer for macOS:
+# ConsensFlow 3 installer from the repository root for macOS:
 #
-#     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh
-#     curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh -s -- --alpha
+#     sh install/install.sh
+#     sh install/install.sh --alpha
 #
 # It reads the release from the update feed the app reads (stable/latest.json,
 # or alpha/latest.json with --alpha, on the feeds branch of the repository), or takes the one --version names, and installs
@@ -76,8 +76,8 @@ usage() {
     "$cat" <<'HELP'
 Install ConsensFlow on this Mac.
 
-    curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh
-    curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh -s -- [options]
+    sh install/install.sh
+    sh install/install.sh [options]
 
 Options:
   --alpha            the latest alpha (the alpha update channel)
@@ -548,7 +548,7 @@ main() {
     case "$system" in
         Darwin) ;;
         Linux) refuse "ConsensFlow is made for macOS and Windows only; there is no Linux build." ;;
-        *) refuse "ConsensFlow is made for macOS and Windows only, not $system. On Windows, run in PowerShell: irm https://consensflow.ngvoicu.dev/install.ps1 | iex" ;;
+        *) refuse "ConsensFlow is made for macOS and Windows only, not $system. On Windows, run in PowerShell: .\install\install.ps1" ;;
     esac
     if [ "$("$sysctl" -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
         refuse "ConsensFlow for Mac is made for Apple silicon (M1 and later); this Mac has an Intel processor."

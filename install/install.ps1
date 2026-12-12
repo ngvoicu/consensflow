@@ -1,6 +1,6 @@
-# ConsensFlow's installer for Windows:
+# ConsensFlow 3 installer from the repository root for Windows:
 #
-#     irm https://consensflow.ngvoicu.dev/install.ps1 | iex
+#     .\install\install.ps1
 #
 # It reads the release from the update feed the app reads (stable/latest.json,
 # or alpha/latest.json on the feeds branch of the repository, with $env:CONSENSFLOW_CHANNEL = 'alpha'), or takes the one
@@ -46,7 +46,7 @@
 #
 # or as arguments to the script itself:
 #
-#     & ([scriptblock]::Create((irm https://consensflow.ngvoicu.dev/install.ps1))) --alpha
+#     .\install\install.ps1 --alpha
 #     ... --version 3.0.7      ... --help
 #
 # Uninstall: Settings > Apps > Installed apps > ConsensFlow > Uninstall, or run
@@ -86,8 +86,7 @@
     $usage = @'
 Install ConsensFlow on this PC.
 
-    irm https://consensflow.ngvoicu.dev/install.ps1 | iex
-    & ([scriptblock]::Create((irm https://consensflow.ngvoicu.dev/install.ps1))) [options]
+    .\install\install.ps1 [options]
 
 Options:
   --alpha            the latest alpha (the alpha update channel)
@@ -139,7 +138,7 @@ remove everything.
     # PowerShell 7 runs on Linux and macOS too: $IsWindows is there, and false.
     if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
         if ($IsLinux) { Stop-CfInstall 'ConsensFlow is made for macOS and Windows only; there is no Linux build.' }
-        Stop-CfInstall 'this is the installer for Windows. On a Mac, run in Terminal: curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh'
+        Stop-CfInstall 'this is the installer for Windows. On a Mac, run in Terminal: sh install/install.sh'
     }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64') { Stop-CfInstall "ConsensFlow for Windows is made for x64 (64-bit Intel and AMD) processors; this PC's is $arch." }

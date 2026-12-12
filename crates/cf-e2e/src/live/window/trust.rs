@@ -29,6 +29,7 @@ const ENTER: [u8; 1] = [13];
 /// The choice that trusts the folder.
 const YES: &str = "Yes, I trust this folder";
 const YES_ADD: &str = "Yes, add it";
+const NO_ADD: &str = "No, start without it";
 const ADD_TITLE: &str = "Adding a new directory:";
 const ADD_QUESTION: &str = "This session";
 
@@ -45,7 +46,9 @@ fn asks_to_trust(screen: &str) -> bool {
     pattern::once(&ASKS, r"(?i)trust this folder").is_match(screen)
         || (screen.lines().any(|line| line.trim() == ADD_TITLE)
             && screen.lines().any(|line| line.trim().ends_with(YES_ADD))
-            && screen.lines().any(|line| line.trim().ends_with("No, exit")))
+            && screen
+                .lines()
+                .any(|line| line.trim().ends_with("No, exit") || line.trim().ends_with(NO_ADD)))
 }
 
 /// The choice of the question that the `❯` is on, if the screen shows one.
@@ -53,7 +56,7 @@ fn chosen(screen: &str) -> Option<String> {
     static CHOSEN: OnceLock<Regex> = OnceLock::new();
     pattern::once(
         &CHOSEN,
-        r"❯\s*(?:\d+\.\s*)?(No, exit|Yes, I trust this folder|Yes, add it)",
+        r"❯\s*(?:\d+\.\s*)?(No, exit|No, start without it|Yes, I trust this folder|Yes, add it)",
     )
     .captures_iter(screen)
     .last()
@@ -80,7 +83,9 @@ fn added_by_run(screen: &str, argv: &[String]) -> bool {
         line.strip_prefix('❯').unwrap_or(line).trim() == words
     };
     let (Some(no), Some(yes)) = (
-        after.iter().rposition(|line| choice(line, "No, exit")),
+        after
+            .iter()
+            .rposition(|line| choice(line, "No, exit") || choice(line, NO_ADD)),
         after.iter().rposition(|line| choice(line, YES_ADD)),
     ) else {
         return false;
@@ -92,9 +97,11 @@ fn added_by_run(screen: &str, argv: &[String]) -> bool {
     if no <= end
         || yes <= end
         || no.abs_diff(yes) != 1
-        || after[last + 1..]
-            .iter()
-            .any(|line| !line.trim().is_empty() && !line.contains("Enter to confirm"))
+        || after[last + 1..].iter().any(|line| {
+            !line.trim().is_empty()
+                && !line.contains("Enter to confirm")
+                && line.trim() != "enter to confirm · esc to exit"
+        })
         || !matches!(selected, Some(at) if at == no || at == yes)
     {
         return false;
@@ -260,7 +267,7 @@ pub fn claude(rig: &Rig, argv: &[String], folder: &Path) -> Result<&'static str>
             if chosen(&current).as_deref() == Some(yes) {
                 break;
             }
-            if added && chosen(&current).as_deref() != Some("No, exit") {
+            if added && !matches!(chosen(&current).as_deref(), Some("No, exit" | NO_ADD)) {
                 kill();
                 return Err(Error::Daemon(
                     "the added-directory choice was not readable; no further key was pressed"
@@ -316,6 +323,27 @@ mod tests {
             "❯ No, exit\n  Yes, add it"
         };
         format!("Adding a new directory:\nC:\\run\\role\nThis session hasn't worked here before. Is this a directory you created or one you trust?\nClaude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run\ncommands, and so can the git settings of its repository. Your answer holds for this session. Starting Claude Code in\nthis directory and trusting it there lasts, and covers its whole repository or everything below it.\nSecurity guide\n{choices}\nEnter to confirm · Esc to cancel")
+    }
+
+    #[test]
+    fn final_308_new_added_folder_choices_still_require_a_run_owned_argument() {
+        let own = crate::door::made("added-trust-new-").unwrap();
+        let name = own.path().to_string_lossy().to_string();
+        let args = ["--add-dir".to_owned(), name.clone()];
+        for (on_yes, choice) in [(false, "No, start without it"), (true, YES_ADD)] {
+            let screen = added_screen(on_yes)
+                .replace(r"C:\run\role", &name)
+                .replace("No, exit", "No, start without it")
+                .replace(
+                    "Enter to confirm · Esc to cancel",
+                    "enter to confirm · esc to exit",
+                );
+            assert!(asks_to_trust(&screen));
+            assert_eq!(chosen(&screen).as_deref(), Some(choice));
+            assert!(added_by_run(&screen, &args));
+            assert!(!added_by_run(&screen, &[]));
+            assert!(!added_by_run(&screen.replace(&name, "other"), &args));
+        }
     }
 
     #[test]

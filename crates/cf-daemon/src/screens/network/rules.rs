@@ -54,11 +54,13 @@ mod methods {
     }
 
     #[expect(clippy::disallowed_methods)]
+    #[allow(deprecated, reason = "exercise the lint on this forbidden constructor")]
     fn a_config_on_the_default_provider() {
         let _ = rustls::ClientConfig::builder();
     }
 
     #[expect(clippy::disallowed_methods)]
+    #[allow(deprecated, reason = "exercise the lint on this forbidden constructor")]
     fn a_config_on_the_default_provider_with_versions() {
         let _ = rustls::ClientConfig::builder_with_protocol_versions(&[]);
     }

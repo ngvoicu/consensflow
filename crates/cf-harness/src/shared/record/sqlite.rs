@@ -114,11 +114,7 @@ fn first(statement: &mut Statement<'_>, params: impl Params) -> Result<Option<Ro
 }
 
 fn names(statement: &Statement<'_>) -> Vec<String> {
-    statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    statement.column_names().map(str::to_owned).collect()
 }
 
 /// A row as `node:sqlite` hands it to JavaScript: its columns by name, in

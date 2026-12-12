@@ -261,11 +261,7 @@ fn read_from(db: &Connection, file: &Path) -> Result<Ledger> {
         let rows = db
             .prepare(&select)
             .and_then(|mut select| {
-                let columns: Vec<String> = select
-                    .column_names()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
+                let columns: Vec<String> = select.column_names().map(ToString::to_string).collect();
                 select
                     .query_map([], |row| {
                         columns

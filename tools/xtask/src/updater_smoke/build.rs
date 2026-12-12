@@ -1,7 +1,7 @@
 //! What the updater smoke builds: the installed apps (the bridge, the flip
 //! release and 3.0.5, each exported from its release tag) and the update (this
 //! checkout, which ships no Node), each with the run's public key, and the update
-//! with the next version (a release's for 3.0.5, an alpha's for the others). All are given by the build's own override
+//! with the next version (a release's for stable builds, an alpha's for the others). All are given by the build's own override
 //! (`tauri build --config`), a file in the run's folder: the product's
 //! configuration (`tauri.conf.json`) is never written, and a build with no
 //! override is the product's own.
@@ -37,22 +37,25 @@ pub const BRIDGE_TAG: &str = "v3.0.0-alpha.81";
 /// (identity, version, `cli/bin/cf`, the seal), with the live app's identity spelled `!=` as the
 /// export rewrites it. Its ledger is at schema 19.
 pub const STABLE_305_TAG: &str = "v3.0.5";
+/// The last Stable before the removal of worktrees, on its own release branch.
+pub const STABLE_307_TAG: &str = "v3.0.7";
 
 /// The releases an app can be installed from, and what each is: the daemon its
 /// app starts in a home that has not taken the way back, and whose `cf setup`
 /// wrote the terminal's command (Node's, which names the bundled Node and its
 /// `cf.mjs`, or the native `cf`'s, which names the `cf` and nothing else), and
-/// whether it is a stable (3.0.5), whose channel takes no pre-release.
+/// whether it is a stable (3.0.5 or 3.0.7), whose channel takes no pre-release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
     Bridge,
     Flip,
     Stable305,
+    Stable307,
 }
 
 impl Release {
     /// Every release, as the table of them has them.
-    pub const ALL: [Self; 3] = [Self::Bridge, Self::Flip, Self::Stable305];
+    pub const ALL: [Self; 4] = [Self::Bridge, Self::Flip, Self::Stable305, Self::Stable307];
 
     /// The name the options and the reports use.
     pub fn name(self) -> &'static str {
@@ -60,6 +63,7 @@ impl Release {
             Self::Bridge => "bridge",
             Self::Flip => "flip",
             Self::Stable305 => "3.0.5",
+            Self::Stable307 => "3.0.7",
         }
     }
 
@@ -72,14 +76,14 @@ impl Release {
     pub fn daemon(self) -> Kind {
         match self {
             Self::Bridge => Kind::Node,
-            Self::Flip | Self::Stable305 => Kind::Native,
+            Self::Flip | Self::Stable305 | Self::Stable307 => Kind::Native,
         }
     }
 
     /// Whether its app is a stable's, on Stable's channel, which takes a release and no
     /// pre-release: the update it is given is built as one ([`super::versions::release_update_version`]).
     pub fn stable(self) -> bool {
-        self == Self::Stable305
+        matches!(self, Self::Stable305 | Self::Stable307)
     }
 
     /// Whose `cf setup` wrote the terminal's command.

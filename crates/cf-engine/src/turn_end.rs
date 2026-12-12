@@ -763,6 +763,20 @@ impl Dispatcher {
             return Ok(Turn::Held);
         }
         record.held.borrow_mut().reset();
+        // A model can return nothing but control tokens after a compaction. Preserve
+        // the transcript, pause and notify the requester, just as on a lost window.
+        if !has_words(&answers.final_run)
+            && answers
+                .final_run
+                .items()
+                .iter()
+                .any(|item| !item.commentary && only_control_tokens(&item.text))
+        {
+            let why = "the last answer contained only model control tokens";
+            self.stall(project, &thread.task, why, why, None, false)?;
+            self.changed();
+            return Ok(Turn::Open);
+        }
         // Its last words ask the chief, or wait for its answer: they are a question, not
         // the work done. The task waits for the chief's `cf answer`, as for any question
         // its window asks; its window stays (T-1119). A lead's task is asked of the lead by
@@ -790,11 +804,26 @@ impl Dispatcher {
             self.changed();
             return Ok(Turn::Asked);
         }
-        // Its last words say it ends its turn to wait for its own work, which nothing here is
-        // pending for and nothing wakes it from: no result. It is told once, as the window
-        // rests, to go on and wait inside its turn; the requester is told nothing, and a
-        // second such end is the result (T-1923). Work its harness named as retired by a
-        // close is the Resume's (T-405): the old answer is the result, with that said.
+        // A closed window may have ended a background job. Never mistake its
+        // waiting line for a completed result. A real report beside a retired
+        // server still reaches the requester with the caveat below.
+        if pending.retired > 0
+            && waits::retired_wait(&words_of(&answers.final_run))
+            && !go_on_told(&thread, participant)
+        {
+            self.seams.ledger.borrow_mut().note(
+                project.id,
+                &NewNote {
+                    from: None,
+                    to: participant.handle.clone(),
+                    task: Some(thread.task.number),
+                    body: waits::retired_note(thread.task.number),
+                },
+            )?;
+            self.changed();
+            return Ok(Turn::Open);
+        }
+        // An ordinary wait is likewise sent on once (T-1923).
         if pending.retired == 0
             && ends_to_wait(&words_of(&answers.final_run))
             && !go_on_told(&thread, participant)
@@ -1836,12 +1865,37 @@ impl Words for Run<'_> {
     }
 }
 
-/// Whether the turn wrote any words of its own (what [`words_of`] would put in place of).
+/// Keep literal markup, symbols and zero as answers. Only recognized model delimiters
+/// with no other content count as an empty result.
+fn only_control_tokens(text: &str) -> bool {
+    const TOKENS: &[&str] = &[
+        "<end_of_image>",
+        "<start_of_image>",
+        "<end_of_turn>",
+        "<start_of_turn>",
+        "<|endoftext|>",
+        "<|im_end|>",
+        "<|im_start|>",
+        "<|eot_id|>",
+        "<|end_of_text|>",
+    ];
+    let mut rest = js::trim(text);
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let Some(after) = TOKENS.iter().find_map(|token| rest.strip_prefix(*token)) else {
+            return false;
+        };
+        rest = js::trim(after);
+    }
+    true
+}
+
 fn has_words(final_run: &(impl Words + ?Sized)) -> bool {
-    final_run
-        .items()
-        .iter()
-        .any(|item| !item.commentary && !js::trim(&item.text).is_empty())
+    final_run.items().iter().any(|item| {
+        !item.commentary && !js::trim(&item.text).is_empty() && !only_control_tokens(&item.text)
+    })
 }
 
 /// The words of a final answer, in the items it was written in: each trimmed, a blank

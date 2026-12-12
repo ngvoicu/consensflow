@@ -106,6 +106,25 @@ pub(crate) fn ends_to_wait(words: &str) -> bool {
     })
 }
 
+/// With evidence of an interrupted job, a short status line is also a wait.
+pub(super) fn retired_wait(words: &str) -> bool {
+    let last = plain(&last_paragraph(&without_blocks(words)));
+    ends_to_wait(words)
+        || [
+            "waiting for ",
+            "waiting on ",
+            "still waiting ",
+            "i'm waiting ",
+            "i am waiting ",
+        ]
+        .iter()
+        .any(|prefix| last.starts_with(prefix))
+}
+
+pub(super) fn retired_note(number: i64) -> String {
+    format!("{GO_ON_NOTE_BEGINS}. T-{number}: the window closed and background work may have stopped. Check what finished and whether anything is still running before repeating any work. Go on where you stopped and report the result.")
+}
+
 /// The note that sends the member on: the first words are [`GO_ON_NOTE_BEGINS`].
 pub(crate) fn go_on_note(number: i64) -> String {
     format!(

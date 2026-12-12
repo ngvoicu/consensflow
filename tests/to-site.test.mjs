@@ -208,3 +208,11 @@ describe("the site beside this repository's folder", () => {
     assert.equal(ran.status, 0, ran.out)
   })
 })
+
+test('CF3 instructions never invoke the CF4 installers', () => {
+  for (const file of [path.join(ROOT, 'README.md'), ...SCRIPTS]) {
+    const text = readFileSync(file, 'utf8')
+    assert.ok(!text.includes('consensflow.ngvoicu.dev/install.'), file)
+    assert.match(text, /github\.com\/ngvoicu\/consensflow\/releases/)
+  }
+})

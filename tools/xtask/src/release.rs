@@ -130,6 +130,7 @@ use std::time::Duration;
 
 use cf_publish::rule::{declared_problems, Offer};
 use cf_publish::version::{Channel, Version};
+use sha2::{Digest, Sha256};
 
 use crate::context::Context;
 use crate::dispatch::{Command, Console, Failure, Run};
@@ -454,9 +455,27 @@ impl Release<'_> {
 
     /// Tags `commit` as `tag` with the notes as its message and pushes it, to
     /// origin first and then to upstream, whose push starts the Release run.
-    fn tag_and_push(&mut self, tag: &str, notes: &Path, commit: &str) -> Result<(), Error> {
-        let notes = notes.to_string_lossy().into_owned();
-        self.git(&["tag", "-a", tag, "-F", &notes, commit])?;
+    fn tag_and_push(
+        &mut self,
+        tag: &str,
+        notes: &Path,
+        approved: [u8; 32],
+        commit: &str,
+    ) -> Result<(), Error> {
+        let path = notes
+            .to_str()
+            .ok_or_else(|| refused("the notes path must be UTF-8"))?;
+        self.git(&["tag", "-a", "--cleanup=verbatim", tag, "-F", path, commit])?;
+        // git() trims output. The message includes every blank line, including the last.
+        let raw = self.git_in(&self.root.clone(), &["cat-file", "tag", tag])?;
+        let verified = raw.split_once("\n\n").is_some_and(|(_, message)| {
+            <[u8; 32]>::from(Sha256::digest(message.as_bytes())) == approved
+        });
+        if !verified {
+            return Err(refused(format!(
+                "the message of local tag {tag} differs from the approved notes (SHA-256). No tag was pushed. Inspect it and the notes before retrying"
+            )));
+        }
         self.push("origin", tag, |said| {
             format!(
                 "origin refused {tag} ({said}): no remote has it; delete it, `git tag -d {tag}`, and run again"
@@ -502,7 +521,7 @@ fn plain_of(alpha: &str) -> Result<&str, Error> {
 /// The notes a release's tag carries, at a path git can be handed from the
 /// checkout: a file that says something, its first line its title. The path is
 /// made whole, not canonical, which on Windows is a `\\?\` path git does not read.
-fn notes_at(path: &Path) -> Result<PathBuf, Error> {
+fn notes_at(path: &Path) -> Result<(PathBuf, [u8; 32]), Error> {
     let found = std::path::absolute(path).map_err(|source| Error::File {
         action: "find the notes",
         path: path.to_path_buf(),
@@ -523,7 +542,7 @@ fn notes_at(path: &Path) -> Result<PathBuf, Error> {
             found.display()
         )));
     }
-    Ok(found)
+    Ok((found, Sha256::digest(text.as_bytes()).into()))
 }
 
 /// The first eight characters of a commit, as it is said.

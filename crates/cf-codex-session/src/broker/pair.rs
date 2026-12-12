@@ -327,6 +327,9 @@ impl Pair {
                     .unwrap_or("request");
                 this.shared.log_refusal(method, &thread, refusal);
             }
+            if matches!(verdict, Err(super::lineage::Refusal::Not { .. })) {
+                this.requests.borrow_mut().exclude_child(message.get("id"));
+            }
             let top_level = verdict.is_ok();
             let role = this.shared.state.borrow().role().map(str::to_owned);
             let out = match role.filter(|_| top_level) {

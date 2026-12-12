@@ -42,7 +42,9 @@ fn the_app_installs_ring_once_for_its_whole_process() {
 fn a_provider_installed_before_the_apps_is_left_as_it_is() {
     const FIRST: &str = "CONSENSFLOW_TEST_TLS_FIRST";
     if std::env::var_os(FIRST).is_some() {
-        assert!(ring::default_provider().install_default().is_ok());
+        #[allow(deprecated, reason = "imitate the CF3 updater plugin's ring provider")]
+        let installed = ring::default_provider().install_default();
+        assert!(installed.is_ok());
         install_ring_as_default();
         assert!(CryptoProvider::get_default().is_some());
         return;

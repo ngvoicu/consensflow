@@ -57,6 +57,8 @@ pub(crate) struct Config {
     pub(crate) upstream: Upstream,
     /// Whether the window's first start opens in full-permission mode.
     pub(crate) fresh_bypass: bool,
+    /// The session already saved on the board when the window was opened.
+    pub(crate) resume: Option<String>,
     /// The developer instructions every main start of the window is given (its
     /// role), read from the file ConsensFlow wrote; none for a window given none.
     pub(crate) role: Option<String>,
@@ -116,6 +118,7 @@ impl Broker {
             bridge,
             upstream,
             fresh_bypass,
+            resume,
             role,
             shell_env,
             board,
@@ -129,7 +132,7 @@ impl Broker {
             board,
             question_wait,
             log_home,
-            state: RefCell::new(Selection::new(fresh_bypass, role, shell_env)),
+            state: RefCell::new(Selection::new(fresh_bypass, role, shell_env).resuming(resume)),
             control: RefCell::new(None),
             pairs: RefCell::new(HashMap::new()),
             tasks: RefCell::new(Vec::new()),

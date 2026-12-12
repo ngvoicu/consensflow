@@ -192,6 +192,24 @@ fn given_as(message: &str, id: i64, cf: &str) -> String {
     format!("{opening}\n… ({length} characters; read all of it with: {cf} inbox read m-{id})")
 }
 
+fn recipient_has(
+    text: &str,
+    body: &str,
+    id: i64,
+    cf: &str,
+    recipient: Harness,
+    windows: bool,
+) -> bool {
+    // A Windows keypress paste into these two TUIs is written in its
+    // console form. Codex and Devin get the fresh brief by other means.
+    if windows && matches!(recipient, Harness::Muse | Harness::Agy) {
+        let expected = cf_base::text::window_text(&given_as(body, id, cf));
+        text.contains(&cf_base::text::console_text(&expected))
+    } else {
+        window_has(text, body, id, cf)
+    }
+}
+
 /// Whether `text` holds the body of message `id` as ConsensFlow gives it to a window: whole, or
 /// its opening, its length and the command that reads all of it, started by `cf`.
 fn window_has(text: &str, body: &str, id: i64, cf: &str) -> bool {
@@ -423,9 +441,9 @@ fn judge(
         marker
             .as_deref()
             .is_some_and(|marker| text.contains(marker))
-            && stored
-                .as_ref()
-                .is_some_and(|(id, body)| window_has(text, body, *id, &cf))
+            && stored.as_ref().is_some_and(|(id, body)| {
+                recipient_has(text, body, *id, &cf, recipient, cfg!(windows))
+            })
     });
     account.check(
         &format!("{step}: whole, its header and every line"),
@@ -725,6 +743,48 @@ mod tests {
                     "{recipient:?}: {other}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn windows_console_transport_preserves_the_opening_and_the_exact_command() {
+        let long = "x".repeat(OPENING + 1_001);
+        let installed = r"C:\Program Files\Some Board\cf.exe";
+        for recipient in [Harness::Muse, Harness::Agy] {
+            let word = cf_word_of(Path::new(installed), recipient, true);
+            let original = tail(&word, 4, long.len());
+            let carried = original.replace("…", "...");
+            assert!(
+                recipient_has(&carried, &long, 4, &word, recipient, true),
+                "{recipient:?}"
+            );
+            assert!(!recipient_has(&original, &long, 4, &word, recipient, true));
+            assert!(!recipient_has(&carried, &long, 5, &word, recipient, true));
+            assert!(!recipient_has(
+                &carried[1..],
+                &long,
+                4,
+                &word,
+                recipient,
+                true
+            ));
+            assert!(!recipient_has(
+                &carried.replace(&word, "cf"),
+                &long,
+                4,
+                &word,
+                recipient,
+                true
+            ));
+            assert!(!recipient_has(&carried, &long, 4, &word, recipient, false));
+            assert!(!recipient_has(
+                &carried,
+                &long,
+                4,
+                &word,
+                Harness::Codex,
+                true
+            ));
         }
     }
 
