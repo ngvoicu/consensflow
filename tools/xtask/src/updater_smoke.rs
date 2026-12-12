@@ -9,6 +9,7 @@
 //!   daemon is Node's;
 //! - the bridge (`v3.0.0-alpha.81`), for a user who skips the flip: its daemon is
 //!   Node's and its terminal command names Node;
+//! - 3.0.7 (`v3.0.7`), the Stable bridge, with normal descriptor checks.
 //! - 3.0.5 (`v3.0.5`), the last stable before Stable's bridge (3.0.7), for a Stable
 //!   user: its daemon is the native `cf`, as its terminal command's is, and its app
 //!   is on Stable's channel, which takes no pre-release. It is given an update of its
@@ -24,7 +25,7 @@
 //! ```text
 //! cargo xtask smoke-updater                     # builds the apps, runs every case for both releases
 //! cargo xtask smoke-updater --from flip         # the flip release alone
-//! cargo xtask smoke-updater --from flip,bridge,3.0.5   # with 3.0.5, Stable's, beside them
+//! cargo xtask smoke-updater --from flip,bridge,3.0.5,3.0.7   # include both stable releases
 //! cargo xtask smoke-updater --from-app A --from-release flip --to-app B   # takes built apps
 //! cargo xtask smoke-updater --only refused      # the cases whose names hold a word
 //! ```
@@ -42,7 +43,7 @@
 //!
 //! Options (a relative path is from the checkout's root):
 //!
-//! - `--from <releases>`: the installed releases to run, `bridge`, `flip` and `3.0.5` (comma apart;
+//! - `--from <releases>`: the installed releases to run, `bridge`, `flip`, `3.0.5` and `3.0.7` (comma apart;
 //!   the flip and the bridge where none is named)
 //! - `--from-app <path>`: the installed app, a built ConsensFlow.app (one release: `--from-release`)
 //! - `--from-release <name>`: which release `--from-app` is (flip)
@@ -134,7 +135,10 @@ use crate::context::Context;
 use crate::dispatch::{Console, Failure};
 use crate::process;
 use crate::screen;
-use build::{build_app, export_release, flip_release, Build, Release, BRIDGE_TAG, STABLE_305_TAG};
+use build::{
+    build_app, export_release, flip_release, Build, Release, BRIDGE_TAG, STABLE_305_TAG,
+    STABLE_307_TAG,
+};
 use bundle::{copy_bundle, plist_value, remove_all};
 use case::{Given, Inputs};
 use options::Options;
@@ -330,7 +334,7 @@ impl Run<'_> {
         let named = match release {
             Release::Bridge => &options.bridge,
             Release::Flip => &options.flip,
-            Release::Stable305 => &None,
+            Release::Stable305 | Release::Stable307 => &None,
         };
         if let Some(named) = named {
             return Ok(self.in_the_checkout(named));
@@ -340,6 +344,7 @@ impl Run<'_> {
             (Release::Flip, Some(named)) => named.clone(),
             (Release::Flip, None) => flip_release(root, env)?,
             (Release::Stable305, _) => STABLE_305_TAG.to_string(),
+            (Release::Stable307, _) => STABLE_307_TAG.to_string(),
         };
         talk(self.say, format!("the {} release is {tag}", release.name()));
         export_release(

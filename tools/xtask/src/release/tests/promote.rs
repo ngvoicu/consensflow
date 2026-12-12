@@ -454,7 +454,7 @@ fn leftover(places: &str, at: &str, alpha_commit: &str, undo: &str) -> String {
     format!(
         "{BRANCH} is {places}, at {}: a promotion stopped before its tag. Start over: `{undo}`, and run again; \
          or, if its parent is {alpha_commit} and CI is green on it, finish it by hand: \
-         `git tag -a v{PLAIN} -F <notes> {at} && git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
+         `git tag -a --cleanup=verbatim v{PLAIN} -F <notes> {at}`, compare the raw tag message SHA-256 to the approved notes before pushing, then run `git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
          then watch its Release run and offer it, `cargo xtask release offer {PLAIN}`",
         &at[..8]
     )
@@ -506,7 +506,7 @@ fn a_branch_a_promotion_left_is_refused_with_how_to_start_over_or_finish() {
         let tagged = said
             .split("-F <notes> ")
             .nth(1)
-            .and_then(|rest| rest.split(' ').next())
+            .and_then(|rest| rest.split_once('`').map(|(commit, _)| commit))
             .unwrap();
         git(&world.root, &["tag", "-a", "v3.0.6", "-m", "notes", tagged]);
         assert_eq!(world.commit_of("v3.0.6"), at, "{places}");
@@ -718,7 +718,7 @@ fn ci_not_green(at: &str, rerun: &str) -> String {
     format!(
         "{BRANCH} is on origin and upstream at {}, and no tag was pushed. Its commit is the alpha's with the \
          version alone changed: {rerun}, and once CI is green on it finish by hand, \
-         `git tag -a v{PLAIN} -F <notes> {at} && git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
+         `git tag -a --cleanup=verbatim v{PLAIN} -F <notes> {at}`, compare the raw tag message SHA-256 to the approved notes before pushing, then run `git push origin v{PLAIN} && git push upstream v{PLAIN}`, \
          then watch its Release run and offer it, `cargo xtask release offer {PLAIN}`; or start over, \
          `git push origin --delete {BRANCH} && git push upstream --delete {BRANCH} && git branch -D {BRANCH}`, \
          and run again",
@@ -759,7 +759,7 @@ fn ci_that_ended_red_on_the_version_commit_stops_it_before_the_tag() {
         let tagged = said
             .split("-F <notes> ")
             .nth(1)
-            .and_then(|rest| rest.split(' ').next())
+            .and_then(|rest| rest.split_once('`').map(|(commit, _)| commit))
             .unwrap();
         assert_eq!(tagged, at);
     }

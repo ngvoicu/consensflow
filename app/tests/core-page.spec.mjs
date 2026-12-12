@@ -1549,7 +1549,8 @@ test('card state clocks follow the ledger time, tick, and reset only on a move',
   data.boards[1].open.push(
     task(49, 'Open', 'open', 'chief', null, 0, { stateSince: new Date(now - 7_000).toISOString() }),
   )
-  await page.clock.install({ time: now })
+  await page.clock.install({ time: now - 60_000 })
+  await page.clock.pauseAt(now)
   await open(page, data)
   const timer = (n) => page.locator(`button.card[data-task="${n}"] .card-age`)
   await expect(timer(41)).toHaveText('45s')
@@ -1584,6 +1585,7 @@ test('card state clocks follow the ledger time, tick, and reset only on a move',
     task.updatedAt = new Date().toISOString()
     window.__listeners.get('state-changed')()
   })
+  await page.clock.runFor(50) // The board batches state changes for 50 ms.
   await expect(page.locator('button.card[data-task="41"] .card-title')).toHaveText('Edited')
   await expect(timer(41)).toHaveText('46s')
   await page.evaluate(() => {
@@ -1593,6 +1595,7 @@ test('card state clocks follow the ledger time, tick, and reset only on a move',
     task.stateSince = new Date().toISOString()
     window.__listeners.get('state-changed')()
   })
+  await page.clock.runFor(50) // The board batches state changes for 50 ms.
   await expect(timer(41)).toHaveText('0s')
   await page.clock.fastForward(60_000)
   await expect(timer(41)).toHaveText('1m')
@@ -1619,7 +1622,8 @@ for (const [seconds, before, after] of [
         stateSince: new Date(now - 20_000).toISOString(),
       }),
     ]
-    await page.clock.install({ time: now })
+    await page.clock.install({ time: now - 60_000 })
+    await page.clock.pauseAt(now)
     await open(page, data)
     const card = page.locator('button.card[data-task="42"]')
     const below = page.locator('button.card[data-task="41"]')

@@ -33,7 +33,7 @@ members = [
 exclude = ["tools/probes"]
 
 [workspace.package]
-version = "3.0.7-alpha.30"
+version = "3.0.8-alpha.1"
 edition = "2021"
 rust-version = "1.95"
 
@@ -110,7 +110,7 @@ regex = "1"
 # refuses a client built anywhere but its crate's one approved constructor (T-1253).
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"] }
 # The ledger's SQLite, built in: every platform runs the same SQLite.
-rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.41", features = ["bundled", "hooks"] }
 # The TLS of the harness feed's client, on ring alone (see `reqwest`).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The system's own trust in a feed's certificate, as the platform keeps it.
@@ -161,7 +161,7 @@ winapi-util = "0.1"
 # The console host's NuGet package is a zip, deflated. Only that codec, through
 # flate2, which is in the build already: the `deflate` feature adds zopfli and
 # zlib-rs, which nothing here needs.
-zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

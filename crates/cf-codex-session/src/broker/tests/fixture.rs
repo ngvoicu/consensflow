@@ -877,6 +877,7 @@ pub(crate) fn config_for(codex: &FakeCodex, options: Options) -> Config {
             authorization: None,
         },
         fresh_bypass: options.fresh_bypass,
+        resume: None,
         role: options.role,
         shell_env: options.shell_env,
         board: options.board,

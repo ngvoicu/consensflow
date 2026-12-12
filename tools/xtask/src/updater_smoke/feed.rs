@@ -196,6 +196,11 @@ fn tls_config(tls: &Tls) -> Result<Arc<ServerConfig>> {
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|cause| words("certificate", &cause))?;
     let key = PrivateKeyDer::from_pem_slice(&tls.key).map_err(|cause| words("key", &cause))?;
+    // Keep CF3 on its existing ring provider on both platforms.
+    #[allow(
+        deprecated,
+        reason = "rustls 0.23 deprecates ring for lack of post-quantum support"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

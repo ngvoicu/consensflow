@@ -116,6 +116,11 @@ fn exchange(
     roots
         .add(CertificateDer::from_pem_file(ca).unwrap())
         .unwrap();
+    // Keep CF3 on its existing ring provider on both platforms.
+    #[allow(
+        deprecated,
+        reason = "rustls 0.23 deprecates ring for lack of post-quantum support"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

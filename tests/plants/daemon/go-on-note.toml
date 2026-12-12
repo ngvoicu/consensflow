@@ -17,7 +17,7 @@
 [run]
 goon-engine = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "go_on_note::"]
 goon-lib = ["cargo", "test", "--offline", "-p", "cf-engine", "--lib", "turn_end::waits::"]
-goon-resume = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "resume::a_task_held_for_a_job_at_the_close_is_done_after_the_resume"]
+goon-resume = ["cargo", "test", "--offline", "-p", "cf-engine", "--test", "dispatcher", "resume::final_308_retired_job_wait_goes_on_once_after_close"]
 goon-rig = ["cargo", "test", "--offline", "-p", "cf-e2e", "--test", "regressions", "a_turn_that_ended_to_wait"]
 
 [[plant]]
@@ -163,15 +163,14 @@ find = '''                    _ if message.kind == "note" && is_go_on_note(messa
 replace = ''''''
 
 [[plant]]
-name = "go on note: a job the close retired is sent on, though the resume decided its old answer is the result"
-meant = "a_task_held_for_a_job_at_the_close_is_done_after_the_resume_with_its_answer_and_the_job_said_retired"
+name = "go on note: a retired job publishes waiting words after a close"
+meant = "final_308_retired_job_wait_goes_on_once_after_close"
 runs = ["goon-resume"]
 
 [[plant.edit]]
 file = "crates/cf-engine/src/turn_end.rs"
-find = '''        if pending.retired == 0
-            && ends_to_wait'''
-replace = '''        if ends_to_wait'''
+find = '''            && waits::retired_wait(&words_of(&answers.final_run))'''
+replace = '''            && false && waits::retired_wait(&words_of(&answers.final_run))'''
 
 [[plant]]
 name = "go on note: a wait for work to finish is not read"

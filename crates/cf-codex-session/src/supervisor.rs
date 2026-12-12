@@ -370,6 +370,7 @@ impl Session {
             bridge: plan.bridge.clone(),
             upstream,
             fresh_bypass: plan.bypass,
+            resume: plan.split.resume.clone(),
             role: plan.role.clone(),
             shell_env: consensflow_variables(plan.env),
             board: board_of(plan.env).map(Arc::new),

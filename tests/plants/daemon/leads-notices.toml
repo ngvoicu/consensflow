@@ -104,8 +104,8 @@ meant = "another_coordinators_words_release_the_tasks_hold_on_new_words_all_the_
 runs = [["cargo", "test", "--offline", "-p", "cf-ledger", "--test", "receipt", "lead_notices::"]]
 [[plant.edit]]
 file = "crates/cf-ledger/src/holding.rs"
-find = "         WHERE closed IN (2,3) AND {NEW_WORDS}\"\n"
-replace = "         WHERE closed IN (2,3) AND (SELECT sender_id FROM message WHERE id = ?1) IS NULL AND {NEW_WORDS}\"\n"
+find = "         WHERE closed IN (2,3) AND {new_words}\"\n"
+replace = "         WHERE closed IN (2,3) AND (SELECT sender_id FROM message WHERE id = ?1) IS NULL AND {new_words}\"\n"
 
 [[plant]]
 name = "leads notices: a notice offers its moves to a recipient that does not decide"

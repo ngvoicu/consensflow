@@ -132,8 +132,8 @@ runs = ["viewer-ledger-history"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/history/queries.rs"
-find = "       WHERE participant_id = ?1 AND id {} ?2 ORDER BY id {} LIMIT 1\","
-replace = "       WHERE participant_id = ?1 AND ended_at IS NOT NULL AND id {} ?2 ORDER BY id {} LIMIT 1\","
+find = "       WHERE participant_id = CAST(?1 AS INTEGER) AND id {} CAST(?2 AS INTEGER) ORDER BY id {} LIMIT 1\","
+replace = "       WHERE participant_id = CAST(?1 AS INTEGER) AND ended_at IS NOT NULL AND id {} CAST(?2 AS INTEGER) ORDER BY id {} LIMIT 1\","
 
 [[plant]]
 name = "session viewer: the players of Node's recordings keep the column of the mark in the transcript's rows"
@@ -189,8 +189,8 @@ runs = ["viewer-ledger-history"]
 
 [[plant.edit]]
 file = "crates/cf-ledger/src/conversations/history/queries.rs"
-find = '''       WHERE conversation_id = ?1{} AND item {}{} ?2 ORDER BY item {}",'''
-replace = '''       WHERE conversation_id = ?1{} AND (SELECT seq FROM transcript WHERE rowid = item) {}{} COALESCE((SELECT seq FROM transcript WHERE rowid = ?2), ?2) ORDER BY (SELECT seq FROM transcript WHERE rowid = item) {}",'''
+find = '''       WHERE conversation_id = CAST(?1 AS INTEGER){} AND item {}{} CAST(?2 AS INTEGER) ORDER BY item {}",'''
+replace = '''       WHERE conversation_id = CAST(?1 AS INTEGER){} AND (SELECT seq FROM transcript WHERE rowid = item) {}{} COALESCE((SELECT seq FROM transcript WHERE rowid = CAST(?2 AS INTEGER)), CAST(?2 AS INTEGER)) ORDER BY (SELECT seq FROM transcript WHERE rowid = item) {}",'''
 
 [[plant]]
 name = "session viewer: older goes on from past what was read, not from the oldest item shown, and skips what did not fit"

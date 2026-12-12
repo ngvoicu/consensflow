@@ -1485,25 +1485,38 @@ pub(crate) fn close_project_question(
 /// not enough. The question's own wait, its reminders, may go on all the same
 /// (`waiting_questions::reached`).
 pub(crate) fn clear_project_wait(store: &Store, message: i64) -> Result<(), LedgerError> {
+    // A Resume can send the member a new turn even when its record could not
+    // show whether the earlier turn was cut. Only our continuation for this
+    // very task qualifies. Keep the delivery boundary and the inbox read guard.
+    let note: Option<(String, i64)> = store.db.query_row(
+        "SELECT m.body, t.number FROM message m JOIN task t ON t.id = m.task_id
+         WHERE m.id = ?1 AND m.kind = 'note' AND m.sender_id IS NULL
+           AND m.recipient_id = t.assignee_id AND m.state IN ('read','delivered')
+           AND EXISTS (SELECT 1 FROM question_binding b WHERE b.task_id=t.id AND b.closed IN (2,3))",
+        [message], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    let continuation = i32::from(note.is_some_and(|(body, number)| {
+        crate::continuation_tasks(&body).is_some_and(|tasks| tasks.contains(&number))
+    }));
     // Message ?1 as new words that reached the window of a binding's question.
-    const NEW_WORDS: &str = "EXISTS (
+    let new_words = format!("EXISTS (
            SELECT 1 FROM message m JOIN task t ON t.id = question_binding.task_id
            WHERE m.id = ?1 AND m.id > question_binding.question_id
              AND m.task_id = t.id AND m.recipient_id = question_binding.participant_id
              AND t.assignee_id = m.recipient_id AND m.state IN ('delivered','read')
-             AND (m.kind IN ('task','answer') OR (m.kind = 'note' AND m.sender_id IS NOT NULL AND m.urgent = 0))
+             AND (m.kind IN ('task','answer') OR (m.kind = 'note' AND (m.sender_id IS NOT NULL OR {continuation}) AND m.urgent = 0))
              AND (m.state = 'read' OR (m.kind = 'answer' AND m.reply_to = question_binding.question_id)
                OR EXISTS (SELECT 1 FROM event e WHERE e.project_id=m.project_id AND e.kind='delivery.begun'
                  AND e.id > question_binding.wait_event_id
-                 AND json_extract(e.data, '$.message') IN (m.id, m.carried_by))))";
+                 AND json_extract(e.data, '$.message') IN (m.id, m.carried_by))))");
     let selected = |holding: &str| {
-        format!("SELECT question_id FROM question_binding WHERE {holding}{NEW_WORDS}")
+        format!("SELECT question_id FROM question_binding WHERE {holding}{new_words}")
     };
     crate::waiting_questions::reached(store, message, &selected("closed = 2 AND "), &selected(""))?;
     store.db.execute(
         &format!(
             "UPDATE question_binding SET closed = CASE WHEN (SELECT state FROM message WHERE id = ?1) = 'read' THEN 3 ELSE 1 END
-         WHERE closed IN (2,3) AND {NEW_WORDS}"
+         WHERE closed IN (2,3) AND {new_words}"
         ),
         [message],
     )?;

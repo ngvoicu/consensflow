@@ -28,5 +28,11 @@
     "@xterm/xterm": "^6.0.0",
     "esbuild": "^0.25.10",
     "mermaid": "11.17.2"
+  },
+  "overrides": {
+    "mermaid": {
+      "dompurify": "3.5.1",
+      "katex": "0.19.1"
+    }
   }
 }

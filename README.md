@@ -1,4 +1,29 @@
-# ConsensFlow
+# ConsensFlow 3
+
+**Legacy release line.** Get [ConsensFlow 3 downloads](https://github.com/ngvoicu/consensflow/releases)
+here. For new projects, see [ConsensFlow 4](https://consensflow.ngvoicu.dev/).
+The website's installers install version 4 alongside version 3. Each has a separate
+data folder. Installing version 4 leaves your version 3 board in place.
+
+## Before updating from 3.0.7 to 3.0.8
+
+Finish or save work in any task copies before updating. Quit the app, back up
+your `~/.consensflow` folder (`%USERPROFILE%\.consensflow` on Windows), and
+keep the project folders and any worktrees containing changes.
+
+In 3.0.8, the chief, leads and workers share the project folder. Use task
+dependencies to order edits to the same files. Accepting a result updates
+the board only. ConsensFlow no longer manages Git branches or worktrees.
+The Changes view and the `feature` subcommand have been removed.
+Existing branches and copies remain on disk.
+Review and merge outstanding changes yourself. Pending landings are withdrawn.
+
+Boards keep schema 54. A session that worked in a copy starts a fresh
+conversation in the project folder. Use `cf task get T-3 --transcript`
+with your task number to recover context. Check held follow-ups and reopen
+coordinator windows so they receive the current instructions.
+
+## About ConsensFlow 3
 
 **A desktop app that runs a team of AI coding agents on your project.**
 
@@ -8,7 +33,7 @@ terminal of its own, and every result comes back to the board. You see it
 all in one window: the board on the left, the agents' terminals on the right.
 
 ConsensFlow works through the coding agents you already use (Claude Code,
-Codex, Pi, Devin and Muse Code), with your own logins. It stores no
+Codex, Pi, Devin, Muse Code and Antigravity), with your own logins. It stores no
 passwords and needs no API keys.
 
 ## What it does
@@ -108,8 +133,9 @@ Install the ones you want to use, and sign in to each once in a terminal:
 | Pi          | `npm install -g @earendil-works/pi-coding-agent`, or its own installer |
 | Devin       | Devin's own CLI installer (version 3000.10.21 or later) |
 | Muse Code   | Meta's installer (version 1.4.13 or later) |
+| Antigravity | Antigravity CLI (`agy`) |
 
-You don't need all five: one is enough to start. **Settings → Harnesses**
+One harness is enough to start. **Settings → Harnesses**
 shows which are installed, their versions, and whether ConsensFlow is set up
 for each. ConsensFlow prepares what it needs for a harness by itself, the
 first time one of its windows opens.
@@ -123,6 +149,10 @@ project that doesn't say otherwise, in which folder and with which variant of
 Specmint, and shows the Specmint version ConsensFlow brings and what each
 variant is. A project's own Specs settings win, and what it leaves out follows
 what is set here.
+
+If an Antigravity window stops showing pasted messages, ConsensFlow holds
+the queue after three attempts. Check the input box for unsent text. Send
+a short message yourself or close and resume the window to retry delivery.
 
 ## Install
 
@@ -143,24 +173,12 @@ is signed and notarized by Apple, so it opens like any other app.
 The first time you run it, SmartScreen asks, because the app is not signed
 yet: choose **More info → Run anyway**.
 
-**From a terminal** (releases from 3.0.7-alpha.1 on)
+**From a terminal**
 
-```sh
-curl -fsSL https://consensflow.ngvoicu.dev/install.sh | sh          # macOS
-```
-
-```powershell
-irm https://consensflow.ngvoicu.dev/install.ps1 | iex               # Windows
-```
-
-Each installs the latest release (`sh -s -- --alpha`, or
-`$env:CONSENSFLOW_CHANNEL = 'alpha'` first, for the latest alpha; `--help` says
-the rest). It installs nothing until the release's `SHA256SUMS` carries the
-signature of ConsensFlow's update key for that release and the download matches
-it, and on a Mac until the app's Developer ID signature and notarization hold.
-An installed ConsensFlow is upgraded where it is, once it has quit; a newer one
-is kept, unless `--version` names the release. The scripts are `install/` in
-this repository.
+From a trusted checkout of this repository, run `sh install/install.sh` on
+macOS or `.\install\install.ps1` on Windows. The scripts use the ConsensFlow 3
+Stable feed by default. See `--help` for Alpha and version selection.
+They verify the signed checksums before installing.
 
 Everything ConsensFlow needs comes with it. The only other things to install
 are the harnesses you want to use.
@@ -205,6 +223,13 @@ its download page.
   settings and customizations, as it would if you ran it yourself. The staff
   use them with full permissions while you aren't watching, so keep in a
   harness only what you would let any agent use.
+
+## Release checks
+
+Run `cargo audit`, `npm audit` and `npm --prefix app audit`. Include development
+dependencies because the app bundles Mermaid and its dependencies for offline
+use. After a dependency update, run `npm --prefix app ci` and
+`npm --prefix app run bundle:ui`, then review the licenses and run `npm test`.
 
 ## Contributing
 

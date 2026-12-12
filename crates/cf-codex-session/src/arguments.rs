@@ -17,6 +17,8 @@ pub(crate) struct Split {
     pub(crate) backend: Vec<OsString>,
     /// What the TUI is started with, after the `--remote` ones.
     pub(crate) tui: Vec<OsString>,
+    /// The saved conversation the supervisor was launched to resume.
+    pub(crate) resume: Option<String>,
 }
 
 /// A flag that wants a value and has none.
@@ -60,6 +62,14 @@ pub(crate) fn split(args: &[OsString]) -> Result<Split, MissingValue> {
                     .backend
                     .extend(["-c".into(), model(&value.to_string_lossy()).into()]);
                 split.tui.extend([arg.clone(), value.clone()]);
+            }
+            Some("resume") => {
+                split.resume = args
+                    .as_slice()
+                    .first()
+                    .and_then(|id| id.to_str())
+                    .map(str::to_owned);
+                split.tui.push(arg.clone());
             }
             _ => split.tui.push(arg.clone()),
         }
@@ -314,8 +324,23 @@ mod tests {
             Split {
                 backend: args(&["-c", setting]),
                 tui: args(&["-c", setting, "resume", THREAD]),
+                resume: Some(THREAD.to_owned()),
             }
         );
+    }
+
+    #[test]
+    fn final_308_only_the_resume_subcommand_names_a_saved_conversation() {
+        let named = split(&args(&[
+            "-m", "resume", "--enable", "resume", "-c", "resume",
+        ]))
+        .unwrap();
+        assert_eq!(named.resume, None);
+        let named = split(&args(&[
+            "--enable", "feature", "resume", THREAD, "--model", "test",
+        ]))
+        .unwrap();
+        assert_eq!(named.resume.as_deref(), Some(THREAD));
     }
 
     #[test]

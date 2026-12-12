@@ -62,7 +62,9 @@ runs = ["compact-rest-reader"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/record/patterns.rs"
-find = '''compile(r"^<command-name>/(?:clear|compact|effort|model|recap|reload-skills)</command-name>")'''
+find = '''compile(
+        r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|recap|reload-skills|status)</command-name>",
+    )'''
 replace = '''compile(r"^<command-name>/[^<]+</command-name>")'''
 
 [[plant]]
@@ -72,7 +74,9 @@ runs = ["compact-rest-reader"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/record/patterns.rs"
-find = '''compile(r"^<command-name>/(?:clear|compact|effort|model|recap|reload-skills)</command-name>")'''
+find = '''compile(
+        r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|recap|reload-skills|status)</command-name>",
+    )'''
 replace = '''compile(r"")'''
 
 [[plant]]
@@ -245,8 +249,10 @@ runs = ["compact-rest-reader"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/record/patterns.rs"
-find = '''compile(r"^<command-name>/(?:clear|compact|effort|model|recap|reload-skills)</command-name>")'''
-replace = '''compile(r"^<command-name>/(?:clear|compact|effort|model|reload-skills)</command-name>")'''
+find = '''compile(
+        r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|recap|reload-skills|status)</command-name>",
+    )'''
+replace = '''compile(r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|reload-skills|status)</command-name>")'''
 
 [[plant]]
 name = "compact-rest: a chief typed a /recap is handed no result before its output and one after (the field of 2026-11-27)"
@@ -256,5 +262,7 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/record/patterns.rs"
-find = '''compile(r"^<command-name>/(?:clear|compact|effort|model|recap|reload-skills)</command-name>")'''
-replace = '''compile(r"^<command-name>/(?:clear|compact|effort|model|reload-skills)</command-name>")'''
+find = '''compile(
+        r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|recap|reload-skills|status)</command-name>",
+    )'''
+replace = '''compile(r"^<command-name>/(?:clear|compact|config|cost|doctor|effort|model|reload-skills|status)</command-name>")'''

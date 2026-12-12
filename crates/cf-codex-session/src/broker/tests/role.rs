@@ -84,8 +84,9 @@ fn the_main_start_reaches_codex_with_the_role_and_a_side_start_or_a_sub_agents_r
                 )
                 .await;
             assert_eq!(sent, params, "{method}");
+            // An inspection is visible in the TUI only. The board keeps the main session.
+            assert_eq!(f.read().await["sessionId"], A, "{method}");
         }
-        assert_eq!(f.read().await["sessionId"], B);
     });
 }
 

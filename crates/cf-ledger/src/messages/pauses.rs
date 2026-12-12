@@ -495,6 +495,8 @@ pub(crate) fn leave_pause_notes(
     // And the note of where the task fell (`T-n asked for …`): it says where it went, not why
     // it waits, so the pass that gives the task out does not take it back.
     let fell = format!("T-{} asked for ", task.number);
+    // A gate withdrawal needs the requester's decision even after reassignment.
+    let taken = format!("T-{} was taken back from @", task.number);
     let withdrawn: Vec<String> = store
         .db
         .prepare(
@@ -502,7 +504,9 @@ pub(crate) fn leave_pause_notes(
        WHERE task_id = ? AND recipient_id = ? AND sender_id IS NULL AND kind = 'note'
          AND id NOT IN (SELECT message_id FROM question_reminder_sent)
          AND state = 'queued' AND body != ? AND substr(body, 1, length(?)) != ?
-         AND substr(body, 1, length(?)) != ? AND substr(body, 1, length(?)) != ? RETURNING body",
+         AND substr(body, 1, length(?)) != ? AND substr(body, 1, length(?)) != ?
+         AND NOT (substr(body, 1, length(?)) = ? AND instr(body, ' Withdrawn with it, still waiting for the human: ') > 0)
+         RETURNING body",
         )?
         .query_map(
             params![
@@ -515,7 +519,9 @@ pub(crate) fn leave_pause_notes(
                 moved,
                 moved,
                 fell,
-                fell
+                fell,
+                taken,
+                taken
             ],
             |row| row.get(0),
         )?
