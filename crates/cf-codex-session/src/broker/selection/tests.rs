@@ -1023,3 +1023,27 @@ fn final_308_inspecting_a_child_keeps_the_main_session() {
         assert_eq!(window.shown(), Some(B));
     }
 }
+
+#[test]
+fn final_308_only_the_saved_child_can_resume_at_launch_and_only_once() {
+    for (saved, requested, returned, expected) in [
+        (Some(A), A, A, Some(A)),
+        (None, A, A, None),
+        (Some(A), B, B, None),
+        (Some(A), A, B, None),
+    ] {
+        let mut window = Window::new();
+        window.selection = window.selection.resuming(saved.map(str::to_owned));
+        window.says(resume(1, requested));
+        window.requests.exclude_child(Some(&json!(1)));
+        let mut answer = idle(1, returned);
+        answer["result"]["thread"]["threadSource"] = json!("subagent");
+        window.answers(answer);
+        assert_eq!(window.shown(), expected);
+        window.starts(2, json!({"id": B, "turns": [], "status": {"type": "idle"}}));
+        window.says(resume(3, A));
+        window.requests.exclude_child(Some(&json!(3)));
+        window.answers(idle(3, A));
+        assert_eq!(window.shown(), Some(B));
+    }
+}

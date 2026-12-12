@@ -89,6 +89,7 @@ enum Pending {
         prior_empty: bool,
         main_resume: bool,
         child: bool,
+        restoring: Option<String>,
     },
     /// It names the permissions of the shown thread.
     PermissionChange,
@@ -139,6 +140,8 @@ pub(crate) struct Admission {
 pub(crate) struct Selection {
     /// The main thread the TUI shows.
     selected: Option<String>,
+    /// Available only to the initial switch, and only for the launch's own thread.
+    resume_on_open: Option<String>,
     /// Whether nothing was said in it yet.
     empty: bool,
     /// The TUI connection that chose the thread.
@@ -173,6 +176,7 @@ impl Selection {
     ) -> Self {
         Self {
             selected: None,
+            resume_on_open: None,
             empty: false,
             owner: None,
             switching: false,
@@ -185,6 +189,11 @@ impl Selection {
             closed: false,
             ready: false,
         }
+    }
+
+    pub(super) fn resuming(mut self, resume: Option<String>) -> Self {
+        self.resume_on_open = resume;
+        self
     }
 
     /// The broker's connection to Codex is initialized.
@@ -336,6 +345,11 @@ impl Selection {
                     prior_empty,
                     main_resume,
                     child: false,
+                    restoring: self.resume_on_open.take().filter(|saved| {
+                        main_resume
+                            && params.get("threadId").and_then(Value::as_str)
+                                == Some(saved.as_str())
+                    }),
                 },
             );
         }
@@ -401,6 +415,7 @@ impl Selection {
                 prior_empty,
                 main_resume,
                 child,
+                restoring,
             }) if self.owner == Some(client) && revision == self.revision => {
                 // Even without a role, the resume reply can identify a child. A
                 // failure to read metadata is not evidence that the thread is a child.
@@ -413,9 +428,16 @@ impl Selection {
                                 .and_then(Value::as_str)
                                 .is_some_and(|kind| kind.eq_ignore_ascii_case("subagent"))
                     });
+                // An older board can already name a child. Resume exactly that
+                // conversation once, without injecting a role. A later inspection
+                // cannot displace the board's thread, even after a failed switch.
+                let restored = restoring.is_some_and(|saved| {
+                    message.pointer("/result/thread/id").and_then(Value::as_str)
+                        == Some(saved.as_str())
+                });
                 self.switched(
                     message,
-                    failed || child || inspected,
+                    failed || (!restored && (child || inspected)),
                     prior,
                     prior_empty,
                     main_resume,

@@ -44,8 +44,8 @@ runs = ["final-codex"]
 
 [[plant.edit]]
 file = "crates/cf-codex-session/src/broker/selection.rs"
-find = '''failed || child || inspected,'''
-replace = '''failed || child || (false && inspected),'''
+find = '''failed || (!restored && (child || inspected)),'''
+replace = '''failed || (!restored && (child || (false && inspected))),'''
 
 [[plant]]
 name = "final 308: settings hold Claude Code at work"
@@ -66,3 +66,13 @@ runs = ["final-claude"]
 file = "crates/cf-harness/src/claude/trust.rs"
 find = 'const NO_ADD: &str = "No, start without it";'
 replace = 'const NO_ADD: &str = "No, exit";'
+
+[[plant]]
+name = "final 308: an already saved child cannot resume"
+meant = "final_308_only_the_saved_child_can_resume_at_launch_and_only_once"
+runs = ["final-codex"]
+
+[[plant.edit]]
+file = "crates/cf-codex-session/src/broker/selection.rs"
+find = '''failed || (!restored && (child || inspected)),'''
+replace = '''failed || restored || child || inspected,'''
