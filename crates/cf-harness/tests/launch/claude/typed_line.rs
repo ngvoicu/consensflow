@@ -1,8 +1,7 @@
 //! A line a person types into a Claude window that begins no turn (T-2330, T-2342): what the
 //! window's look says of it. The records are what Claude Code 2.1.332 wrote in a live run for
 //! `/usage`, `/help`, `/context` and `!echo hi` (`typed-line-*.jsonl`), after a turn that ended; the
-//! borrowed shape of a listed command's echo and output (`/cost` and the like, not recorded)
-//! holds the case the reader's closed list does not end.
+//! synthetic echoes compare listed local commands with a command the reader does not know.
 
 use cf_harness::contract::Over;
 
@@ -33,10 +32,9 @@ fn at_rest() -> Vec<String> {
     ]
 }
 
-/// A turn that ended, then a command outside the list typed at the idle prompt, in the shape
-/// the listed commands were recorded in (the repository holds no recording of `/cost`): the
-/// caveat, the echo, and what it printed.
-fn typed() -> Vec<String> {
+/// A synthetic command at the idle prompt with the same caveat, echo and output
+/// for both known commands and a project-specific command.
+fn typed(name: &str) -> Vec<String> {
     let mut lines = at_rest();
     lines.extend([
         line(
@@ -48,13 +46,13 @@ fn typed() -> Vec<String> {
         line(
             5,
             Some(4),
-            "<command-name>/cost</command-name>\n            <command-message>cost</command-message>\n            <command-args></command-args>",
+            &format!("<command-name>/{name}</command-name>\n            <command-message>{name}</command-message>\n            <command-args></command-args>"),
             false,
         ),
         line(
             6,
             Some(5),
-            "<local-command-stdout>Total cost: $0.00</local-command-stdout>",
+            "<local-command-stdout>Local output</local-command-stdout>",
             false,
         ),
     ]);
@@ -93,7 +91,7 @@ fn look(window: &Rc<dyn Window>) -> cf_harness::contract::Observed {
 #[test]
 fn claudes_idle_status_does_not_end_a_turn_the_record_holds_open_after_such_a_command() {
     let home = Home::new();
-    let lines = typed();
+    let lines = typed("project-review");
     home.transcript(SESSION, &lines[..1]);
     let window = window(&home.adapter(), &Request::resumed(SESSION));
     home.transcript(SESSION, &lines);
@@ -110,17 +108,16 @@ fn claudes_idle_status_does_not_end_a_turn_the_record_holds_open_after_such_a_co
 /// The listed command in the same lines: at rest at its output, so the window takes words.
 #[test]
 fn the_same_lines_of_a_listed_command_leave_the_window_at_rest() {
-    let home = Home::new();
-    let lines: Vec<String> = typed()
-        .into_iter()
-        .map(|line| line.replace("/cost</command-name>", "/model</command-name>"))
-        .collect();
-    home.transcript(SESSION, &lines[..1]);
-    let window = window(&home.adapter(), &Request::resumed(SESSION));
-    home.transcript(SESSION, &lines);
-    home.status(SESSION, &json!({ "status": "idle" }), me());
-    let observed = look(&window);
-    assert!(observed.settled && observed.takes_words);
+    for name in ["model", "config", "cost", "status", "doctor"] {
+        let home = Home::new();
+        let lines = typed(name);
+        home.transcript(SESSION, &lines[..1]);
+        let window = window(&home.adapter(), &Request::resumed(SESSION));
+        home.transcript(SESSION, &lines);
+        home.status(SESSION, &json!({ "status": "idle" }), me());
+        let observed = look(&window);
+        assert!(observed.settled && observed.takes_words, "/{name}");
+    }
 }
 
 /// What a look reads of the window with `lines` written and Claude's status idle.
