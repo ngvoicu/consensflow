@@ -1,18 +1,45 @@
 //! The Specmint skill a Claude chief is given where its project has specs on:
 //! ConsensFlow's own copy, kept where it is the same for every launch and given
-//! to Claude as one more folder to read (a second `--add-dir`) so that the skill
-//! loads with the role's, and nothing else of the launch moves; or the human's
-//! own, where Claude has the variant installed, and then none is written.
+//! to Claude via `permissions.additionalDirectories` in `--settings` (no
+//! `--add-dir`, which would prompt on every start), and nothing else of the
+//! launch moves; or the human's own, where Claude has the variant installed,
+//! and then none is written.
 
 use std::fs;
 use std::path::Path;
 
 use cf_base::path;
-use cf_harness::contract::{Adapter, LaunchId, Skill, Specs};
+use cf_harness::contract::{Adapter, LaunchId, Prepared, Skill, Specs};
 use cf_proto::specs::Variant;
+use serde_json::Value;
 
 use super::{prepare, Home, Request, LAUNCH};
 use crate::kept;
+
+/// The additional directories Claude's launch settings file declares, and no `--add-dir` flag.
+fn additional_directories(plan: &Prepared) -> Vec<String> {
+    assert!(
+        !plan.argv.iter().any(|arg| arg == "--add-dir"),
+        "Claude must not pass --add-dir: {:?}",
+        plan.argv
+    );
+    let at = plan
+        .argv
+        .iter()
+        .position(|arg| arg == "--settings")
+        .unwrap();
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(&plan.argv[at + 1]).unwrap()).unwrap();
+    settings["permissions"]["additionalDirectories"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// The names in the skills folder of a launch's role: the role's own skill,
 /// and nothing of Specmint, which is kept elsewhere.
@@ -31,6 +58,7 @@ fn a_chief_given_specs_has_the_skill_kept_for_every_launch_and_claude_is_given_t
     for variant in Variant::ALL {
         let home = Home::new();
         let off = prepare(&home.adapter(), &Request::chief()).unwrap();
+        assert_eq!(additional_directories(&off), Vec::<String>::new());
         assert_eq!(
             role_skills(&home),
             ["consensflow-chief"],
@@ -42,12 +70,14 @@ fn a_chief_given_specs_has_the_skill_kept_for_every_launch_and_claude_is_given_t
         };
         let on = prepare(&home.adapter(), &request).unwrap();
         let root = kept::root(home.var("CONSENSFLOW_HOME"), "claude", variant);
-        let at = off.argv.iter().position(|arg| arg == "--add-dir").unwrap() + 2;
-        let mut expected = off.argv.clone();
-        expected.splice(at..at, ["--add-dir".to_owned(), root.clone()]);
         assert_eq!(
-            on.argv, expected,
-            "{variant:?}: the role's folder, then the folder the copy is kept in"
+            on.argv, off.argv,
+            "{variant:?}: the command line carries no --add-dir"
+        );
+        assert_eq!(
+            additional_directories(&on),
+            [root.as_str()],
+            "{variant:?}: the copy's root is declared in settings permissions.additionalDirectories"
         );
         assert_eq!((on.env, on.drop_env), (off.env, off.drop_env));
         assert_eq!(
@@ -99,7 +129,7 @@ fn a_second_launch_of_the_chief_is_given_the_same_folder_and_writes_nothing_of_i
     }
     let second = prepare(&home.adapter(), &request).unwrap();
     assert_eq!(second.argv, first.argv);
-    assert!(second.argv.contains(&root));
+    assert_eq!(additional_directories(&second), [root]);
 }
 
 #[test]
@@ -133,6 +163,7 @@ fn a_chief_whose_claude_has_the_variant_installed_is_given_nothing_of_it_and_a_v
     };
     let on = prepare(&home.adapter(), &request).unwrap();
     assert_eq!(on.argv, off.argv, "Claude is told no more than it was");
+    assert_eq!(additional_directories(&on), Vec::<String>::new());
     assert!(
         !Path::new(home.var("CONSENSFLOW_HOME"))
             .join("integrations")
@@ -151,7 +182,15 @@ fn a_chief_whose_claude_has_the_variant_installed_is_given_nothing_of_it_and_a_v
         Skill::Own(_)
     ));
     let own = prepare(&home.adapter(), &request).unwrap();
-    assert_eq!(own.argv.len(), off.argv.len() + 2);
+    assert_eq!(own.argv, off.argv);
+    assert_eq!(
+        additional_directories(&own),
+        [kept::root(
+            home.var("CONSENSFLOW_HOME"),
+            "claude",
+            Variant::Core
+        )]
+    );
     assert_eq!(
         kept::names_in(&kept::skills(
             home.var("CONSENSFLOW_HOME"),
@@ -192,12 +231,11 @@ fn a_chief_of_a_project_whose_specs_are_in_another_folder_is_given_a_copy_that_n
         ..Request::chief()
     };
     let on = prepare(&home.adapter(), &request).unwrap();
+    let dirs = additional_directories(&on);
     assert!(
-        on.argv
-            .iter()
-            .any(|arg| copy.starts_with(arg.as_str()) && arg.contains("specmint")),
-        "Claude is given the folder the copy is kept in: {:?}",
-        on.argv
+        dirs.iter()
+            .any(|dir| copy.starts_with(dir.as_str()) && dir.contains("specmint")),
+        "Claude's settings declare the folder the copy is kept in: {dirs:?}"
     );
     kept::names_only(&copy, "docs/specs");
     assert_eq!(

@@ -10,7 +10,9 @@
 //!
 //! Claude Code 2.1.326 also asks about a directory passed with `--add-dir`:
 //! "No, exit" and "Yes, add it", with a yes lasting only for the session.
-//! On 2.1.346 the first choice reads "No, start without it" instead.
+//! Later builds may word the first choice "No, start without it" and the
+//! footer as `enter to confirm · esc to exit`, `Esc to exit · To add it,
+//! press ↓ to Yes, then Enter`, or the wrapped type-ahead instruction hint.
 //! ConsensFlow answers only where the screen names a directory that this launch
 //! added for its role or its own Specmint copy ([`Question::Added`]).
 //!
@@ -223,15 +225,7 @@ pub(crate) fn added(screen: &[String], allowed: &[String]) -> Option<Question> {
         .rposition(|line| names(line, NO) || names(line, NO_ADD))?;
     let yes = after.iter().rposition(|line| names(line, YES_ADD))?;
     let last = no.max(yes);
-    if no <= end
-        || yes <= end
-        || no.abs_diff(yes) != 1
-        || after[last + 1..].iter().any(|line| {
-            !line.trim().is_empty()
-                && !line.contains(HINT)
-                && line.trim() != "enter to confirm · esc to exit"
-        })
-    {
+    if no <= end || yes <= end || no.abs_diff(yes) != 1 || !added_footer(&after[last + 1..]) {
         return None;
     }
     // The dialog draws one blank separator on either side of the name. Keep
@@ -259,6 +253,38 @@ pub(crate) fn added(screen: &[String], allowed: &[String]) -> Option<Question> {
 
 pub(crate) fn names_added_choices(screen: &[String]) -> bool {
     offers(screen, YES_ADD) && (offers(screen, NO) || offers(screen, NO_ADD))
+}
+
+/// Whether the lines below the added-directory choices are empty or hold only
+/// Claude Code's own key hint for this dialog, even when wrapped across rows.
+/// Anything else (a prompt, another dialog, or conversation text after a quoted
+/// dialog) fails so a quoted screen can never authorize a live key press.
+fn added_footer(lines: &[String]) -> bool {
+    let joined = lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if joined.is_empty() {
+        return true;
+    }
+    let mut confirms = false;
+    for part in joined.split('·').map(str::trim) {
+        match part {
+            "enter to confirm"
+            | "to add it, press ↓ to yes, then enter"
+            | "to add it, press ↓ to yes, then enter (your text is kept)" => {
+                confirms = true;
+            }
+            "esc to cancel"
+            | "esc to exit"
+            | "to start without it, press ↓ ↑, then enter"
+            | "to start without it, press ↓ ↑, then enter (your text is dropped)" => {}
+            _ => return false,
+        }
+    }
+    confirms
 }
 
 fn path_matches(lines: &[String], expected: &str) -> bool {
@@ -346,6 +372,73 @@ mod tests {
             quoted.push(PROMPT.to_owned());
             assert_eq!(added(&quoted, &own), None);
         }
+    }
+
+    #[test]
+    fn added_folder_explicit_arrow_and_wrapped_footers_are_recognized_and_scoped() {
+        let role =
+            "/Users/dev/.consensflow/integrations/claude/00d16197-d759-4771-bc19-40bd53684069/role";
+        let allowed = [role.to_owned()];
+        for (on_yes, key) in [(false, DOWN), (true, ENTER)] {
+            let choices = if on_yes {
+                "  No, exit\n❯ Yes, add it"
+            } else {
+                "❯ No, exit\n  Yes, add it"
+            };
+            let screen = lines(&format!(
+                "Adding a new directory:\n\n\
+                 /Users/dev/.consensflow/integrations/claude/00d16197-d759-4771-bc19-40bd53684069/r\n\
+                 ole\n\n\
+                 This session hasn't worked here before. Is this a directory you created or one you\n\
+                 trust?\n\
+                 Claude Code'll be able to read, edit, and execute files here. Its skills,\n\
+                 commands, and agents load and can run commands, and so can the git settings of its\n\
+                 repository. Your answer holds for this session. Starting Claude Code in this\n\
+                 directory and trusting it there lasts, and covers its whole repository or\n\
+                 everything below it.\n\n\
+                 Security guide\n\n\
+                 {choices}\n\n\
+                 Esc to exit · To add it, press ↓ to Yes, then Enter"
+            ));
+            assert!(names_added_choices(&screen));
+            assert_eq!(added(&screen, &allowed), Some(Question::Added(Some(key))));
+            assert_eq!(added(&screen, &[]), None);
+            assert_eq!(added(&screen, &[format!("{role}-other")]), None);
+            let mut quoted = screen.clone();
+            quoted.push(PROMPT.to_owned());
+            assert_eq!(added(&quoted, &allowed), None);
+        }
+        // Claude Code 2.1.346's wrapped early-input hint on an 82-column pane.
+        let wrapped = lines(
+            " Adding a new directory:\n\
+             \x20/Users/dev/.consensflow/integrations/claude/00d16197-d759-4771-bc19-40bd53684069/r\n\
+             \x20ole\n\
+             \x20This session hasn't worked here before. Is this a directory you created or one\n\
+             \x20you trust?\n\
+             \x20Security guide\n\
+             \x20❯ No, start without it\n\
+             \x20  Yes, add it\n\
+             \x20To add it, press ↓ to Yes, then Enter (your text is kept) · To start without it,\n\
+             \x20press ↓ ↑, then Enter (your text is dropped)  · esc to exit",
+        );
+        assert_eq!(added(&wrapped, &allowed), Some(Question::Added(Some(DOWN))));
+        // A footer with no confirmation hint, or with extra words, is rejected.
+        let esc_only = lines(
+            &added_screen(false)
+                .join("\n")
+                .replace("Enter to confirm · Esc to cancel", "Esc to exit"),
+        );
+        assert_eq!(added(&esc_only, &[r"C:\run\role".to_owned()]), None);
+        let too_short = lines(&added_screen(false).join("\n").replace(
+            "Enter to confirm · Esc to cancel",
+            "To add it, first make the window taller · Esc to exit",
+        ));
+        assert_eq!(added(&too_short, &[r"C:\run\role".to_owned()]), None);
+        let mixed = lines(&added_screen(false).join("\n").replace(
+            "Enter to confirm · Esc to cancel",
+            "Enter to confirm · bypass permissions on",
+        ));
+        assert_eq!(added(&mixed, &[r"C:\run\role".to_owned()]), None);
     }
 
     #[test]

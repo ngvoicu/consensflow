@@ -42,7 +42,6 @@ const SETTLES: Duration = Duration::from_secs(45);
 /// spends a turn.
 const MODEL: &str = "haiku";
 const SERVER_NAME: &str = "cf-parity";
-const ROLE_SKILL: &str = "consensflow-worker";
 
 /// What a Claude window loaded as it started, by its debug log.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -201,8 +200,6 @@ fn member_words(made: &Path) -> Result<Vec<String>> {
     let mut words = settings;
     words.extend(
         [
-            "--add-dir",
-            &role.to_string_lossy(),
             "--append-system-prompt-file",
             &skill.to_string_lossy(),
             "--system-prompt-snapshot",
@@ -385,14 +382,11 @@ fn plain_requirements(plain: &Loaded) -> Vec<String> {
 }
 
 /// How the member's account differs from the plain window's, in words; none where it
-/// has what the plain one has, and its role's skill besides.
+/// has what the plain one has.
 pub fn differences(plain: &Loaded, member: &Loaded) -> Vec<String> {
     let mut found = plain_requirements(plain);
     for name in plain.skill_names.difference(&member.skill_names) {
         found.push(format!("the member did not load skill {name}"));
-    }
-    if !member.skill_names.contains(ROLE_SKILL) {
-        found.push(format!("the member did not load role skill {ROLE_SKILL}"));
     }
     if member.servers != plain.servers {
         found.push(format!(
@@ -421,14 +415,8 @@ pub fn differences(plain: &Loaded, member: &Loaded) -> Vec<String> {
     };
     for (kind, _) in &plain.skills {
         let (theirs, ours) = (count(plain, kind), count(member, kind));
-        // The role is a skill of the window's own (`--add-dir`), one more of its folders'.
-        let expected = if kind == "skill dir commands" {
-            theirs.map(|count| count + 1)
-        } else {
-            theirs
-        };
-        if ours != expected {
-            found.push(format!("{ours:?} {kind} where {expected:?} were meant"));
+        if ours != theirs {
+            found.push(format!("{ours:?} {kind} where {theirs:?} were meant"));
         }
     }
     if plain.skills.is_empty() {
@@ -750,9 +738,11 @@ mod tests {
             plain_requirements(&found).is_empty(),
             "the named user skill was missed"
         );
-        let member = loaded("MCP server \"cf-parity\": Successfully connected\n\
-            Skills and commands included in Skill tool: unrelated, cf-parity-global, consensflow-worker\n\
-            getSkills returning: 2 skill dir commands\n");
+        let member = loaded(
+            "MCP server \"cf-parity\": Successfully connected\n\
+            Skills and commands included in Skill tool: unrelated, cf-parity-global\n\
+            getSkills returning: 1 skill dir commands\n",
+        );
         assert!(differences(&found, &member).is_empty());
         let vanished = loaded(&format!(
             "{log}Skills and commands included in Skill tool: cf-parity-global-other\n"
@@ -950,20 +940,22 @@ mod tests {
     }
 
     #[test]
-    fn member_requires_plain_items_and_its_role_skill() {
+    fn member_requires_plain_items_and_no_extra_role_skill() {
         let plain = loaded(LOG);
-        let member = loaded(&format!("{}\nSkill prompt: showing \"consensflow-worker\" (userFacingName=\"consensflow-worker\")\ngetSkills returning: 2 skill dir commands, 0 plugin skills, 37 bundled skills, 1 builtin plugin skills\n", LOG));
+        let member = loaded(LOG);
         assert!(plain_requirements(&plain).is_empty());
         assert_eq!(differences(&plain, &member), Vec::<String>::new());
-        let without_role = loaded(&LOG.replace("1 skill dir", "2 skill dir"));
-        assert!(differences(&plain, &without_role)
+        let extra_skill = loaded(&LOG.replace("1 skill dir", "2 skill dir"));
+        assert!(differences(&plain, &extra_skill)
             .join(" ")
-            .contains(ROLE_SKILL));
-        let without_global = loaded("MCP server \"cf-parity\": Successfully connected\nSkill prompt: showing \"consensflow-worker\"\ngetSkills returning: 2 skill dir commands\n");
+            .contains("skill dir commands"));
+        let without_global = loaded(
+            "MCP server \"cf-parity\": Successfully connected\ngetSkills returning: 1 skill dir commands\n",
+        );
         assert!(differences(&plain, &without_global)
             .join(" ")
             .contains(GLOBAL_SKILL));
-        let without_server = loaded(&format!("{}\nSkill prompt: showing \"consensflow-worker\"\ngetSkills returning: 2 skill dir commands\n", LOG.replace("Successfully connected", "connection failed")));
+        let without_server = loaded(&LOG.replace("Successfully connected", "connection failed"));
         assert!(differences(&plain, &without_server)
             .join(" ")
             .contains("MCP servers"));

@@ -55,10 +55,8 @@ pub(crate) fn relaunch(
     Ok(chief_windows(rig, project).remove(windows - 1))
 }
 
-/// The folders Claude is given to read skills from (`--add-dir`), in the order of
-/// its command line: its role's first, and where its chief is given a copy of
-/// Specmint of ConsensFlow's, the folder that copy is kept in after it. Their
-/// skills are under `.claude/skills`.
+/// The `--add-dir` flags Claude was passed (none: Claude receives its role via
+/// `--append-system-prompt-file` and Specmint via `permissions.additionalDirectories`).
 fn add_dirs(frame: &Value) -> Vec<PathBuf> {
     let argv = frame["argv"]
         .as_array()
@@ -70,11 +68,28 @@ fn add_dirs(frame: &Value) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The names of the skills the `at`th folder Claude is given holds.
-fn skills_in(frame: &Value, at: usize) -> Vec<String> {
-    let folder = add_dirs(frame)
-        .get(at)
-        .map(|root| root.join(".claude").join("skills"));
+/// The `permissions.additionalDirectories` Claude's `--settings` file declares.
+fn additional_dirs(frame: &Value) -> Vec<PathBuf> {
+    let file = after(frame, "--settings");
+    let Ok(text) = fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let Ok(settings) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    settings["permissions"]["additionalDirectories"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(PathBuf::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The names of the skills under `folder` (`.claude/skills`).
+fn skills_under(folder: Option<&Path>) -> Vec<String> {
     let mut names: Vec<String> = folder
         .and_then(|folder| fs::read_dir(folder).ok())
         .map(|entries| {
@@ -89,13 +104,24 @@ fn skills_in(frame: &Value, at: usize) -> Vec<String> {
 
 /// The names of the skills a window's role folder holds: the role's own.
 fn skills_named(frame: &Value) -> Vec<String> {
-    skills_in(frame, 0)
+    assert!(
+        add_dirs(frame).is_empty(),
+        "Claude must not pass --add-dir: {:?}",
+        frame["argv"]
+    );
+    let role_file = after(frame, "--append-system-prompt-file");
+    let skills = Path::new(&role_file).parent().and_then(Path::parent);
+    skills_under(skills)
 }
 
 /// The names of the skills in the folder a copy of Specmint of ConsensFlow's is
-/// kept in, which a window is given besides its role's where its chief has one.
+/// kept in, which Claude's `--settings` declares where its chief has one.
 fn specmint_named(frame: &Value) -> Vec<String> {
-    skills_in(frame, 1)
+    let folder = additional_dirs(frame)
+        .into_iter()
+        .next()
+        .map(|root| root.join(".claude").join("skills"));
+    skills_under(folder.as_deref())
 }
 
 /// Whether `root` is where ConsensFlow keeps its copy of `variant` for `harness`
@@ -184,7 +210,7 @@ fn a_chief_of_a_project_with_specs_on_is_given_the_skill_beside_its_role_at_its_
         "{:?}",
         next["argv"]
     );
-    let kept = add_dirs(&next).remove(1);
+    let kept = additional_dirs(&next).remove(0);
     assert!(
         is_kept(&rig, &kept, "claude", "tdd"),
         "{} is no folder of the copy: {:?}",
@@ -246,9 +272,8 @@ fn a_chief_of_a_project_with_specs_on_is_given_the_skill_beside_its_role_at_its_
         "{:?}",
         worker["argv"]
     );
-    assert_eq!(
-        add_dirs(&worker).len(),
-        1,
+    assert!(
+        add_dirs(&worker).is_empty() && additional_dirs(&worker).is_empty(),
         "no folder of the copy: {:?}",
         worker["argv"]
     );
@@ -421,7 +446,7 @@ fn a_project_opened_with_specs_on_has_its_chief_given_the_skill_beside_its_role_
         "{:?}",
         first["argv"]
     );
-    let kept = add_dirs(&first).remove(1);
+    let kept = additional_dirs(&first).remove(0);
     assert!(
         is_kept(&rig, &kept, "claude", "tdd"),
         "{} is no folder of the copy: {:?}",
@@ -466,7 +491,11 @@ fn with_specs_on_for_every_project_a_project_that_says_nothing_follows_and_one_t
         "{:?}",
         next["argv"]
     );
-    assert_eq!(add_dirs(&next).len(), 1, "{:?}", next["argv"]);
+    assert!(
+        add_dirs(&next).is_empty() && additional_dirs(&next).is_empty(),
+        "{:?}",
+        next["argv"]
+    );
     assert!(!told_of_specs(&role_of(&next)), "told nothing of them");
     rig.close()?;
     Ok(())
@@ -495,7 +524,7 @@ fn what_settings_says_for_every_project_is_the_folder_and_the_variant_a_chief_is
         "{:?}",
         first["argv"]
     );
-    let kept = add_dirs(&first).remove(1);
+    let kept = additional_dirs(&first).remove(0);
     assert!(is_kept(&rig, &kept, "claude", "core-html"), "{kept:?}");
     let role = role_of(&first);
     assert!(
@@ -524,7 +553,11 @@ fn what_settings_says_for_every_project_is_the_folder_and_the_variant_a_chief_is
     let said = rig.page("specs.set", json!({ "on": false }))?;
     assert_eq!(said["ok"], true, "{said}");
     let third = relaunch(&rig, &project, 3)?;
-    assert_eq!(add_dirs(&third).len(), 1, "{:?}", third["argv"]);
+    assert!(
+        add_dirs(&third).is_empty() && additional_dirs(&third).is_empty(),
+        "{:?}",
+        third["argv"]
+    );
     assert!(!told_of_specs(&role_of(&third)), "told nothing of them");
     rig.close()?;
     Ok(())
@@ -554,9 +587,8 @@ fn a_variant_claude_has_installed_itself_is_the_one_the_chief_is_told_of_and_not
         ["consensflow-chief"],
         "nothing is copied"
     );
-    assert_eq!(
-        add_dirs(&next).len(),
-        1,
+    assert!(
+        add_dirs(&next).is_empty() && additional_dirs(&next).is_empty(),
         "nor is a folder of it given: {:?}",
         next["argv"]
     );

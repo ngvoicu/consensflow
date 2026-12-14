@@ -254,6 +254,7 @@ impl Adapter for ClaudeAdapter {
                 crate::shared::off_thread::step::CLAUDE,
                 move |env, launch| {
                     let executable = executable(Harness::Claude, env)?;
+                    let specmint = specmint::write_own(Harness::Claude, env, launch)?;
                     let settings = install::settings(
                         env,
                         launch.id,
@@ -263,6 +264,7 @@ impl Adapter for ClaudeAdapter {
                         launch.suggestion_off,
                         &pane_cf,
                         Some(launch.directory),
+                        specmint.as_ref().map(|copy| copy.root.as_str()),
                     )?;
                     let role = install::role(env, launch)?;
                     // Only the directories made by this launch's role writer and Specmint

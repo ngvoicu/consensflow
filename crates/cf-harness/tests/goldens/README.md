@@ -20,6 +20,20 @@ The recorders ran Node's modules and went with them; they are in the flip releas
 A departure is kept on purpose, and the recordings it moves are moved by hand,
 once, with the reason here and in the commit.
 
+- **Claude Code launches drop `--add-dir` (matching ConsensFlow 4).** Node's
+  Claude launch passed `--add-dir <launch>/role` beside
+  `--append-system-prompt-file`, and later `--add-dir <specmint>` for a chief's
+  own Specmint copy. Recent Claude Code releases stop every start on a
+  per-session `"Adding a new directory:"` trust dialog for `--add-dir` whose
+  wording and footer hints keep changing. Claude Code reads
+  `--append-system-prompt-file` without `--add-dir`, and a chief's own Specmint
+  copy now goes into `permissions.additionalDirectories` of the launch's
+  `--settings` file, which grants access without prompting. In each of
+  `launch/scenarios.darwin.json` and `launch/scenarios.win32.json`, the 39
+  Claude launch `argv` arrays had their `"--add-dir",
+  "$ROOT/consensflow/integrations/claude/<id>/role"` pair removed; all other
+  recorded fields and files on disk stay as they were.
+
 - **T-2552 Codex broker admission has its own deadline and safe cause.** Node's
   recording starts a three-second delivery clock before `pane.claim`; Rust now
   starts a fresh ten-second broker budget after a successful claim and guards

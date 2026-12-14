@@ -46,6 +46,10 @@ fn every_role_enters_every_harness_with_its_whole_text_already_loaded() {
             starts_given_up: 0,
         };
         let args = role(&env, &launch).unwrap();
+        assert!(
+            !args.iter().any(|arg| arg == "--add-dir"),
+            "Claude never passes --add-dir: {args:?}"
+        );
         let at = args
             .iter()
             .position(|arg| arg == "--append-system-prompt-file")
@@ -126,13 +130,24 @@ fn the_roles_skill_file_on_disk_is_the_one_whose_front_matter_hides_it_from_the_
         suggestion_off: false,
     };
     let args = role(&env, &launch).unwrap();
-    let folder = &args[args.iter().position(|arg| arg == "--add-dir").unwrap() + 1];
-    let skill = std::path::Path::new(folder)
-        .join(".claude")
-        .join("skills")
-        .join("consensflow-chief")
-        .join("SKILL.md");
-    let text = fs::read_to_string(&skill).unwrap();
+    assert!(
+        !args.iter().any(|arg| arg == "--add-dir"),
+        "Claude never passes --add-dir: {args:?}"
+    );
+    let at = args
+        .iter()
+        .position(|arg| arg == "--append-system-prompt-file")
+        .unwrap();
+    let skill = std::path::Path::new(&args[at + 1]);
+    assert!(
+        skill
+            .to_string_lossy()
+            .replace('\\', "/")
+            .ends_with("/.claude/skills/consensflow-chief/SKILL.md"),
+        "{}",
+        skill.display()
+    );
+    let text = fs::read_to_string(skill).unwrap();
     let front: Vec<&str> = text.lines().take_while(|line| *line != "# Chief").collect();
     assert_eq!(
         front,

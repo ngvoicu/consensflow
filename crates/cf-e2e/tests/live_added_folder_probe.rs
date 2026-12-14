@@ -88,9 +88,9 @@ fn press(rig: &Rig, id: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// A real Claude worker must pass the added-folder question on its own and
-/// receive its first task. The screen's contents are not logged: only the
-/// presence of the two fixed signs is retained.
+/// A real Claude worker must reach its prompt and receive its first task
+/// without encountering an added-folder question. The screen's contents are not
+/// logged: only the presence of the fixed signs is retained.
 fn app_delivers_first_message(log: &Log) -> Result<()> {
     let plan =
         Plan::new("added-folder-trust-probe", stand_in_chief()).with(member(Harness::Claude));
@@ -123,17 +123,17 @@ fn app_delivers_first_message(log: &Log) -> Result<()> {
             done = members.task(task)?["state"] == "done";
             received = delivered_result(&members.inbox(Some(members.chief()))?)
                 .is_some_and(|body| body.contains("ADDED_TRUST_OK"));
-            if saw_question && saw_prompt && done && received {
+            if saw_prompt && done && received {
                 break;
             }
             sleep(Duration::from_millis(250));
         }
         log.say(format!("app worker: added question seen={saw_question}; bypass prompt seen={saw_prompt}; first task done={done}; marker delivered={received}"));
-        if saw_question && saw_prompt && done && received {
+        if !saw_question && saw_prompt && done && received {
             Ok(())
         } else {
             Err(Error::Daemon(
-                "the app did not prove the added-folder question, prompt and first delivery"
+                "the app did not prove prompt and first delivery without an added-folder question"
                     .to_owned(),
             ))
         }

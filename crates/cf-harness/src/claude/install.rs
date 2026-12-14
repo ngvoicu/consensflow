@@ -13,7 +13,6 @@ use crate::contract::{Launch, LaunchId};
 use crate::shared::launch_files::launch_folder;
 use crate::shared::role::write_role;
 use crate::shared::shell::cf_hook;
-use crate::shared::specmint;
 
 /// How long a member's question waits for the board's answer.
 const QUESTION_HOOK_SECONDS: u32 = 3600;
@@ -57,6 +56,11 @@ const QUESTION_HOOK_SECONDS: u32 = 3600;
 /// stub of the API). With the suggestion left on the key is absent and the owner's own settings
 /// and Claude Code's own default decide: ConsensFlow never writes `true`. Nothing is written to
 /// the owner's files.
+/// A chief given ConsensFlow's own copy of Specmint gets that folder in
+/// `permissions.additionalDirectories` (`specmint_root`) instead of `--add-dir`:
+/// `--add-dir` stops every launch on Claude Code's "Adding a new directory:"
+/// prompt, whereas `permissions.additionalDirectories` grants access without
+/// prompting (matching ConsensFlow 4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn settings(
     env: &Env,
@@ -67,6 +71,7 @@ pub(crate) fn settings(
     suggestion_off: bool,
     pane_cf: &str,
     directory: Option<&str>,
+    specmint_root: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let root = launch_folder("claude", env, launch)?;
     let said = |error: FileError| error.to_string();
@@ -111,6 +116,9 @@ pub(crate) fn settings(
     }
     if !variables.is_empty() {
         file["env"] = serde_json::Value::Object(variables);
+    }
+    if let Some(root) = specmint_root {
+        file["permissions"]["additionalDirectories"] = json!([root]);
     }
     // On a Mac, the two libraries that no coding task needs and that macOS asks about in the
     // app's name (T-1194). Nothing on Windows, where the file is as it always was.
@@ -177,22 +185,18 @@ fn within(folder: &str, inside: &str) -> bool {
     folder == inside || folder.starts_with(&format!("{inside}/"))
 }
 
-/// Writes the window's role and says how Claude loads it: the role's folder
-/// added to what it reads, its text appended to the system prompt, and no
-/// snapshot of that prompt, which a resumed conversation otherwise keeps
-/// from its first turn. A chief given specs has ConsensFlow's own copy of its
-/// Specmint skill written where it is kept for every launch, and that folder
-/// is added to what Claude reads as well, so the skill loads with the role's.
+/// Writes the window's role and says how Claude loads it: its text appended to
+/// the system prompt (`--append-system-prompt-file`), and no snapshot of that
+/// prompt, which a resumed conversation otherwise keeps from its first turn.
+/// Neither the role folder nor Specmint is passed via `--add-dir` (which triggers
+/// Claude Code's per-session "Adding a new directory:" dialog on every start):
+/// Claude reads `--append-system-prompt-file` directly, and ConsensFlow's own
+/// Specmint copy goes in `permissions.additionalDirectories` of `--settings`.
 ///
-/// The role's file is a skill in the role's folder (the layout of 3.0.0's first
-/// windows, which loaded the role as a skill alone), and Claude lists every skill it
-/// reads to a sub-agent: a `general-purpose` sub-agent of a member listed the role's
-/// and, asked to, loaded the whole role (T-766, Claude Code 2.1.310). Nothing has the
-/// model load it, for the window has the role in its system prompt from the first
-/// turn; so its front matter says the model may not ([`not_for_the_model`]), and the
-/// window keeps the role where a sub-agent never sees it. A sub-agent forked from the
-/// window carries the window's whole prompt, the role with it: the role text's own
-/// sentence for a sub-agent is for that one (`skill/core`).
+/// The role file keeps `disable-model-invocation: true` in its front matter
+/// ([`not_for_the_model`]) as defense in depth; a sub-agent forked from the
+/// window carries the window's whole prompt, the role with it, so the role
+/// text's own sentence for a sub-agent stays (`skill/core`).
 pub(super) fn role(env: &Env, launch: &Launch) -> Result<Vec<String>, String> {
     let written = write_role(
         Harness::Claude,
@@ -201,17 +205,12 @@ pub(super) fn role(env: &Env, launch: &Launch) -> Result<Vec<String>, String> {
         launch.id,
         &not_for_the_model(launch.instructions),
     )?;
-    let mut args = vec!["--add-dir".to_owned(), written.root];
-    if let Some(copy) = specmint::write_own(Harness::Claude, env, launch)? {
-        args.extend(["--add-dir".to_owned(), copy.root]);
-    }
-    args.extend([
+    Ok(vec![
         "--append-system-prompt-file".to_owned(),
         written.file,
         "--system-prompt-snapshot".to_owned(),
         "off".to_owned(),
-    ]);
-    Ok(args)
+    ])
 }
 
 /// The front matter line of a skill the model may not load: Claude lists it to no

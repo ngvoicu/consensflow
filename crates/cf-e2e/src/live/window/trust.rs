@@ -97,11 +97,7 @@ fn added_by_run(screen: &str, argv: &[String]) -> bool {
     if no <= end
         || yes <= end
         || no.abs_diff(yes) != 1
-        || after[last + 1..].iter().any(|line| {
-            !line.trim().is_empty()
-                && !line.contains("Enter to confirm")
-                && line.trim() != "enter to confirm · esc to exit"
-        })
+        || !added_footer(&after[last + 1..])
         || !matches!(selected, Some(at) if at == no || at == yes)
     {
         return false;
@@ -131,6 +127,34 @@ fn added_by_run(screen: &str, argv: &[String]) -> bool {
             });
             path_matches(path, &pair[1]) || real.is_some_and(|real| path_matches(path, &real))
         })
+}
+
+fn added_footer(lines: &[&str]) -> bool {
+    let joined = lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if joined.is_empty() {
+        return true;
+    }
+    let mut confirms = false;
+    for part in joined.split('·').map(str::trim) {
+        match part {
+            "enter to confirm"
+            | "to add it, press ↓ to yes, then enter"
+            | "to add it, press ↓ to yes, then enter (your text is kept)" => {
+                confirms = true;
+            }
+            "esc to cancel"
+            | "esc to exit"
+            | "to start without it, press ↓ ↑, then enter"
+            | "to start without it, press ↓ ↑, then enter (your text is dropped)" => {}
+            _ => return false,
+        }
+    }
+    confirms
 }
 
 fn path_matches(lines: &[&str], expected: &str) -> bool {
@@ -344,6 +368,45 @@ mod tests {
             assert!(!added_by_run(&screen, &[]));
             assert!(!added_by_run(&screen.replace(&name, "other"), &args));
         }
+    }
+
+    #[test]
+    fn added_folder_explicit_arrow_and_wrapped_footers_still_require_a_run_owned_argument() {
+        let own = crate::door::made("added-trust-arrow-").unwrap();
+        let name = own.path().to_string_lossy().to_string();
+        let args = ["--add-dir".to_owned(), name.clone()];
+        for (on_yes, choice) in [(false, "No, exit"), (true, YES_ADD)] {
+            let screen = added_screen(on_yes).replace(r"C:\run\role", &name).replace(
+                "Enter to confirm · Esc to cancel",
+                "Esc to exit · To add it, press ↓ to Yes, then Enter",
+            );
+            assert!(asks_to_trust(&screen));
+            assert_eq!(chosen(&screen).as_deref(), Some(choice));
+            assert!(added_by_run(&screen, &args));
+            assert!(!added_by_run(&screen, &[]));
+            assert!(!added_by_run(&screen.replace(&name, "other"), &args));
+            assert!(!added_by_run(
+                &format!("{screen}\nbypass permissions on"),
+                &args
+            ));
+        }
+        let wrapped = added_screen(false)
+            .replace(r"C:\run\role", &name)
+            .replace("No, exit", "No, start without it")
+            .replace(
+                "Enter to confirm · Esc to cancel",
+                "To add it, press ↓ to Yes, then Enter (your text is kept) · To start without it,\npress ↓ ↑, then Enter (your text is dropped)  · esc to exit",
+            );
+        assert!(added_by_run(&wrapped, &args));
+        let esc_only = added_screen(false)
+            .replace(r"C:\run\role", &name)
+            .replace("Enter to confirm · Esc to cancel", "Esc to exit");
+        assert!(!added_by_run(&esc_only, &args));
+        let too_short = added_screen(false).replace(r"C:\run\role", &name).replace(
+            "Enter to confirm · Esc to cancel",
+            "To add it, first make the window taller · Esc to exit",
+        );
+        assert!(!added_by_run(&too_short, &args));
     }
 
     #[test]

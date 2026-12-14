@@ -408,8 +408,8 @@ runs = ["harness-launch-specs"]
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/install.rs"
-find = '''        args.extend(["--add-dir".to_owned(), copy.root]);'''
-replace = '''        let _ = copy;'''
+find = '''        file["permissions"]["additionalDirectories"] = json!([root]);'''
+replace = '''        let _ = root;'''
 
 [[plant]]
 name = "codex role: Pi is given the role's skill twice and not the copy"
@@ -1592,8 +1592,8 @@ builds = true
 
 [[plant.edit]]
 file = "crates/cf-harness/src/claude/install.rs"
-find = '''        args.extend(["--add-dir".to_owned(), copy.root]);'''
-replace = '''        let _ = copy;'''
+find = '''        file["permissions"]["additionalDirectories"] = json!([root]);'''
+replace = '''        let _ = root;'''
 
 [[plant]]
 name = "codex role rig: the copy's place differs at every launch, as it did in a launch's own folder (the rig)"

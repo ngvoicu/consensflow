@@ -335,7 +335,6 @@ fn launches_a_fresh_worker_on_its_own_session_id_in_full_permission_mode_its_tas
         "--settings".to_owned(),
         settings.clone(),
     ];
-    argv.extend(["--add-dir".to_owned(), roles]);
     argv.extend(["--append-system-prompt-file".to_owned(), skill]);
     argv.extend(words(&["--system-prompt-snapshot", "off", "--session-id"]));
     argv.push(session);
@@ -435,7 +434,7 @@ fn resumes_a_conversation_on_the_session_it_already_has() {
     let plan = prepare(&home.adapter(), &Request::resumed(session)).unwrap();
     assert_eq!(plan.native_session.as_deref(), Some(session));
     assert_eq!(
-        plan.argv[9..],
+        plan.argv[7..],
         words(&[
             "--resume",
             session,
