@@ -1,9 +1,9 @@
-# ConsensFlow 3
+# ConsensFlow 3 (Discontinued)
 
-**Legacy release line.** Get [ConsensFlow 3 downloads](https://github.com/ngvoicu/consensflow/releases)
-here. For new projects, see [ConsensFlow 4](https://consensflow.ngvoicu.dev/).
-The website's installers install version 4 alongside version 3. Each has a separate
-data folder. Installing version 4 leaves your version 3 board in place.
+> [!IMPORTANT]
+> **ConsensFlow 3 is discontinued.** Active development has moved to **[ConsensFlow 4 (`ngvoicu/consensflow-4`)](https://github.com/ngvoicu/consensflow-4)** — see also [consensflow.ngvoicu.dev](https://consensflow.ngvoicu.dev/).
+>
+> Historical [ConsensFlow 3 downloads](https://github.com/ngvoicu/consensflow/releases) remain available here. ConsensFlow 4 installs alongside version 3 with its own separate data folder and leaves your version 3 board in place.
 
 ## Before updating from 3.0.7 to 3.0.8
 
